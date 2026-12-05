@@ -55,6 +55,13 @@ class SensorOffsetTracker:
         entry = self._offsets.get(entity_id)
         return int(entry[1]) if entry else 0
 
+    def clear(self, entity_id: str) -> bool:
+        """Drop one instrument's learned offset (panel reset). True when something was there."""
+        had = self._offsets.pop(entity_id, None) is not None
+        if had:
+            self.dirty = True
+        return had
+
     def prune(self, known_entities: set[str]) -> None:
         """Drop offsets for entities no longer configured in any room."""
         stale = [eid for eid in self._offsets if eid not in known_entities]

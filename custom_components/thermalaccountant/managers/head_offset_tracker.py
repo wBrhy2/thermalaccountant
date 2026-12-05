@@ -101,6 +101,21 @@ class HeadOffsetTracker:
             return 0.0
         return entry[0]
 
+    def peek(self, entity_id: str, intent: str) -> tuple[float, int]:
+        """(EMA offset, samples) for ``intent`` regardless of the confidence gate - display only."""
+        entry = self._offsets.get(entity_id, {}).get(intent)
+        return (entry[0], entry[1]) if entry else (0.0, 0)
+
+    def clear(self, entity_id: str) -> bool:
+        """Drop every learned direction for one device. True when something was there."""
+        had = self._offsets.pop(entity_id, None) is not None
+        for key in [k for k in self._applied if k[0] == entity_id]:
+            del self._applied[key]
+        self._state_since.pop(entity_id, None)
+        if had:
+            self.dirty = True
+        return had
+
     def has(self, entity_id: str, intent: str) -> bool:
         """True once enough readings back the offset for ``intent``.
 

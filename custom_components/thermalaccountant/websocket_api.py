@@ -1937,6 +1937,40 @@ async def websocket_thermal_reset_all(
     connection.send_result(msg["id"], {"success": True})
 
 
+# ---------------------------------------------------------------------------
+# Reset learned offsets (one instrument)
+# ---------------------------------------------------------------------------
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/offsets/reset",
+        vol.Required("entity_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_offsets_reset(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Drop one instrument's learned calibration and head offsets, and persist the pruning.
+
+    The panel wires it to the offset box: emptying the box discards the learned
+    correction together with the manual one, so a dead or replaced instrument
+    starts from zero instead of carrying a stale EMA.
+    """
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "no_coordinator", "Coordinator not ready")
+        return
+
+    store = hass.data[DOMAIN]["store"]
+    changes = coordinator.reset_learned_offsets(msg["entity_id"])
+    await store.async_save_settings(changes)
+    connection.send_result(msg["id"], {"success": True})
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "thermalaccountant/model/boost_learning",
@@ -2049,5 +2083,6 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_model_ladder)
     websocket_api.async_register_command(hass, websocket_thermal_reset_all)
     websocket_api.async_register_command(hass, websocket_boost_learning)
+    websocket_api.async_register_command(hass, websocket_offsets_reset)
     websocket_api.async_register_command(hass, websocket_get_diagnostics)
     websocket_api.async_register_command(hass, websocket_covers_clear_override)

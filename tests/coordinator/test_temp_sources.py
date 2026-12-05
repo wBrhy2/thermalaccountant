@@ -380,3 +380,22 @@ class TestTrackerUnit:
         assert t2.get("sensor.x") == pytest.approx(t.get("sensor.x"), abs=2e-3)
         t2.prune(set())
         assert t2.get("sensor.x") == 0.0
+
+
+class TestOffsetReset:
+    """The offset box reset throws away one instrument's learning, both trackers."""
+
+    @pytest.mark.asyncio
+    async def test_reset_drops_learned_and_head_and_returns_pruned_settings(self, hass, mock_config_entry):
+        coordinator, _ = _setup(hass, mock_config_entry)
+        coordinator._sensor_offsets.observe(PRIMARY, 0.4)
+        coordinator._head_offsets.load_state({AC: {"heat": [3.2, 120]}})
+
+        changes = coordinator.reset_learned_offsets(PRIMARY)
+        assert PRIMARY not in changes["sensor_cal_offsets"]
+        assert coordinator._sensor_offsets.peek(PRIMARY) == 0.0
+        assert changes["ac_head_offsets"] == {AC: {"heat": [3.2, 120]}}  # only the named instrument moves
+
+        changes = coordinator.reset_learned_offsets(AC)
+        assert AC not in changes["ac_head_offsets"]
+        assert coordinator._head_offsets.peek(AC, "heat") == (0.0, 0)

@@ -140,3 +140,24 @@ def test_applied_offset_is_on_a_half_degree_grid_with_hysteresis():
     assert applied(0.2) == 0.5
     assert applied(1.06) == 1.0
     assert applied(1.93) == 2.0
+
+
+def test_peek_reports_the_raw_ema_and_count_before_the_gate():
+    tracker = HeadOffsetTracker()
+    tracker.load_state({AC: {"heat": [2.5, 9]}})
+    assert tracker.peek(AC, "heat") == (2.5, 9)
+    assert tracker.peek(AC, "cool") == (0.0, 0)
+
+
+def test_clear_drops_every_direction_once():
+    tracker = HeadOffsetTracker()
+    tracker.load_state({AC: {"heat": [2.5, 50], "idle": [0.3, 50]}, "climate.other": {"heat": [1.0, 50]}})
+    tracker.offset(AC, "heat")  # seed the applied-grid cache too
+    assert tracker.clear(AC) is True
+    assert tracker.dirty
+    assert tracker.fine_offset(AC, "heat") == 0.0
+    assert not tracker.has(AC, "idle")
+    assert set(tracker.get_state()) == {"climate.other"}
+    tracker.dirty = False
+    assert tracker.clear(AC) is False
+    assert not tracker.dirty

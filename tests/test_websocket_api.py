@@ -1488,6 +1488,79 @@ async def test_thermal_reset_nonexistent_room(ws_hass, store, connection):
     connection.send_result.assert_called_once_with(22, {"success": True})
 
 
+# ---------------------------------------------------------------------------
+# Learned-offset reset tests
+# ---------------------------------------------------------------------------
+
+
+def _make_coordinator_with_offsets(ws_hass):
+    """A coordinator mock whose reset mirrors the real trackers' prune payload."""
+    from custom_components.thermalaccountant.managers.head_offset_tracker import HeadOffsetTracker
+    from custom_components.thermalaccountant.managers.sensor_offset_tracker import SensorOffsetTracker
+
+    heads = HeadOffsetTracker()
+    heads.load_state(
+        {"climate.mini": {"heat": [3.2, 120]}, "climate.other": {"idle": [0.4, 90]}}
+    )
+    sensors = SensorOffsetTracker()
+    sensors.load_state({"sensor.bad": [-1.0, 40]})
+
+    coordinator = MagicMock()
+
+    def _reset(entity_id):
+        heads.clear(entity_id)
+        sensors.clear(entity_id)
+        return {
+            "ac_head_offsets": heads.get_state(),
+            "sensor_cal_offsets": sensors.get_state(),
+        }
+
+    coordinator.reset_learned_offsets = MagicMock(side_effect=_reset)
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    return coordinator
+
+
+@pytest.mark.asyncio
+async def test_offsets_reset_clears_instrument_and_persists(ws_hass, store, connection):
+    """Resetting one instrument prunes both learners and stores the result."""
+    from custom_components.thermalaccountant.websocket_api import websocket_offsets_reset
+
+    await store.async_load()
+    await store.async_save_settings(
+        {
+            "ac_head_offsets": {"climate.mini": {"heat": [3.2, 120]}},
+            "sensor_cal_offsets": {"sensor.bad": [-1.0, 40]},
+        }
+    )
+
+    coordinator = _make_coordinator_with_offsets(ws_hass)
+
+    msg = {"id": 40, "type": "thermalaccountant/offsets/reset", "entity_id": "climate.mini"}
+    await websocket_offsets_reset.__wrapped__(ws_hass, connection, msg)
+
+    coordinator.reset_learned_offsets.assert_called_once_with("climate.mini")
+    connection.send_result.assert_called_once_with(40, {"success": True})
+    settings = store.get_settings()
+    assert "climate.mini" not in settings["ac_head_offsets"]  # its own entry gone
+    assert "climate.other" in settings["ac_head_offsets"]  # a sibling unit survives
+    assert settings["sensor_cal_offsets"] == {"sensor.bad": [-1.0, 40]}  # other instruments untouched
+
+
+@pytest.mark.asyncio
+async def test_offsets_reset_without_coordinator_errors(ws_hass, store, connection):
+    """No coordinator: error, nothing persisted."""
+    from custom_components.thermalaccountant.websocket_api import websocket_offsets_reset
+
+    await store.async_load()
+    ws_hass.data[DOMAIN].pop("coordinator", None)
+
+    msg = {"id": 41, "type": "thermalaccountant/offsets/reset", "entity_id": "sensor.bad"}
+    await websocket_offsets_reset.__wrapped__(ws_hass, connection, msg)
+
+    assert connection.send_error.call_args[0][1] == "no_coordinator"
+    connection.send_result.assert_not_called()
+
+
 # --- Mold risk settings tests ---
 
 
@@ -2072,14 +2145,14 @@ async def test_analytics_model_has_occupancy_sensors_false(ws_hass, store, conne
 
 
 def test_register_websocket_commands(hass):
-    """async_register_websocket_commands registers all 16 commands."""
+    """async_register_websocket_commands registers all 17 commands."""
     from unittest.mock import patch
 
     from custom_components.thermalaccountant.websocket_api import async_register_websocket_commands
 
     with patch("custom_components.thermalaccountant.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 16
+        assert mock_reg.call_count == 17
 
 
 # ---------------------------------------------------------------------------

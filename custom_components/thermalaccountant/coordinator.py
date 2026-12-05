@@ -788,10 +788,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         except (TypeError, ValueError):
             return None
         corrected = False
+        head, head_n = 0.0, 0
         if unit:
             intent = _STATE_OF_ACTION.get(str(attrs.get("hvac_action") or ""), "idle")
+            head, head_n = self._head_offsets.peek(entity_id, intent)
             if self._head_offsets.has(entity_id, intent):
-                base_c -= self._head_offsets.fine_offset(entity_id, intent)
+                base_c -= head
                 corrected = True
         try:
             manual = float((room.get("sensor_calibration") or {}).get(entity_id, 0) or 0)
@@ -807,6 +809,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             "learned": round(learned, 2),
             "learned_raw": round(self._sensor_offsets.peek(entity_id) if auto_cal else 0.0, 2),
             "learned_n": self._sensor_offsets.count(entity_id) if auto_cal else 0,
+            "head": round(head, 2),
+            "head_n": head_n,
             "age": self._entity_report_age(state),
             "unit": unit,
             "corrected": corrected,
@@ -946,6 +950,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                         "learned": e.get("learned", 0.0),
                         "learned_raw": e.get("learned_raw", 0.0),
                         "learned_n": e.get("learned_n", 0),
+                        "head": e.get("head", 0.0),
+                        "head_n": e.get("head_n", 0),
                         "unit": e.get("unit", False),
                         "corrected": e.get("corrected", False),
                         "suspended": e.get("suspended", False),
@@ -3896,6 +3902,20 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._residual_tracker.clear_all()
         self._residual_learner.clear_all()
         return room_ids
+
+    def reset_learned_offsets(self, entity_id: str) -> dict:
+        """Drop every learned correction for one instrument.
+
+        The panel's offset box clears both learners at once: the sensor's
+        calibration EMA and all of a unit's head-offset directions. Returns the
+        pruned settings payload so the caller can persist it.
+        """
+        self._head_offsets.clear(entity_id)
+        self._sensor_offsets.clear(entity_id)
+        return {
+            "ac_head_offsets": self._head_offsets.get_state(),
+            "sensor_cal_offsets": self._sensor_offsets.get_state(),
+        }
 
     def boost_learning(self, area_id: str) -> int | None:
         """Boost EKF covariance for a room. Returns n_observations, None without a model."""

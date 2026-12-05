@@ -47,6 +47,10 @@ export interface TempSourceDetail {
   unit?: boolean;
   /** True when a learned head offset backed the unit reading this cycle. */
   corrected?: boolean;
+  /** Head offset on the unit's current direction, in °C (EMA before the gate too). */
+  head?: number;
+  /** Samples behind that head offset; feeds progress the same way learned_n does. */
+  head_n?: number;
   /** True while the room suspends this source as a frozen/replayed reading. */
   suspended?: boolean;
   active: boolean;

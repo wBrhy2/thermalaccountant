@@ -11,6 +11,7 @@ import type {
 import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
+import { showToast } from "../utils/toast";
 import { tempUnit, formatTemp, toDisplayDelta, toCelsiusDelta } from "../utils/temperature";
 import { formatMinutes, formatNumber, formatPercent } from "../utils/format";
 import { entityReportAgeSeconds } from "../utils/report-age";
@@ -328,7 +329,9 @@ export class RsSensorSection extends LitElement {
         this._row(
           s.entity_id,
           "mdi:heat-wave",
-          [localize("detail.sensors.ancillary", l), this._ancillaryKindNote(s, l)].filter(Boolean).join(" · "),
+          [localize("detail.sensors.ancillary", l), this._ancillaryKindNote(s, l)]
+            .filter(Boolean)
+            .join(" · "),
           this._auxValue(s),
           this._auxActive(s) ? "var(--rs-warn)" : "",
         ),
@@ -928,7 +931,9 @@ export class RsSensorSection extends LitElement {
         .value=${
           this.sensorCalibration[entityId] != null
             ? toDisplayDelta(this.sensorCalibration[entityId], this.hass)
-            : null
+            : Math.abs(this._learnedInForce(entityId)) >= 0.05
+              ? Number(toDisplayDelta(this._learnedInForce(entityId), this.hass).toFixed(1))
+              : null
         }
         @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
           this._setCalibration(
@@ -1489,6 +1494,32 @@ export class RsSensorSection extends LitElement {
         composed: true,
       }),
     );
+    // The box shows the in-force correction; emptying it discards the learned half too.
+    if ((value === null || value === 0) && this._hasLearned(id)) void this._resetLearned(id);
+  }
+
+  /** What the correction learns on its own for this source right now: sensor EMA minus the unit head bias. */
+  private _learnedInForce(id: string): number {
+    const d = this._sourceDetail(id);
+    if (!d) return 0;
+    return (d.learned || d.learned_raw || 0) - (d.head || 0);
+  }
+
+  /** Any learned state behind this source, gated or not: what a reset would throw away. */
+  private _hasLearned(id: string): boolean {
+    const d = this._sourceDetail(id);
+    if (!d) return false;
+    return d.learned_n > 0 || (d.head_n ?? 0) > 0 || Math.abs(this._learnedInForce(id)) >= 0.05;
+  }
+
+  private async _resetLearned(id: string) {
+    const l = this.hass.language;
+    try {
+      await this.hass.callWS({ type: "thermalaccountant/offsets/reset", entity_id: id });
+      showToast(this, localize("sensors.learned_reset_done", l, { name: this._entityName(id) }), l);
+    } catch {
+      showToast(this, localize("sensors.learned_reset_failed", l), l);
+    }
   }
 
   private _fireSensorChanged(key: string, value: boolean | number | null) {
