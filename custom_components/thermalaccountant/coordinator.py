@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import deque
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from functools import partial
@@ -69,6 +70,7 @@ from .const import (
     TARGET_REASON_VACANT,
     TARGET_REASON_VACATION,
     THERMAL_SAVE_CYCLES,
+    TEMP_ROLLING_WINDOW_MIN_DEFAULT,
     TOU_ARRIVAL_MIN_CONFIDENCE,
     UPDATE_INTERVAL,
     TargetTemps,
@@ -378,6 +380,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._mode_seeded: set[str] = set()
         # Sensor dropout fallback: last valid temperature per room
         self._last_valid_temps: dict[str, tuple[float, float]] = {}  # {area_id: (celsius, monotonic_ts)}
+        # Rolling samples behind the readout temperature (display only): every
+        # fresh view value this cycle, trimmed to the configured window.
+        self._readout_samples: dict[str, deque[tuple[float, float]]] = {}
         self.recent_temps = RecentTemps()
         # Startup guard: rooms with at least one valid temperature reading since
         # coordinator start. Full Control rooms send no device commands until then
@@ -793,7 +798,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if unit:
             intent = _STATE_OF_ACTION.get(str(attrs.get("hvac_action") or ""), "idle")
             head, head_n = self._head_offsets.peek(entity_id, intent)
-            if self._head_offsets.has(entity_id, intent):
+            if auto_cal and self._head_offsets.has(entity_id, intent):
                 base_c -= head
                 corrected = True
         try:
@@ -984,11 +989,32 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         if current_temp is None:
             src_kind, src_entity, src_age_min = None, None, None
+        # Rolling window behind the readout temperature: instruments jitter
+        # between cycles (an AC's own sensor moves with its airflow); the
+        # displayed value is the mean of the window, while control and
+        # learning keep using the live view value. A cache fallback feeds
+        # nothing: a stuck cache must not masquerade as a stable room.
+        readout_smoothed: float | None = None
+        window_min = float(settings.get("temp_readout_window_min", TEMP_ROLLING_WINDOW_MIN_DEFAULT))
+        samples = self._readout_samples.setdefault(area_id, deque())
+        if window_min <= 0 or src_kind == "cache":
+            if window_min <= 0:
+                samples.clear()
+        elif current_temp is not None:
+            now_ts = time.time()
+            samples.append((now_ts, current_temp))
+        if samples:
+            cutoff = time.time() - window_min * 60.0
+            while samples and samples[0][0] < cutoff:
+                samples.popleft()
+        if samples:
+            readout_smoothed = round(sum(v for _, v in samples) / len(samples), 2)
         self._temp_sources_state[area_id] = {
             "temp_source": src_kind,
             "temp_source_entity": src_entity,
             "temp_source_age_min": src_age_min,
             "temp_source_details": details,
+            "current_temp_smoothed": readout_smoothed,
             "sensor_suspended": {
                 d["entity"]: self._frozen.reason(d["entity"]) or "" for d in details if d.get("suspended")
             },
@@ -1381,7 +1407,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         air_quality = self._evaluate_air_quality(area_id, room)
 
-        if has_external_sensor:
+        if has_external_sensor and room.get("sensor_auto_calibrate", True):
             self._observe_head_offsets(
                 room,
                 current_temp_raw,
@@ -1664,7 +1690,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             q_aux=q_aux,
             q_rebound=q_rebound,
             previous_heat_sources=self._heat_source_states.get(area_id, "none"),
-            head_offsets=self._head_offsets,
+            head_offsets=self._head_offsets if room.get("sensor_auto_calibrate", True) else None,
             price_level=self._price_level_for(room),
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
@@ -2736,8 +2762,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         _relevant_offsets = {_direct_offsets.get(eid, 0.0) for eid in _mode_relevant_eids}
         _display_offset = _relevant_offsets.pop() if _all_direct and len(_relevant_offsets) == 1 else 0.0
         # Same rule for the learned AC sensor offset: shown only when the room's proportional ACs agree
+        _auto_cal = bool(room.get("sensor_auto_calibrate", True))
         _head_shift = 0.0
-        if has_external_sensor and mode in (MODE_HEATING, MODE_COOLING):
+        if has_external_sensor and _auto_cal and mode in (MODE_HEATING, MODE_COOLING):
             _intent = "heat" if mode == MODE_HEATING else "cool"
             _shifts = {
                 self._head_offsets.offset(eid, _intent) for eid in get_ac_eids(_room_devices) if eid not in _direct_eids
@@ -2749,7 +2776,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 for eid in get_ac_eids(_room_devices)
                 if eid not in _direct_eids
             }
-            if has_external_sensor
+            if has_external_sensor and _auto_cal
             else {}
         )
 
@@ -3811,6 +3838,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._rooms_to_switch_off.discard(area_id)
         self._rooms_switched_off.discard(area_id)
         self._last_valid_temps.pop(area_id, None)
+        self._readout_samples.pop(area_id, None)
         self.recent_temps.forget(area_id)
         self._had_valid_temp.discard(area_id)
         self._startup_guard_warned.discard(area_id)

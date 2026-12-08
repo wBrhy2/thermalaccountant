@@ -13,7 +13,7 @@ import {
 } from "../../utils/room-state";
 import { localize } from "../../utils/localize";
 import { errorText } from "../../utils/errors";
-import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
+import { formatTempLocale, readoutTemp, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { formatPercent } from "../../utils/format";
 import { buildSparkline, type SparklinePaths, type RecentTemp } from "../../utils/sparkline";
 import { quickMessage, quickOptions, quickValueOf, type QuickValue } from "../../utils/override";
@@ -505,7 +505,7 @@ export class RsRoomCard extends LitElement {
   private _renderTemps(kind: RoomKind) {
     const live = this.config?.live;
     const unit = tempUnit(this.hass);
-    const temp = live?.current_temp;
+    const temp = readoutTemp(live);
     const hum = live?.current_humidity;
     return html`<div class="temps">
       ${

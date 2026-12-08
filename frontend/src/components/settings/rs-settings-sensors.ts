@@ -24,6 +24,8 @@ export class RsSettingsSensors extends RsSettingsBase {
   @property({ type: Boolean }) public outdoorUnavailableNotify = true;
   /** Multi-source temperature: minutes without a report before a sensor counts as stale. */
   @property({ type: Number }) public sensorStaleMinutes = 180;
+  /** Minutes of rolling mean behind the temperature readout; 0 keeps the raw value. */
+  @property({ type: Number }) public tempReadoutWindowMin = 5;
   /** Global default for the frozen-source suspension; each room can override. */
   @property({ type: Boolean }) public sensorFrozenCheckEnabled = false;
   @property({ type: Number }) public sensorFrozenMinutes = 30;
@@ -251,6 +253,18 @@ export class RsSettingsSensors extends RsSettingsBase {
             this._fire("sensorStaleMinutes", e.detail.value)}
         ></rs-number-field>
         <span class="field-hint">${localize("settings.sensor_stale_hint", l)}</span>
+        <rs-number-field
+          .label=${localize("settings.temp_readout_avg_label", l)}
+          .info=${localize("settings.temp_readout_avg_info", l)}
+          suffix="min"
+          .min=${0}
+          .max=${120}
+          .step=${1}
+          .value=${this.tempReadoutWindowMin}
+          @value-changed=${(e: CustomEvent<{ value: number }>) =>
+            this._fire("tempReadoutWindowMin", e.detail.value)}
+        ></rs-number-field>
+        <span class="field-hint">${localize("settings.temp_readout_avg_hint", l)}</span>
       </div>
 
       <div class="settings-section">

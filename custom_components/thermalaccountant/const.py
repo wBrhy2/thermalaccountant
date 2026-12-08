@@ -282,6 +282,9 @@ MAX_SENSOR_STALENESS = 300
 # Learned corrections are the slow EMA of (truth - base) per entity; manual
 # calibration sits on top of it.
 SENSOR_STALE_MINUTES_DEFAULT = 180  # 3 h without a report = stale
+# Rolling mean window for the temperature shown in readouts (climate entity,
+# cards, panel). Control and learning keep using the live view value.
+TEMP_ROLLING_WINDOW_MIN_DEFAULT = 5.0
 SENSOR_AGREEMENT_BAND_C = 0.5  # stale-higher-vs-fresh agreement keeps the higher-priority sensor
 SENSOR_OFFSET_ALPHA = 0.1  # EMA weight of each paired observation
 SENSOR_OFFSET_MAX_K = 3.0  # pairs further apart than this are skipped (different instrument, not a drift)

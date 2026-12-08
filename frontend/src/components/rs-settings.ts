@@ -109,6 +109,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["forecast_wind_entity", plain("forecastWindEntity", "")],
   ["outdoor_unavailable_notify", plain("outdoorUnavailableNotify", true)],
   ["sensor_stale_minutes", plain("sensorStaleMinutes", 180)],
+  ["temp_readout_window_min", plain("tempReadoutWindowMin", 5)],
   ["sensor_frozen_check_enabled", plain("sensorFrozenCheckEnabled", false)],
   ["sensor_frozen_minutes", plain("sensorFrozenMinutes", 30)],
   ["prediction_enabled", plain("predictionEnabled", true)],
@@ -281,6 +282,7 @@ export class RsSettings extends LitElement {
   @state() private _forecastWindEntity = "";
   @state() private _outdoorUnavailableNotify = true;
   @state() private _sensorStaleMinutes = 180;
+  @state() private _tempReadoutWindowMin = 5;
   @state() private _sensorFrozenCheckEnabled = false;
   @state() private _sensorFrozenMinutes = 30;
   @state() private _predictionEnabled = true;
@@ -567,6 +569,7 @@ export class RsSettings extends LitElement {
           .forecastWindEntity=${this._forecastWindEntity}
           .outdoorUnavailableNotify=${this._outdoorUnavailableNotify}
           .sensorStaleMinutes=${this._sensorStaleMinutes}
+          .tempReadoutWindowMin=${this._tempReadoutWindowMin}
           .sensorFrozenCheckEnabled=${this._sensorFrozenCheckEnabled}
           .sensorFrozenMinutes=${this._sensorFrozenMinutes}
           @setting-changed=${this._onSettingChanged}

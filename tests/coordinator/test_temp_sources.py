@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -402,3 +403,52 @@ class TestOffsetReset:
         changes = coordinator.reset_learned_offsets(AC)
         assert AC not in changes["ac_head_offsets"]
         assert coordinator._head_offsets.peek(AC, "heat") == (0.0, 0)
+
+
+class TestAutoCalibrateSwitch:
+    """The room's switch off zeroes every automatic inter-sensor correction."""
+
+    @pytest.mark.asyncio
+    async def test_off_applies_no_head_and_no_sensor_correction(self, hass, mock_config_entry):
+        extra = {AC: _ac_state("heat", 22.3, 30.0, action="heating")}
+        room_over = {
+            "temperature_sensor": AC,
+            "backup_temperature_sensors": [BACKUP],
+            "devices": [{"entity_id": AC, "type": "ac", "role": "auto", "heating_system_type": ""}],
+            "acs": [AC],
+            "sensor_auto_calibrate": False,
+        }
+        coordinator, _ = _setup(hass, mock_config_entry, room_over=room_over, states_extra=extra)
+        await coordinator._async_update_data()  # first cycle runs the one-time store load
+        coordinator._head_offsets._offsets[AC] = {"heat": [2.3, 50]}
+        coordinator._sensor_offsets._offsets[BACKUP] = [1.5, 9]
+        state = (await coordinator._async_update_data())["rooms"][AREA]
+        assert state["current_temp"] == pytest.approx(22.3)  # a learned offset acts as zero
+        det = {d["entity"]: d for d in state["temp_source_details"]}
+        assert det[AC]["corrected"] is False
+        assert det[AC]["head"] == 2.3  # still shown for context, never applied
+        assert det[BACKUP]["learned"] == 0.0  # the sensor EMA is gated the same way
+        # With calibration off nobody feeds the head-offset learner either
+        n_before = coordinator._head_offsets._offsets[AC]["heat"][1]
+        await coordinator._async_update_data()
+        assert coordinator._head_offsets._offsets[AC]["heat"][1] == n_before
+
+
+class TestReadoutSmoothing:
+    @pytest.mark.asyncio
+    async def test_smoothed_readout_means_the_window(self, hass, mock_config_entry):
+        coordinator, _ = _setup(hass, mock_config_entry)
+        await coordinator._async_update_data()  # one 20.0 sample
+        # A 24.0 read a minute ago sits inside the default 5-minute window
+        coordinator._readout_samples[AREA] = deque([(time.time() - 60.0, 24.0)])
+        state = (await coordinator._async_update_data())["rooms"][AREA]
+        assert state["current_temp"] == pytest.approx(20.0)  # control keeps the live value
+        assert state["current_temp_smoothed"] == pytest.approx(22.0)
+
+    @pytest.mark.asyncio
+    async def test_window_zero_disables_the_smoothing(self, hass, mock_config_entry):
+        coordinator, _ = _setup(hass, mock_config_entry, settings_over={"temp_readout_window_min": 0})
+        await coordinator._async_update_data()
+        state = (await coordinator._async_update_data())["rooms"][AREA]
+        assert state["current_temp"] == pytest.approx(20.0)
+        assert state["current_temp_smoothed"] is None

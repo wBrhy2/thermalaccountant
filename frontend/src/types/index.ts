@@ -58,6 +58,8 @@ export interface TempSourceDetail {
 
 export interface RoomLiveData {
   current_temp: number | null;
+  /** Mean of the configured rolling window behind the readouts; null before samples exist. */
+  current_temp_smoothed?: number | null;
   current_humidity: number | null;
   /** Active ancillary heat duty (0-1) the model learned and predicts with this cycle. */
   q_aux?: number;
@@ -540,6 +542,8 @@ export interface GlobalSettings {
   forecast_wind_entity?: string;
   outdoor_unavailable_notify?: boolean;
   sensor_stale_minutes?: number;
+  /** Minutes of rolling mean behind the temperature readout; 0 keeps the raw value. */
+  temp_readout_window_min?: number;
   /** Global default for freezing suspended sources; each room can override. */
   sensor_frozen_check_enabled?: boolean;
   sensor_frozen_minutes?: number;

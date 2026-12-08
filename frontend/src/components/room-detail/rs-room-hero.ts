@@ -13,7 +13,7 @@ import {
   priceShiftInfo,
 } from "../../utils/room-state";
 import { localize, type TranslationKey } from "../../utils/localize";
-import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
+import { formatTempLocale, readoutTemp, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { formatMinutes, formatNumber, formatPercent } from "../../utils/format";
 import { buildSparkline, type RecentTemp, type SparklinePaths } from "../../utils/sparkline";
 import { NO_OVERRIDE, type EffectiveOverride } from "../../utils/override";
@@ -605,7 +605,7 @@ export class RsRoomHero extends LitElement {
       ${
         live.current_temp != null
           ? html`<div class="now">
-              ${formatTempLocale(live.current_temp, this.hass)}<small>${unit}</small>
+              ${formatTempLocale(readoutTemp(live) ?? live.current_temp, this.hass)}<small>${unit}</small>
             </div>`
           : html`<div class="now none">--</div>`
       }

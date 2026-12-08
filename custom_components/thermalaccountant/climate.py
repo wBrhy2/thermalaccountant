@@ -294,14 +294,21 @@ class ThermalAccountantOverrideClimate(CoordinatorEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
-        """Return the room's current temperature from coordinator data."""
+        """Return the room's current temperature from coordinator data.
+
+        The readout rides the rolling window (Settings → Sensors); control and
+        learning keep the live view value. Without window samples the raw
+        reading answers.
+        """
         data = self.coordinator.data
         if not data:
             return None
         room_data = data.get("rooms", {}).get(self._area_id)
         if not room_data:
             return None
-        val = room_data.get("current_temp")
+        val = room_data.get("current_temp_smoothed")
+        if not isinstance(val, (int, float)):
+            val = room_data.get("current_temp")
         return float(val) if isinstance(val, (int, float)) else None
 
     # HA before 2026.11 reads the old names; a class providing both makes newer HA use native_*
@@ -526,7 +533,10 @@ class ThermalAccountantRoomClimate(CoordinatorEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
-        val = self._live().get("current_temp")
+        # Same readout rule as the room entity: rolling window first, raw as fallback.
+        val = self._live().get("current_temp_smoothed")
+        if not isinstance(val, (int, float)):
+            val = self._live().get("current_temp")
         return float(val) if isinstance(val, (int, float)) else None
 
     @property

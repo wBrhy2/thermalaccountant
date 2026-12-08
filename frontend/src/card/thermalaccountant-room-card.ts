@@ -18,6 +18,7 @@ import { modeStyles } from "../styles/shared-mode-styles";
 import { tokens } from "../styles/tokens";
 import {
   formatTempLocale,
+  readoutTemp,
   tempUnit,
   toCelsius,
   toDisplay,
@@ -290,7 +291,7 @@ export class ThermalAccountantRoomCard extends LitElement {
           </div>
           <div class="temps">
             <span class="current">
-              ${live?.current_temp != null ? formatTempLocale(live.current_temp, this.hass) : "--"}<span
+              ${live?.current_temp != null ? formatTempLocale(readoutTemp(live) ?? live.current_temp, this.hass) : "--"}<span
                 class="unit"
                 >${tempUnit(this.hass)}</span
               >
@@ -396,7 +397,7 @@ export class ThermalAccountantRoomCard extends LitElement {
     return html`
       <div class="temps">
         <span class="current">
-          ${live.current_temp != null ? formatTempLocale(live.current_temp, this.hass) : "--"}<span
+          ${live.current_temp != null ? formatTempLocale(readoutTemp(live) ?? live.current_temp, this.hass) : "--"}<span
             class="unit"
             >${unit}</span
           >

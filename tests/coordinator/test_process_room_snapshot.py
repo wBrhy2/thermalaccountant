@@ -34,6 +34,7 @@ def _setup_coordinator(hass, mock_config_entry, rooms, settings=None):
 NORMAL_ROOM_KEYS = {
     "area_id",
     "current_temp",
+    "current_temp_smoothed",
     "current_temp_raw",
     "current_humidity",
     "target_temp",
@@ -109,6 +110,7 @@ NORMAL_ROOM_KEYS = {
 OUTDOOR_ROOM_KEYS = {
     "area_id",
     "current_temp",
+    "current_temp_smoothed",
     "current_temp_raw",
     "current_humidity",
     "target_temp",
