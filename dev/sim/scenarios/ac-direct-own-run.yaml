@@ -2,7 +2,7 @@ name: ac-direct-own-run
 description: >
   Winter, a heat pump split heating a room on its own with setpoint_mode direct. The
   unit gets the room target and regulates in its own deadband (on 0.5 K below, off
-  0.5 K above, return-air offset 0 like a unit on a remote sensor). ThermalAccountant used to
+  0.5 K above, sensor offset 0 like a unit on a remote sensor). ThermalAccountant used to
   switch it off the moment the room read the target, a few minutes into a compressor
   run the unit would have ended by itself, and back on shortly after, so it started
   about twice as often as on its own thermostat. The cooling side of the same rule:

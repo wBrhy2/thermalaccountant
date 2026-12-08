@@ -4,9 +4,9 @@ The room's truth is whatever its highest-priority fresh view says (see the
 coordinator's multi-source resolution). Every other source is a view of that
 truth: ``base + offset = truth``. The offset is the sum of a manual calibration
 (stored on the room) and this slow EMA, fed only with simultaneous pairs where
-both sides are trainable - fresh, and a unit's own sensor only once its head
-offset corrects it, so the loop calibrates instruments against corrected
-readings and never against a bias. A room can name a reference instrument per
+both sides are fresh, so the loop calibrates instruments against the room's
+truth view - a unit's reading carrying its learned head offset wherever one
+exists. A room can name a reference instrument per
 sensor ("calibrate from", stored on the room): the EMA then measures against
 that sensor's corrected reading while it is fresh, falling back to the room's
 truth when it is not.

@@ -1,7 +1,7 @@
-name: ac-direct-warm-head-cooling
+name: ac-direct-head-offset-cooling
 description: >
-  Tropical days, a split AC with setpoint_mode direct mounted under the ceiling: its own
-  sensor reads 1 K above the room sensor, so it keeps cooling well past the target it
+  Tropical days, a split AC with setpoint_mode direct whose own sensor sits
+  1 K above the room sensor, so it keeps cooling well past the target it
   gets. ThermalAccountant lets a direct unit end its own run (ac-direct-own-run), but only up to
   0.5 K past the target; without that limit this unit ran every run down to the hard
   ceiling, 1 K below the target.
@@ -41,5 +41,5 @@ expect:
   # cool_only mirrors the target onto the heat side, so undershoot is cooling past the target.
   # Seed 1: v1.8.0 17.3 Kh / 77.6 % in band / 171 starts; 0.5 K limit 18.1 / 78.2 / 143;
   # run continued to the hard ceiling (1 K) 30.0 / 51.2 / 27, energy +5 %.
-  - {metric: comfort.undershoot_kh, room: schlafzimmer, max: 23, label: a warm-reading unit stops half a degree past the target}
+  - {metric: comfort.undershoot_kh, room: schlafzimmer, max: 23, label: the offset unit stops half a degree past the target}
   - {metric: comfort.in_band_pct, room: schlafzimmer, min: 70}

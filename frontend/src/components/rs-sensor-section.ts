@@ -625,8 +625,8 @@ export class RsSensorSection extends LitElement {
       .map((e) => e.entity_id)
       .filter((id) => !id.substring(id.indexOf(".") + 1).startsWith("thermalaccountant_"));
     this._areaIds = new Set(areaIds);
-    // Candidates: input_number helpers only through the picker. Climate units measure their
-    // own intake air and are corrected by the learned head offset: full-ranked candidates.
+    // Candidates: input_number helpers only through the picker. Climate units measure the air
+    // at their own spot, converted by the learned head offset: full-ranked candidates.
     const inArea = (kind: SensorKind) =>
       this.hass?.states
         ? areaIds.filter(
@@ -1444,7 +1444,7 @@ export class RsSensorSection extends LitElement {
           <span class="backup-name"
             >${this._entityName(d.entity)}${
               d.unit
-                ? ` · ${localize(d.corrected ? "sensors.device_sensor" : "sensors.device_sensor_uncorrected", l)}`
+                ? ` · ${localize(d.corrected ? "sensors.device_sensor" : "sensors.device_sensor_unlearned", l)}`
                 : ""
             }${d.suspended ? ` · ${localize("sensors.suspended", l)}` : ""}</span
           >
@@ -1498,7 +1498,7 @@ export class RsSensorSection extends LitElement {
     if ((value === null || value === 0) && this._hasLearned(id)) void this._resetLearned(id);
   }
 
-  /** What the correction learns on its own for this source right now: sensor EMA minus the unit head bias. */
+  /** What the correction learns on its own for this source right now: sensor EMA minus the unit head offset. */
   private _learnedInForce(id: string): number {
     const d = this._sourceDetail(id);
     if (!d) return 0;

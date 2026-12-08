@@ -315,12 +315,29 @@ class TouSegment:
 
 
 class TouTimeline:
-    """Tier timeline covering [now, now + horizon] with no gaps."""
+    """Tier timeline covering [now, now + horizon] with no gaps.
 
-    def __init__(self, segments: list[TouSegment], *, current_tier: str, current_rate: float | None) -> None:
+    ``past_edges`` carries recently observed tier transitions (ts, from, to)
+    that lie *before* the horizon: rules anchored on a period that has just
+    ended - the arrive-by-clock coast - keep their live window instead of
+    re-anchoring to the next occurrence the moment the boundary passes.
+    """
+
+    def __init__(
+        self,
+        segments: list[TouSegment],
+        *,
+        current_tier: str,
+        current_rate: float | None,
+        past_edges: list[tuple[float, str, str]] | None = None,
+        tier_since: tuple[str, float] | None = None,
+    ) -> None:
         self.segments = segments
         self.current_tier = current_tier
         self.current_rate = current_rate
+        self.past_edges: list[tuple[float, str, str]] = list(past_edges or [])
+        # (tier, start_ts) of the period running right now, when known.
+        self.tier_since = tier_since
 
     def _segment_at(self, ts: float) -> TouSegment | None:
         if not self.segments:
@@ -472,6 +489,14 @@ class TouManager:
         self._observed_seeded = False
         self._held_tier: str | None = None
         self._pending_tier: tuple[str, float] | None = None
+        # Tier transitions observed while running: (ts, from, to). The timeline
+        # only paints from "now", so without this memory an "arrive by clock"
+        # coast - anchored on the period that just ENDED - would vanish at the
+        # boundary it was built to survive and re-anchor to the next period.
+        # A restart loses the memory: the coast resumes at the next observed
+        # transition, which daily use always covers before the promise is due.
+        self._tier_since: tuple[str, float] | None = None
+        self._past_edges: list[tuple[float, str, str]] = []
 
     @property
     def timeline(self) -> TouTimeline | None:
@@ -518,6 +543,7 @@ class TouManager:
         current, rate, unit, source = self._apply_extra_tiers(settings, current, rate, unit, source, now)
         self._source_kind = source
         self._rate_unit = unit
+        self._track_tier_edges(settings, current, now)
 
         lookahead = str(settings.get("tou_lookahead") or "auto")
         events: list[tuple[float, float, str, float | None]] = []
@@ -550,10 +576,51 @@ class TouManager:
                 self._observe_rate(next_tier, next_rate, next_unit)
 
         segments = self._paint_segments(now, horizon, current, events)
-        timeline = TouTimeline(segments, current_tier=current, current_rate=rate)
+        timeline = TouTimeline(
+            segments,
+            current_tier=current,
+            current_rate=rate,
+            past_edges=list(self._past_edges),
+            tier_since=self._tier_since,
+        )
         self._timeline = timeline
         await self._async_persist_history()
         return timeline
+
+    def _track_tier_edges(self, settings: dict[str, Any], tier: str, now: float) -> None:
+        """Remember tier transitions the freshly painted timeline cannot see.
+
+        Segments cover [now, now + horizon], so the boundary where the current
+        tier began - and the period that ended there - are invisible once they
+        pass. An arrive-by-clock coast anchored on a period's END would then
+        vanish at the very boundary it was built to carry the room across,
+        re-anchoring to the period's next occurrence instead. This memory keeps
+        the just-elapsed edge part of the anchor set until its horizon is gone.
+
+        The first sight of a tier also seeds the in-progress period's true
+        start from the period entity's own ``last_changed`` when the source
+        knows it, so start-anchored rules ("for N minutes") measure from the
+        tier's real beginning rather than from this cycle.
+        """
+        if tier == TOU_TIER_UNKNOWN:
+            return  # a source blip is not a tier edge
+        if self._tier_since is None:
+            start = now
+            if self._source_kind == TOU_SOURCE_PERIOD:
+                state = self.hass.states.get(str(settings.get("tou_period_entity") or ""))
+                changed = getattr(state, "last_changed", None) if state is not None else None
+                if isinstance(changed, datetime):
+                    ts = changed.timestamp()
+                    if now - TOU_TIMELINE_HORIZON_MINUTES * 60.0 <= ts <= now:
+                        start = ts
+            self._tier_since = (tier, start)
+            return
+        if self._tier_since[0] == tier:
+            return
+        self._past_edges.append((now, self._tier_since[0], tier))
+        cutoff = now - TOU_TIMELINE_HORIZON_MINUTES * 60.0
+        self._past_edges = [edge for edge in self._past_edges if edge[0] >= cutoff][-48:]
+        self._tier_since = (tier, now)
 
     def _resolve_current_tier(self, settings: dict[str, Any]) -> tuple[str, float | None, str, str]:
         """Return (tier, rate, rate_unit, source_kind) for *now*.
@@ -1603,7 +1670,19 @@ class TouManager:
         # tier and only "starts" matching may read it.
         first = timeline.segments[0] if timeline.segments else None
         if first is not None and first.tier != TOU_TIER_UNKNOWN:
-            boundaries = [(first.start, first.tier, first.tier), *boundaries]
+            # Where the in-progress period truly began is known from the
+            # manager's edge memory: measure start-anchored rules from there,
+            # not from this cycle.
+            seed = first.start
+            if timeline.tier_since is not None and timeline.tier_since[0] == first.tier:
+                seed = min(seed, timeline.tier_since[1])
+            boundaries = [(seed, first.tier, first.tier), *boundaries]
+        # Periods that ended before the horizon opened: their end stays an
+        # anchor, so a coast riding on that end survives the boundary it was
+        # built to carry the room across instead of re-anchoring to the
+        # period's next occurrence.
+        boundaries = [*boundaries, *sorted(timeline.past_edges)]
+        now_wall = time.time()
         for rec in records:
             if not rec.get("enabled", True) or area_id not in (rec.get("rooms") or []):
                 continue
@@ -1642,7 +1721,7 @@ class TouManager:
                     if end is None:
                         continue
                     start = b_ts
-                if start < horizon_end and end > start:
+                if start < horizon_end and end > start and end > now_wall:
                     out[side].append({"rec": rec, "start": start, "end": min(end, horizon_end)})
         return out
 

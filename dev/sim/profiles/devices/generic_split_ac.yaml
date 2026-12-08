@@ -1,4 +1,4 @@
-description: Inverter split AC (heat/cool) with return-air sensor and own hysteresis.
+description: Inverter split AC (heat/cool) with own sensor offset per mode and own hysteresis.
 model: ac
 capabilities:
   hvac_modes: ["off", "heat", "cool", "dry", "fan_only", "heat_cool"]
@@ -15,9 +15,9 @@ params:
   kp: 0.6                      # modulation per K error
   deadband_k: 0.5              # compressor off this far past the setpoint (on the device sensor)
   restart_k: 0.5               # back on this far on the demand side
-  sensor_offset_heat_k: 1.5    # return-air sensor near the ceiling reads warmer while heating
+  sensor_offset_heat_k: 1.5    # this unit's sensor reads 1.5 K above the room air while heating
   sensor_offset_cool_k: 0.0
-  sensor_offset_idle_k: 0.0    # compressor stopped; a unit under the ceiling reads the warm layer once no air moves
+  sensor_offset_idle_k: 0.0    # where this unit's sensor settles once the compressor stopped
   sensor_offset_tau_s: 120     # offset builds up / fades over minutes, not at the compressor edge
   internal_min_run_s: 180
   min_off_s: 180               # restart delay after a stop (anti-short-cycle timer, 3 min in service manuals)

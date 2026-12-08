@@ -46,14 +46,14 @@ def test_radiator_responds_in_minutes():
     assert w.zones["r"].t_air > 18.5  # 1.3x the design load: only 30 % of it is left to warm the mass
 
 
-def test_trv_head_bias_closes_valve_before_room_reaches_setpoint():
+def test_trv_head_offset_closes_valve_before_room_reaches_setpoint():
     w = world(
         {"r": {"initial": {"temperature": 19.0}, "devices": [{"entity_id": "climate.r_trv", "profile": "generic_trv"}]}}
     )
     dev = w.devices["climate.r_trv"]
     dev.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
     run(w, 8 * 3600)
-    # P controller on a biased sensor: the room settles below the TRV setpoint
+    # P controller on the valve-coupled sensor: the room settles below the TRV setpoint
     assert w.zones["r"].t_air < 21.0
     assert dev.sensor_c > w.zones["r"].t_air
 

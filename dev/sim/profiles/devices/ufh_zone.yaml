@@ -15,6 +15,6 @@ params:
   heating_curve: true            # weather-compensated, slope ~0.35 (underfloor 0.2-0.5)
   supply_foot_c: 24
   hysteresis_k: 0.3
-  sensor_bias_k: 0.0
+  sensor_offset_k: 0.0
   radiant_fraction: 0.6
 quirks: []

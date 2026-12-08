@@ -1,19 +1,18 @@
 """Learned offset between an AC's own sensor and the room sensor.
 
-An AC regulates on the sensor in its indoor unit, not on the room sensor
-ThermalAccountant controls against. While the compressor runs, that sensor often reads
-differently from the room: a wall unit under the ceiling draws its intake from
-the warm layer, so it reads warm while heating (and in many rooms while cooling
-too). The unit then stops at a different room temperature than the setpoint
-says: a unit heating with a 1.5 K warm sensor stops at setpoint - 1.5 K.
-
-Stopped, the same unit reads the layer it sits in, often warmer still, and its
-own thermostat then decides when to restart from a setback.
+An AC regulates on the sensor in its indoor unit. That sensor reads the air
+at the unit's spot; a wall sensor reads the air at its own. Between the two
+sits a steady, mode-dependent difference - the geometry of the room and the
+unit's airflow, not a defect. It is worth knowing, because it makes the unit
+stop and restart at a room temperature other than what its setpoint says.
+ThermalAccountant learns it, never assumes it: the unit's reading is a full
+source, and where the room carries a second instrument the learned offset
+converts between the two.
 
 The tracker learns ``T_device - T_room`` per AC for heating, cooling and idle
 (the three differ), from what the device reports as its ``hvac_action``. The
-first minutes after a start or stop are skipped: the offset builds up or fades
-with the airflow, so the first readings still carry the previous state.
+first minutes after a start or stop are skipped: the difference builds up or
+fades with the airflow, so the first readings still carry the previous state.
 """
 
 from __future__ import annotations
@@ -94,7 +93,7 @@ class HeadOffsetTracker:
         """The un-stepped EMA for ``intent`` - full precision, for correcting measurements.
 
         ``offset()`` steps in half degrees so a setpoint never jitters; quantizing
-        a *reading* with it would bias the room's truth by up to a quarter degree.
+        a *reading* with it would shift the room's truth by up to a quarter degree.
         """
         entry = self._offsets.get(entity_id, {}).get(intent)
         if entry is None or entry[1] < HEAD_OFFSET_MIN_SAMPLES:
@@ -120,9 +119,9 @@ class HeadOffsetTracker:
         """True once enough readings back the offset for ``intent``.
 
         The 0.0 that ``offset()`` hands out before calibration cannot be told
-        apart from a genuinely unbiased unit - callers that must not trust an
-        unlearned reading (the ranked unit view's trainable gate) gate on this
-        instead.
+        apart from a unit that already agrees with the room sensor - callers
+        that must know whether a conversion was actually learned (the ranked
+        view's ``corrected`` flag) gate on this instead.
         """
         entry = self._offsets.get(entity_id, {}).get(intent)
         return entry is not None and entry[1] >= HEAD_OFFSET_MIN_SAMPLES

@@ -160,9 +160,10 @@ class TestSourceResolution:
 class TestRankedUnitSources:
     """Climate entities are full-ranked temperature views: no opt-in, no special kind.
 
-    The unit reads its own intake air; the learned head offset corrects that
-    bias. Until it is learned the view still steers comfort, it just does not
-    teach physics (the model and the other instruments' corrections).
+    The unit reads the air at its own spot; where the room carries a second
+    instrument, the learned head offset converts between the two views. An
+    unlearned offset converts by nothing: the unit's reading is the room's
+    temperature by rank, steers comfort and teaches physics like any sensor.
     """
 
     _AC_ROOM = {
@@ -173,7 +174,7 @@ class TestRankedUnitSources:
     }
 
     @pytest.mark.asyncio
-    async def test_uncorrected_unit_first_steers_but_never_trains(self, hass, mock_config_entry):
+    async def test_unit_first_steers_and_trains_without_learned_offset(self, hass, mock_config_entry):
         extra = {AC: _ac_state("heat", 22.5, 30.0, action="heating")}
         room_over = {**self._AC_ROOM, "backup_temperature_sensors": [BACKUP]}
         coordinator, _ = _setup(hass, mock_config_entry, room_over=room_over, states_extra=extra)
@@ -181,8 +182,9 @@ class TestRankedUnitSources:
         assert state["current_temp"] == pytest.approx(22.5)
         assert state["temp_source"] == "primary"
         assert state["temp_source_entity"] == AC
-        assert state["current_temp_raw"] is None  # biased: comfort yes, physics no
-        assert coordinator._sensor_offsets.count(BACKUP) == 0
+        assert state["current_temp_raw"] == pytest.approx(22.5)  # a unit view is a full source
+        # The backup (19.5) calibrates against the unit truth like against any other
+        assert coordinator._sensor_offsets.count(BACKUP) == 1
 
     @pytest.mark.asyncio
     async def test_corrected_unit_first_trains(self, hass, mock_config_entry):
@@ -192,11 +194,12 @@ class TestRankedUnitSources:
         await coordinator._async_update_data()  # first cycle runs the one-time store load
         coordinator._head_offsets._offsets[AC] = {"heat": [2.3, 50]}
         state = (await coordinator._async_update_data())["rooms"][AREA]
-        assert state["current_temp"] == pytest.approx(20.0)  # 22.3 - 2.3 learned bias
+        assert state["current_temp"] == pytest.approx(20.0)  # 22.3 - 2.3 learned offset
         assert state["temp_source"] == "primary"
-        assert state["current_temp_raw"] == pytest.approx(20.0)  # corrected: trainable
-        # The backup (19.5) is measured against the corrected unit view like any truth
-        assert coordinator._sensor_offsets.count(BACKUP) == 1
+        assert state["current_temp_raw"] == pytest.approx(20.0)  # converted: trainable
+        # The backup (19.5) is measured against the unit view like any truth, in both
+        # cycles: the first uncorrected, the second with the offset converted
+        assert coordinator._sensor_offsets.count(BACKUP) == 2
         assert coordinator._sensor_offsets.peek(BACKUP) > 0.0
 
     @pytest.mark.asyncio

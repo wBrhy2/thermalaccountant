@@ -80,7 +80,7 @@ def test_missing_readings_teach_nothing():
 
 
 def test_implausible_offset_is_ignored():
-    """Four kelvin and more is a misplaced or broken sensor, not a bias to correct."""
+    """Four kelvin and more is a misplaced or broken sensor, not a real offset to learn."""
     tracker = HeadOffsetTracker()
     feed(tracker, "heating", 27.0, 21.0)
     assert tracker.get_state() == {}

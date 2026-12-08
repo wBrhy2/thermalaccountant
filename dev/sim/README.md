@@ -13,7 +13,7 @@ the integration: HACS ships only `custom_components/thermalaccountant`.
   sensors, windows, covers, weather with forecasts and people's phones. Behind it runs a
   two-node thermal model per room (air + building mass, radiator water / screed slab as
   emitter nodes), sun position and cloud cover, humidity, people with weekly plans.
-- **Device quirks from the issue tracker**: return-air sensor offsets and internal
+- **Device quirks from the issue tracker**: mount-position sensor offsets and internal
   hysteresis (#436), rejected values (#396, #162), duty cycle (#317), IR units without
   feedback (#416), state lag, side effects of command sequences (#337), unavailable
   after restart (#437, #183), °F and whole-degree rounding (#22, #277).

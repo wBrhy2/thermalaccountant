@@ -76,8 +76,9 @@ def curve_supply_c(p: dict[str, Any], t_out: float, design_default: float) -> fl
 
 @dataclass
 class Trv(SimDevice):
-    """TRV on a hot-water radiator. The head measures air + bias toward the radiator and
-    runs a P controller, so a proportional setpoint from ThermalAccountant acts like real life."""
+    """TRV on a hot-water radiator. The head sits on the valve body, so its reading
+    carries a share of the radiator's warmth, and runs a P controller - a proportional
+    setpoint from ThermalAccountant acts like real life."""
 
     model = "trv"
 
@@ -152,7 +153,7 @@ class Trv(SimDevice):
         h_rad = self._size(env)
         if self.t_rad is None:
             self.t_rad = z.t_air
-        reading = z.t_air + float(p.get("sensor_bias", 0.04)) * (self.t_rad - z.t_air)
+        reading = z.t_air + float(p.get("rad_coupling", 0.04)) * (self.t_rad - z.t_air)
         if env.now >= self._next_report:
             self.sensor_c = round(reading, 1)
             self._next_report = env.now + float(p.get("report_interval_s", 60))
@@ -209,7 +210,7 @@ class Ufh(SimDevice):
         area = z.params.floor_area_m2 * float(p.get("coverage", 0.9))
         if self.t_slab is None:
             self.t_slab = z.t_air
-        reading = z.t_air + float(p.get("sensor_bias_k", 0.0))
+        reading = z.t_air + float(p.get("sensor_offset_k", 0.0))
         self.sensor_c = round(reading, 1)
         hyst = float(p.get("hysteresis_k", 0.3))
         if self.hvac_mode != "heat" or not self.available:
@@ -242,14 +243,15 @@ class Ufh(SimDevice):
 
 @dataclass
 class SplitAc(SimDevice):
-    """Inverter split AC. Controls on its return-air sensor (offset while heating),
-    modulates, has its own deadband and minimum run, dehumidifies while cooling.
+    """Inverter split AC. Controls on its own sensor (placed a mode-dependent distance
+    from the room air), modulates, has its own deadband and minimum run, dehumidifies
+    while cooling.
 
-    The return-air offset builds up and fades with ``sensor_offset_tau_s``: warm air
-    collects at the intake while the compressor runs and is still there right after
-    it stops. With the compressor stopped it settles at ``sensor_offset_idle_k``
-    (default 0): a wall unit under the ceiling reads the warm layer once no air
-    moves past it.
+    The offset from the room air builds up and fades with ``sensor_offset_tau_s``
+    as the compressor starts and stops; while stopped it settles at
+    ``sensor_offset_idle_k`` (default 0). The profile picks size and direction of
+    each mode's offset - it is a property of this simulated unit, not a claim
+    about where real units' sensors must land.
 
     ``capacity_tau_s`` lags the delivered output behind the compressor (inverter soft
     start, refrigerant and coil pull-down; the coil also keeps working briefly after a
@@ -547,7 +549,7 @@ class Heater(SimDevice):
             self.t_body = z.t_air
         power = float(p.get("power_w", 1500))
         h_body = power / 40.0
-        reading = z.t_air + (float(p.get("sensor_bias_k", 0.5)) if self.element else 0.0)
+        reading = z.t_air + (float(p.get("sensor_offset_k", 0.5)) if self.element else 0.0)
         self.sensor_c = round(reading, 1)
         hyst = float(p.get("hysteresis_k", 0.4))
         if self.hvac_mode != "heat" or not self.available:

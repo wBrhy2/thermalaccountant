@@ -1890,6 +1890,65 @@ def test_row_arrive_coast_through_lands_at_period_end() -> None:
     assert adjust(b + 4 * 3600.0 + 60.0, TargetTemps(heat=21.0, cool=None)).heat == 21.0
 
 
+def test_row_arrive_clock_coast_survives_its_anchor_boundary() -> None:
+    """The morning boost: "arrive 22 by 09:00" anchored on the ultra-low period.
+
+    Once the charge period has ENDED, the coast is the whole promise - it must
+    stay live until the clock instead of vanishing at the boundary, which let
+    the next tier's setback rule (ranked under it) snap the target to eco the
+    very minute the price rose.
+    """
+    mgr = TouManager(_make_hass({}))
+    now = time.time()
+    boundary = now - 30 * 60.0  # ultra_low ended half an hour ago; now mid-peak
+    mgr._timeline = TouTimeline(
+        [
+            TouSegment(start=now, end=now + 3.5 * 3600.0, tier=TOU_TIER_MID),
+            TouSegment(start=now + 3.5 * 3600.0, end=now + 16 * 3600.0, tier=TOU_TIER_PEAK),
+        ],
+        current_tier=TOU_TIER_MID,
+        current_rate=None,
+        past_edges=[(boundary, TOU_TIER_ULTRA_LOW, TOU_TIER_MID)],
+    )
+    clock = dt_util.as_local(dt_util.utc_from_timestamp(now + 2 * 3600.0)).strftime("%H:%M")
+    room, settings = _room_schedule(
+        # The real room's mid-peak setback, ranked before the boost: list order
+        # is priority (the later record wins), so the coast outranks it.
+        {"tier": "mid", "edge": "start", "action": "set", "heat": "eco", "until": "tier_window"},
+        {"tier": "ultra_low", "edge": "start", "action": "arrive", "heat": 22.0, "clock": clock},
+    )
+    adjust = mgr.make_adjuster(room, settings)
+    assert adjust is not None
+    # Inside the coast the derived floor (flat 22 without a learned decay)
+    # outranks the eco setback.
+    assert adjust(now + 10.0, TargetTemps(heat=21.0, cool=None)).heat == 22.0
+    # Past the promised clock the setback resumes.
+    assert adjust(now + 2 * 3600.0 + 60.0, TargetTemps(heat=21.0, cool=None)).heat == 17.0
+
+
+@pytest.mark.asyncio
+async def test_observed_tier_change_feeds_the_coast_anchor() -> None:
+    """Two builds across a live ultra_low→mid change record the edge, and a
+    clock-anchored coast compiled from the fresh timeline is active now."""
+    hass = _make_hass({"sensor.rate_period": "ulo_overnight", "sensor.rate": "0.04"})
+    mgr = TouManager(hass)
+    settings = {"tou_enabled": True, "tou_period_entity": "sensor.rate_period", "tou_rate_entity": "sensor.rate"}
+    await mgr.async_build_timeline(settings)
+    assert mgr._tier_since is not None and mgr._tier_since[0] == TOU_TIER_ULTRA_LOW
+    hass.states.get("sensor.rate_period").state = "ulo_mid_peak"
+    timeline = await mgr.async_build_timeline(settings)
+    assert timeline is not None
+    assert len(timeline.past_edges) == 1
+    edge_ts, edge_from, edge_to = timeline.past_edges[0]
+    assert edge_from == TOU_TIER_ULTRA_LOW and edge_to == TOU_TIER_MID
+    assert abs(edge_ts - time.time()) < 5.0
+    clock = dt_util.as_local(dt_util.utc_from_timestamp(time.time() + 2 * 3600.0)).strftime("%H:%M")
+    room, s2 = _room_schedule({"tier": "ultra_low", "edge": "start", "action": "arrive", "heat": 22.0, "clock": clock})
+    adjust = mgr.make_adjuster(room, {"tou_enabled": True, **s2})
+    assert adjust is not None
+    assert adjust(time.time(), TargetTemps(heat=21.0, cool=None)).heat == 22.0
+
+
 def test_row_arrive_fallbacks_flat() -> None:
     """Immature model or wrong drift direction: hold the flat target (coast)."""
     mgr = TouManager(_make_hass({}))

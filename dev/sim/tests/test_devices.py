@@ -87,13 +87,13 @@ def test_ecobee_fahrenheit_range_and_whole_degrees():
     assert d.running_mode == "heat"  # 18 °C = 64.4 °F < 70 °F
 
 
-def test_split_ac_holds_internal_min_run_and_reads_warm_while_heating():
+def test_split_ac_holds_internal_min_run_and_offset_rises_while_heating():
     w, d = _one("generic_split_ac", temp=20.5)
     d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
     run(w, 30)
     assert d.running_mode == "heat"
     run(w, 120)
-    assert d.sensor_c >= 21.5  # return-air offset while heating
+    assert d.sensor_c >= 21.5  # profile places the unit sensor 1.5 K above the room air while heating
     assert d.running_mode == "heat"  # internal min run, although the sensor is past the setpoint
     run(w, 300)
     assert d.running_mode is None
@@ -108,7 +108,7 @@ def test_split_ac_throttles_to_minimum_past_its_setpoint():
     assert d.modulation == pytest.approx(0.3)
 
 
-def test_split_ac_return_air_offset_builds_up_and_fades():
+def test_split_ac_sensor_offset_builds_up_and_fades():
     w, d = _one("generic_split_ac", temp=17.0)
     d.call("set_temperature", {"temperature": 30, "hvac_mode": "heat"}, w.now)
     run(w, 20)
@@ -120,7 +120,7 @@ def test_split_ac_return_air_offset_builds_up_and_fades():
     assert 0.5 < d.sensor_offset_k < 1.5
 
 
-def test_split_ac_idle_offset_reads_the_warm_layer_once_stopped():
+def test_split_ac_idle_offset_settles_once_stopped():
     w, d = _one("generic_split_ac", temp=26.0, sensor_offset_cool_k=1.0, sensor_offset_idle_k=2.0)
     run(w, 900)
     assert d.running_mode is None

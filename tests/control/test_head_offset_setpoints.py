@@ -116,7 +116,7 @@ async def test_unlearned_offset_changes_nothing():
 
 @pytest.mark.asyncio
 async def test_setback_moves_by_the_idle_offset():
-    """Idle on a setback, a sensor reading the warm layer would restart the unit inside the setback."""
+    """Idle on a setback: holding the room-frame value would restart the unit inside its own setback."""
     room = make_room(thermostats=[], acs=[AC])
     room["devices"][0]["idle_action"] = "setback"
     targets = TargetTemps(heat=None, cool=24.0)

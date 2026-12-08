@@ -18,7 +18,7 @@ params:
   supply_foot_c: 25            # radiator curves: slope ~0.9 between 25 °C (+20 °C outdoor) and 55 °C (-12 °C)
   radiator_exponent: 1.3       # EN 442 output exponent, panel radiators 1.25-1.33
   radiant_fraction: 0.3        # share of output going to the mass node
-  sensor_bias: 0.04            # TRV head sees air + bias * (radiator - air), ~1 K at a hot radiator
+  rad_coupling: 0.04           # the head sits on the valve: reading + coupling * (radiator - air), ~1 K at a hot radiator
   p_band_k: 1.0                # valve fully open this far below setpoint
   # Flow share at a valve position: none up to valve_dead_zone, then the rest rescaled to 0..1
   # and raised to valve_flow_exponent. 1.0/0.0 = linear (default). < 1 = concave: a real TRV

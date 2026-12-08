@@ -772,10 +772,11 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         Any ranked entity is a full source: plain sensors and input numbers
         report through their state, a climate unit through its own
-        ``current_temperature``. The unit reading is what the doctrine called
-        poison; it is actually just an instrument with a known, mode-dependent
-        bias - the head-offset learner corrects it and ``corrected`` says
-        whether a correction backed it up yet.
+        ``current_temperature``. A unit's reading is room temperature at the
+        unit's spot; where the room also carries another instrument, the
+        head-offset learner knows the steady, mode-dependent difference
+        between the spots and converts with it. ``corrected`` says whether a
+        learned value backs that conversion this cycle.
         """
         state = self.hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
@@ -836,8 +837,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         Returns (current_temp, current_temp_raw, current_humidity,
         has_external_sensor); ``current_temp_raw`` carries the calibrated
-        reading only when a fresh, corrected view backs it - the gate the
-        model and the head-offset learner train on.
+        reading of the active view whenever that view is fresh - the feed
+        the model and the other instruments' corrections train on.
         """
         temp_sensor_id = room.get("temperature_sensor")
         backup_ids = [str(e) for e in room.get("backup_temperature_sensors", []) if e]
@@ -876,14 +877,15 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 return e["age"] is None or e["age"] < stale_s
 
             def _trainable(e: dict) -> bool:
-                """A view physics may learn from: fresh, and a unit view only once corrected.
+                """A view physics may learn from: any fresh source.
 
-                An uncorrected intake reading is a biased instrument, not a
-                lie: it may well steer comfort (the boost caps and prior MPC
-                already guard what it can demand), but the model and the
-                other instruments' corrections must not train against bias.
+                A unit's own sensor is a full instrument: it is what the
+                device itself regulates on, so the model learns from it the
+                same way, in the same frame the room is steered in. Where a
+                head offset has been learned, the view already speaks the
+                room's frame and training uses that value.
                 """
-                return _fresh(e) and (not e["unit"] or e["corrected"])
+                return _fresh(e)
 
             # A suspended source is out of every decision this cycle: it keeps
             # showing in the readout (flagged), it never holds truth and never feeds.
@@ -915,11 +917,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 if _trainable(active):
                     current_temp_raw = current_temp
                 if auto_cal and current_temp_raw is not None:
-                    # Every fresh, corrected view that is not the truth right now
+                    # Every fresh view that is not the truth right now
                     # gets measured against it - unless the room names a
                     # calibrate-from reference, which is then the master while it
-                    # reports fresh. Corrections are measured against corrected
-                    # readings: nobody calibrates against raw intake air.
+                    # reports fresh. Corrections are measured against the
+                    # truth view: the room's value wherever a learned head
+                    # offset converts a unit's reading.
                     by_entity = {e["entity"]: e for e in entries}
                     for cand in entries:
                         if cand is active or cand["suspended"] or not _trainable(cand):
@@ -2950,9 +2953,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         now = time.time()
         for eid in get_ac_eids(room.get("devices", [])):
             if room_temp is not None and eid == truth_entity:
-                # A unit cannot learn its own bias against itself: that feed
-                # only freezes the offset where it is. Another corrected or
-                # real sensor is the reference, or nothing is.
+                # A unit cannot learn its offset against itself: that feed
+                # only freezes the offset where it is. Another sensor is the
+                # reference, or nothing is.
                 self._head_offsets.observe(eid, None, None, None, now)
                 continue
             state = self.hass.states.get(eid)

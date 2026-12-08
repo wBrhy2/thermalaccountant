@@ -637,9 +637,9 @@ async def async_idle_device(
     them is turned off instead of being held at the setback target (#255).
 
     ``head_offset`` is the learned offset of an AC's own sensor from the room
-    while it is stopped. It moves the setback into the device's frame, so a unit
-    whose sensor reads the warm layer under the ceiling does not restart while
-    the room is still inside the setback.
+    while it is stopped. It moves the setback into the device's frame, so the
+    unit holds its own reading where the room sensor would be at the setback
+    target, and does not restart while the room is still inside the setback.
 
     ``force_off`` marks an explicit user request to shut the room down
     (schedule_off_action / presence_away_action = "off").  It outranks the
@@ -3004,10 +3004,11 @@ class MPCController:
         unit carries the room several degrees past the target. Rooms with both sides
         keep the band rule. The unit gets the value its own sensor
         reads, rounded up (heating) or down (cooling) to its step: an inverter there
-        modulates to minimum and keeps running, where the plain room target would stop
-        a unit whose sensor reads warm. Never past the room target (+ direct offset),
-        only ever lowering (raising for cooling) the held value, and once per hold, so
-        the setpoint does not follow the room up and down (#416).
+        modulates to minimum and keeps running, where the plain room target would
+        let it stop the moment its own reading - a view of the room offset by the
+        learned difference - touches that value. Never past the room target (+ direct
+        offset), only ever lowering (raising for cooling) the held value, and once
+        per hold, so the setpoint does not follow the room up and down (#416).
         """
         hvac = state.state
         if current_temp is None or eid in _hold_modulated or hvac not in ("heat", "cool"):

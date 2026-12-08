@@ -9,7 +9,7 @@ capabilities:
 params:
   power_w: 1500
   hysteresis_k: 0.4
-  sensor_bias_k: 0.5
+  sensor_offset_k: 0.5
   capacity_kj_k: 15
   radiant_fraction: 0.3
 quirks: []
