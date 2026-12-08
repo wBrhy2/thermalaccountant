@@ -27,9 +27,13 @@ class SensorOffsetTracker:
         self._offsets: dict[str, list[float]] = {}
         self.dirty = False
 
-    def observe(self, entity_id: str, diff_c: float) -> None:
-        """Fold in one simultaneous (truth - raw) pair. Wild gaps are a different instrument, not drift."""
-        if abs(diff_c) > SENSOR_OFFSET_MAX_K:
+    def observe(self, entity_id: str, diff_c: float, max_diff: float | None = None) -> None:
+        """Fold in one simultaneous (truth - raw) pair. Wild gaps are a different instrument, not drift.
+
+        Temperature uses SENSOR_OFFSET_MAX_K; other groups pass their own unit
+        scale so a ppm or percent correction is not clipped to degrees.
+        """
+        if abs(diff_c) > (SENSOR_OFFSET_MAX_K if max_diff is None else max_diff):
             return
         entry = self._offsets.get(entity_id)
         if entry is None:

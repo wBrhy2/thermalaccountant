@@ -93,6 +93,8 @@ export class ThermalAccountantPanel extends LitElement {
   @state() private _touExtraTiers: TouExtraTier[] = [];
   @state() private _touTierInfo: TouTierInfo | null = null;
   @state() private _valveProtectionEnabled = false;
+  @state() private _sensorFrozenCheckEnabled = false;
+  @state() private _sensorAutoCalibrateEnabled = true;
   @state() private _coilDryEnabled = false;
   @state() private _coilDryMinutes = 20;
   @state() private _coilDryMode = "fan_only";
@@ -578,6 +580,8 @@ export class ThermalAccountantPanel extends LitElement {
             .extraTiers=${this._touExtraTiers}
             .presencePersons=${this._presencePersons}
             .climateControlActive=${this._climateControlActive}
+            .sensorFrozenCheckEnabled=${this._sensorFrozenCheckEnabled}
+            .sensorAutoCalibrateEnabled=${this._sensorAutoCalibrateEnabled}
             .scheduleOffAction=${this._scheduleOffAction}
             .presenceAwayAction=${this._presenceAwayAction}
             .valveProtectionEnabled=${this._valveProtectionEnabled}
@@ -740,6 +744,8 @@ export class ThermalAccountantPanel extends LitElement {
         presence_away_action: "eco" | "off";
         schedule_off_action: "eco" | "off";
         valve_protection_enabled: boolean;
+        sensor_frozen_check_enabled?: boolean;
+        sensor_auto_calibrate_enabled?: boolean;
         coil_dry_enabled: boolean;
         coil_dry_minutes: number;
         coil_dry_mode: string;
@@ -773,6 +779,8 @@ export class ThermalAccountantPanel extends LitElement {
       this._touExtraTiers = result.tou_extra_tiers ?? [];
       this._touTierInfo = result.tou_tier_info ?? null;
       this._valveProtectionEnabled = result.valve_protection_enabled ?? false;
+      this._sensorFrozenCheckEnabled = result.sensor_frozen_check_enabled ?? false;
+      this._sensorAutoCalibrateEnabled = result.sensor_auto_calibrate_enabled ?? true;
       this._coilDryEnabled = result.coil_dry_enabled ?? false;
       this._coilDryMinutes = result.coil_dry_minutes ?? 20;
       this._coilDryMode = result.coil_dry_mode ?? "fan_only";

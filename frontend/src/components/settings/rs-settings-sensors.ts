@@ -29,6 +29,8 @@ export class RsSettingsSensors extends RsSettingsBase {
   /** Global default for the frozen-source suspension; each room can override. */
   @property({ type: Boolean }) public sensorFrozenCheckEnabled = false;
   @property({ type: Number }) public sensorFrozenMinutes = 30;
+  /** Global default for the per-group automatic calibration switches. */
+  @property({ type: Boolean }) public sensorAutoCalibrateEnabled = true;
 
   private _filterTemperature = (entity: HassEntity): boolean => {
     return entity.attributes?.device_class === "temperature";
@@ -292,6 +294,18 @@ export class RsSettingsSensors extends RsSettingsBase {
               ></rs-number-field>`
             : nothing
         }
+      </div>
+
+      <div class="settings-section">
+        <rs-list-row
+          switch
+          wrap
+          .heading=${localize("settings.sensor_auto_calibrate", l)}
+          .secondary=${localize("settings.sensor_auto_calibrate_hint", l)}
+          .checked=${this.sensorAutoCalibrateEnabled}
+          @toggle-changed=${(e: CustomEvent<boolean>) =>
+            this._fire("sensorAutoCalibrateEnabled", e.detail)}
+        ></rs-list-row>
       </div>
     `;
   }

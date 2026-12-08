@@ -16,6 +16,7 @@ import type {
   TouRoomLimits,
   TouRule,
   AncillarySource,
+  SensorGroupConfig,
 } from "../types";
 import { DEFAULT_TOU_LIMITS } from "../utils/tou-limits";
 import "./room-detail/rs-room-hero";
@@ -139,6 +140,17 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["sensor_calibrate_from", plain("_sensorCalibrateFrom", (c) => c?.sensor_calibrate_from ?? {})],
   ["sensor_auto_calibrate", plain("_sensorAutoCalibrate", (c) => c?.sensor_auto_calibrate ?? true)],
   ["sensor_frozen_check", plain("_sensorFrozenCheck", (c) => c?.sensor_frozen_check ?? null)],
+  [
+    "backup_humidity_sensors",
+    plain("_backupHumiditySensors", (c) => c?.backup_humidity_sensors ?? []),
+  ],
+  ["backup_co2_sensors", plain("_backupCo2Sensors", (c) => c?.backup_co2_sensors ?? [])],
+  ["backup_voc_sensors", plain("_backupVocSensors", (c) => c?.backup_voc_sensors ?? [])],
+  [
+    "backup_ventilation_sensors",
+    plain("_backupVentilationSensors", (c) => c?.backup_ventilation_sensors ?? []),
+  ],
+  ["sensor_groups", plain("_sensorGroups", (c) => c?.sensor_groups ?? {})],
   ["co2_threshold", plain("_co2Threshold", (c) => c?.co2_threshold ?? DEFAULT_CO2_THRESHOLD)],
   ["voc_sensor", plain("_vocSensor", (c) => c?.voc_sensor ?? "")],
   ["voc_threshold", plain("_vocThreshold", (c) => c?.voc_threshold ?? null)],
@@ -281,6 +293,9 @@ export class RsRoomDetail extends LitElement {
   @property({ type: Array }) public extraTiers: TouExtraTier[] = [];
   @property({ attribute: false }) public presencePersons: string[] = [];
   @property({ type: Boolean }) public climateControlActive = true;
+  /** Global sensor defaults, inherited by rooms with no explicit group switch. */
+  @property({ type: Boolean }) public sensorFrozenCheckEnabled = false;
+  @property({ type: Boolean }) public sensorAutoCalibrateEnabled = true;
   /** Global: what rooms do while their schedule is off / everybody is away. */
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
   @property({ type: String }) public presenceAwayAction: "eco" | "off" = "eco";
@@ -323,6 +338,11 @@ export class RsRoomDetail extends LitElement {
   @state() private _sensorCalibrateFrom: Record<string, string> = {};
   @state() private _sensorAutoCalibrate = true;
   @state() private _sensorFrozenCheck: boolean | null = null;
+  @state() private _backupHumiditySensors: string[] = [];
+  @state() private _backupCo2Sensors: string[] = [];
+  @state() private _backupVocSensors: string[] = [];
+  @state() private _backupVentilationSensors: string[] = [];
+  @state() private _sensorGroups: Record<string, SensorGroupConfig> = {};
   @state() private _co2Threshold = DEFAULT_CO2_THRESHOLD;
   @state() private _vocSensor = "";
   @state() private _vocThreshold: number | null = null;
@@ -922,6 +942,13 @@ export class RsRoomDetail extends LitElement {
         .sensorCalibrateFrom=${this._sensorCalibrateFrom}
         .sensorAutoCalibrate=${this._sensorAutoCalibrate}
         .sensorFrozenCheck=${this._sensorFrozenCheck}
+        .sensorFrozenCheckEnabled=${this.sensorFrozenCheckEnabled}
+        .sensorAutoCalibrateEnabled=${this.sensorAutoCalibrateEnabled}
+        .backupHumiditySensors=${this._backupHumiditySensors}
+        .backupCo2Sensors=${this._backupCo2Sensors}
+        .backupVocSensors=${this._backupVocSensors}
+        .backupVentilationSensors=${this._backupVentilationSensors}
+        .sensorGroups=${this._sensorGroups}
         .occupancySensors=${this._selectedOccupancySensors}
         .occupancyEcoEnabled=${this._occupancyEcoEnabled}
         .occupancyEcoDelay=${this._occupancyEcoDelay}
@@ -1155,6 +1182,13 @@ export class RsRoomDetail extends LitElement {
             .sensorCalibrateFrom=${this._sensorCalibrateFrom}
             .sensorAutoCalibrate=${this._sensorAutoCalibrate}
             .sensorFrozenCheck=${this._sensorFrozenCheck}
+            .sensorFrozenCheckEnabled=${this.sensorFrozenCheckEnabled}
+            .sensorAutoCalibrateEnabled=${this.sensorAutoCalibrateEnabled}
+            .backupHumiditySensors=${this._backupHumiditySensors}
+            .backupCo2Sensors=${this._backupCo2Sensors}
+            .backupVocSensors=${this._backupVocSensors}
+            .backupVentilationSensors=${this._backupVentilationSensors}
+            .sensorGroups=${this._sensorGroups}
             .occupancySensors=${this._selectedOccupancySensors}
             .occupancyEcoEnabled=${this._occupancyEcoEnabled}
             .occupancyEcoDelay=${this._occupancyEcoDelay}
@@ -1509,6 +1543,7 @@ export class RsRoomDetail extends LitElement {
         | null
         | Record<string, number>
         | Record<string, string>
+        | Record<string, SensorGroupConfig>
         | AncillarySource[];
     }>,
   ) {
@@ -1545,6 +1580,16 @@ export class RsRoomDetail extends LitElement {
       this._sensorAutoCalibrate = value as boolean;
     } else if (key === "sensor_frozen_check") {
       this._sensorFrozenCheck = value as boolean | null;
+    } else if (key === "backup_humidity_sensors") {
+      this._backupHumiditySensors = value as string[];
+    } else if (key === "backup_co2_sensors") {
+      this._backupCo2Sensors = value as string[];
+    } else if (key === "backup_voc_sensors") {
+      this._backupVocSensors = value as string[];
+    } else if (key === "backup_ventilation_sensors") {
+      this._backupVentilationSensors = value as string[];
+    } else if (key === "sensor_groups") {
+      this._sensorGroups = value as Record<string, SensorGroupConfig>;
     } else if (key === "ventilation_entity") {
       this._ventilationEntity = value as string;
     } else if (key === "window_sensors") {

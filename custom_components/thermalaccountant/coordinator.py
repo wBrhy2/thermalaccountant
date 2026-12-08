@@ -113,6 +113,7 @@ from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sou
 from .managers.mold_manager import MoldManager
 from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
 from .managers.residual_heat_tracker import AcReboundTracker, ResidualHeatLearner, ResidualHeatTracker
+from .managers.sensor_group_manager import SensorGroupResolver
 from .managers.sensor_offset_tracker import SensorOffsetTracker
 from .managers.tou_manager import TouManager
 from .managers.valve_manager import ValveManager
@@ -163,6 +164,7 @@ from .utils.schedule_utils import (
     resolve_schedule_index,
     set_band_sides,
 )
+from .utils.sensor_group_utils import group_sensors, group_switch, known_group_sensors
 from .utils.sensor_utils import read_sensor_value
 from .utils.temp_utils import celsius_delta_to_ha, ha_temp_to_celsius, ha_temp_unit_str
 
@@ -200,7 +202,12 @@ AIR_QUALITY_ENTITY_SUFFIXES = ("_air_quality",)
 
 def has_air_quality_sensor(room: dict) -> bool:
     """Whether a room judges its air (CO2 or VOC sensor, not outdoor) and gets the air quality entity."""
-    return bool(room.get("co2_sensor") or room.get("voc_sensor")) and not room.get("is_outdoor", False)
+    return bool(
+        room.get("co2_sensor")
+        or room.get("voc_sensor")
+        or room.get("backup_co2_sensors")
+        or room.get("backup_voc_sensors")
+    ) and not room.get("is_outdoor", False)
 
 
 # Device states in which a compressor can be running (fan_only and off do not run it)
@@ -347,6 +354,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._head_offsets = HeadOffsetTracker()
         self._sensor_offsets = SensorOffsetTracker()
         self._frozen = FrozenSourceManager()
+        self._sensor_groups = SensorGroupResolver(hass, self._sensor_offsets, self._frozen)
         self._temp_sources_state: dict[str, dict] = {}
         # Setpoints changed on the devices themselves, taken over as an override where the room opts in (#259).
         # Kept across reloads: a setpoint sent just before one may be reported just after it.
@@ -685,15 +693,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if self._head_offsets.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ac_head_offsets": self._head_offsets.get_state()})
             self._head_offsets.dirty = False
-        # Learned sensor calibration: keep only entities any room still lists, persist on the same tick
-        _known_sensors: set[str] = set()
-        for _room in stored_rooms.values():
-            for _eid in (_room.get("temperature_sensor"), *_room.get("backup_temperature_sensors", [])):
-                if _eid:
-                    _known_sensors.add(str(_eid))
-            _known_sensors.update(str(k) for k in (_room.get("sensor_calibration") or {}))
-            _known_sensors.update(str(k) for k in (_room.get("sensor_calibrate_from") or {}))
-        self._sensor_offsets.prune(_known_sensors)
+        # Learned sensor calibration: keep only entities any room still lists,
+        # across every sensor group, then persist on the same tick.
+        self._sensor_offsets.prune(known_group_sensors(stored_rooms))
         if self._sensor_offsets.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"sensor_cal_offsets": self._sensor_offsets.get_state()})
             self._sensor_offsets.dirty = False
@@ -827,6 +829,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         room: dict,
         area_id: str,
         settings: dict,
+        groups: dict | None = None,
     ) -> tuple[float | None, float | None, float | None, bool]:
         """Read the room's temperature through its ranked views, plus humidity.
 
@@ -852,7 +855,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         stale_s = float(settings.get("sensor_stale_minutes", SENSOR_STALE_MINUTES_DEFAULT)) * 60.0
         manual = room.get("sensor_calibration") or {}
         cal_from = room.get("sensor_calibrate_from") or {}
-        auto_cal = bool(room.get("sensor_auto_calibrate", True))
+        auto_cal = group_switch(room, "temp", "auto_calibrate", settings)
 
         current_temp: float | None = None
         current_temp_raw: float | None = None
@@ -1020,7 +1023,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             },
         }
 
-        current_humidity = read_sensor_value(self.hass, room.get("humidity_sensor"), area_id, "humidity")
+        if groups is not None:
+            current_humidity = (groups.get("humidity") or {}).get("value")
+        else:
+            current_humidity = read_sensor_value(self.hass, room.get("humidity_sensor"), area_id, "humidity")
 
         return current_temp, current_temp_raw, current_humidity, has_external_sensor
 
@@ -1029,6 +1035,40 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if state is not None:
             return str(state.attributes.get("friendly_name") or entity_id)
         return entity_id
+
+    def _report_group_events(self, area_id: str, settings: dict, events: list) -> None:
+        """Log, notify and record group-source suspensions and revivals."""
+        for kind, action, eid, reason in events:
+            if action == "resume":
+                dismiss_sensor_stall_notification(self.hass, eid)
+                if self._activity_enabled:
+                    self._activity_log.record(
+                        area_id, time.time(), KIND_SENSOR, f"{self._view_name(eid)} resumed: changes again"
+                    )
+                _LOGGER.info("ThermalAccountant: %s source %s resumed after movement", kind, eid)
+                continue
+            if self._activity_enabled:
+                self._activity_log.record(
+                    area_id, time.time(), KIND_SENSOR, f"{self._view_name(eid)} suspended: {reason}"
+                )
+            _LOGGER.warning("ThermalAccountant: suspended %s source '%s': %s", kind, eid, reason)
+            self.hass.async_create_task(
+                async_send_sensor_stall_notification(
+                    self.hass,
+                    area_id,
+                    eid,
+                    self._view_name(eid),
+                    reason,
+                    settings.get("mold_prevention_notify_targets", []),
+                )
+            )
+
+    def _ventilation_entity(self, room: dict) -> str:
+        """The first ventilation entity in the group that is not suspended."""
+        for eid in group_sensors(room, "ventilation"):
+            if not self._frozen.is_suspended(eid):
+                return eid
+        return ""
 
     def _update_frozen_watch(
         self,
@@ -1066,9 +1106,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 self._activity_log.record(area_id, now, KIND_SENSOR, f"{self._view_name(eid)} resumed: changes again")
             _LOGGER.info("ThermalAccountant: temperature source %s resumed after movement", eid)
 
-        enabled = room.get("sensor_frozen_check")
-        if enabled is None:
-            enabled = bool(settings.get("sensor_frozen_check_enabled", False))
+        enabled = group_switch(room, "temp", "frozen_check", settings)
         if not enabled:
             # Switching the check off must not strand a suspended source.
             for eid in ranked:
@@ -1333,6 +1371,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         """Process a single room: read sensor, evaluate schedule, apply control."""
         room = self._without_pending_override_seed(room)
         area_id = room.get("area_id", "unknown")
+        groups, group_events = self._sensor_groups.resolve(
+            area_id, room, settings, self._previous_modes.get(area_id, MODE_IDLE)
+        )
+        self._report_group_events(area_id, settings, group_events)
         self._model_inputs.pop(area_id, None)
         # "Manual while occupied" (#590): the room is in someone's hands while its
         # occupancy sensors say it is used; the schedule must not fight the remote.
@@ -1341,7 +1383,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             room = await self._async_adopt_device_setpoints(room, settings, manual_hold=manual_hold)
 
         current_temp, current_temp_raw, current_humidity, has_external_sensor = self._read_room_sensors(
-            room, area_id, settings
+            room, area_id, settings, groups
         )
 
         # --- Outdoor room: skip all control logic ---
@@ -1403,11 +1445,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 **_NO_AIR_QUALITY,
             }
             _outdoor_state.update(self._temp_sources_state.get(area_id) or {})
+            _outdoor_state["sensor_groups"] = groups
             return _outdoor_state
 
-        air_quality = self._evaluate_air_quality(area_id, room)
+        air_quality = self._evaluate_air_quality(area_id, room, groups)
 
-        if has_external_sensor and room.get("sensor_auto_calibrate", True):
+        if has_external_sensor and group_switch(room, "temp", "auto_calibrate", settings):
             self._observe_head_offsets(
                 room,
                 current_temp_raw,
@@ -1635,7 +1678,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         # Read occupancy sensors for thermal model (OR logic: any sensor "on" → occupied)
         q_occupancy = 0.0
-        for occ_eid in room.get("occupancy_sensors", []):
+        for occ_eid in group_sensors(room, "occupancy"):
+            if self._frozen.is_suspended(occ_eid):
+                continue
             occ_state = self.hass.states.get(occ_eid)
             if occ_state and occ_state.state == "on":
                 q_occupancy = 1.0
@@ -1650,9 +1695,19 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # Ancillary heat sources (ovens, water heaters, dryers): live duty for the model.
         # The tracker smooths each source to its real duty between cycles; the aggregate
         # mix feeds the aggregate estimator, the per-source duties the shadow model.
-        q_aux_mix, aux_duties = self._ancillary_tracker.read_signals(area_id, room, self.hass.states.get, time.time())
+        aux_room = {
+            **room,
+            "ancillary_sources": [
+                source
+                for source in (room.get("ancillary_sources") or [])
+                if isinstance(source, dict) and not self._frozen.is_suspended(str(source.get("entity_id") or ""))
+            ],
+        }
+        q_aux_mix, aux_duties = self._ancillary_tracker.read_signals(
+            area_id, aux_room, self.hass.states.get, time.time()
+        )
         if aux_duties:
-            sources = self._ancillary_tracker.source_list(room)
+            sources = self._ancillary_tracker.source_list(aux_room)
             self._model_manager.ensure_src(area_id, [(eid, nominal) for eid, nominal, _kind in sources])
             # While the room has learned nothing, plan with the declared wattage
             self._model_manager.ensure_priors(
@@ -1690,7 +1745,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             q_aux=q_aux,
             q_rebound=q_rebound,
             previous_heat_sources=self._heat_source_states.get(area_id, "none"),
-            head_offsets=self._head_offsets if room.get("sensor_auto_calibrate", True) else None,
+            head_offsets=self._head_offsets if group_switch(room, "temp", "auto_calibrate", settings) else None,
             price_level=self._price_level_for(room),
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
@@ -2223,6 +2278,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             coil_dry=coil_dry,
         )
         room_state.update(air_quality)
+        room_state["sensor_groups"] = groups
         room_state.update(self._temp_sources_state.get(area_id) or {})
         self._update_frozen_watch(area_id, room, settings, room_state, mode, targets)
         # Parked room mode (user's climate_mode or a change-mode rule) and the
@@ -2762,7 +2818,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         _relevant_offsets = {_direct_offsets.get(eid, 0.0) for eid in _mode_relevant_eids}
         _display_offset = _relevant_offsets.pop() if _all_direct and len(_relevant_offsets) == 1 else 0.0
         # Same rule for the learned AC sensor offset: shown only when the room's proportional ACs agree
-        _auto_cal = bool(room.get("sensor_auto_calibrate", True))
+        _auto_cal = group_switch(room, "temp", "auto_calibrate", settings)
         _head_shift = 0.0
         if has_external_sensor and _auto_cal and mode in (MODE_HEATING, MODE_COOLING):
             _intent = "heat" if mode == MODE_HEATING else "cool"
@@ -3167,7 +3223,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
     def _read_window_states(self, room: dict) -> dict[str, str | None]:
         """Return the raw state of each configured window/door sensor (None if it has no state object)."""
         states: dict[str, str | None] = {}
-        for entity_id in room.get("window_sensors", []):
+        for entity_id in group_sensors(room, "window"):
+            if self._frozen.is_suspended(entity_id):
+                continue
             state = self.hass.states.get(entity_id)
             states[entity_id] = state.state if state else None
         return states
@@ -3633,7 +3691,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             if area_id in known:
                 self._model_manager.note_confidence_day(area_id, day, bool(rs.get("mpc_active")))
 
-    def _evaluate_air_quality(self, area_id: str, room: dict) -> dict[str, Any]:
+    def _evaluate_air_quality(self, area_id: str, room: dict, groups: dict | None = None) -> dict[str, Any]:
         """CO2/VOC readings and whether the air is bad, with hysteresis (#267).
 
         Judged whatever climate control does: the binary sensor and the hint are a measurement,
@@ -3643,7 +3701,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         result = dict(_NO_AIR_QUALITY)
         bad: list[str] = []
         # A run ThermalAccountant started before a restart or reload: its air was bad then
-        venting = self._ventilation.is_running(room.get("ventilation_entity") or "")
+        venting = self._ventilation.is_running(self._ventilation_entity(room))
         for kind, threshold in (
             ("co2", room.get("co2_threshold") or DEFAULT_CO2_THRESHOLD),
             ("voc", room.get("voc_threshold")),
@@ -3651,7 +3709,11 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             sensor = room.get(f"{kind}_sensor")
             if not sensor:
                 continue
-            value = read_sensor_value(self.hass, sensor, area_id, kind.upper())
+            value = (
+                (groups.get(kind) or {}).get("value")
+                if groups is not None
+                else read_sensor_value(self.hass, sensor, area_id, kind.upper())
+            )
             result[kind] = value
             if self._air_quality.evaluate(area_id, kind, value, threshold, now, assume_bad=venting):
                 bad.append(kind)
@@ -3671,7 +3733,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         wanted: dict[str, bool] = {}
         if settings.get("climate_control_active", True):
             for area_id, room in rooms.items():
-                entity_id = room.get("ventilation_entity")
+                entity_id = self._ventilation_entity(room)
                 if not entity_id or not has_air_quality_sensor(room) or not room.get("climate_control_enabled", True):
                     continue
                 bad = bool((room_states.get(area_id) or {}).get("air_quality_bad"))
@@ -3681,7 +3743,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Ventilation control failed", exc_info=True)
         for area_id, rs in room_states.items():
-            entity_id = (rooms.get(area_id) or {}).get("ventilation_entity")
+            entity_id = self._ventilation_entity(rooms.get(area_id) or {})
             rs["ventilation_active"] = bool(entity_id and self._ventilation.is_running(entity_id))
         if self._ventilation.dirty:
             await self.hass.data[DOMAIN]["store"].async_save_settings(

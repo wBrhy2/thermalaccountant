@@ -43,6 +43,7 @@ from .const import (
     PREHEAT_LEAD_MODE_MANUAL,
     PRIOR_MPC_Q_MAX_W,
     PRIOR_MPC_Q_MIN_W,
+    SENSOR_FROZEN_MINUTES_DEFAULT,
     TOU_EDGES,
     TOU_EXTRA_TIER_ID_CHARS,
     TOU_EXTRA_TIER_KINDS,
@@ -172,6 +173,11 @@ _ROOM_SAVE_FIELDS = (
     "sensor_calibrate_from",
     "sensor_auto_calibrate",
     "sensor_frozen_check",
+    "backup_humidity_sensors",
+    "backup_co2_sensors",
+    "backup_voc_sensors",
+    "backup_ventilation_sensors",
+    "sensor_groups",
     "occupancy_sensors",
     "occupancy_eco_enabled",
     "occupancy_eco_delay",
@@ -248,6 +254,7 @@ _SETTINGS_SAVE_FIELDS = (
     "temp_readout_window_min",
     "sensor_frozen_check_enabled",
     "sensor_frozen_minutes",
+    "sensor_auto_calibrate_enabled",
     "outdoor_cooling_min",
     "outdoor_heating_max",
     "control_mode",
@@ -340,7 +347,18 @@ def _compute_anyone_home(hass: HomeAssistant, settings: dict) -> bool:
 
 def _validate_no_own_entities(config: dict, own_prefix: str) -> str | None:
     """Check that no ThermalAccountant-owned entities are assigned. Returns error message or None."""
-    for field in ("thermostats", "acs", "window_sensors", "covers", "occupancy_sensors"):
+    for field in (
+        "thermostats",
+        "acs",
+        "window_sensors",
+        "covers",
+        "occupancy_sensors",
+        "backup_temperature_sensors",
+        "backup_humidity_sensors",
+        "backup_co2_sensors",
+        "backup_voc_sensors",
+        "backup_ventilation_sensors",
+    ):
         for eid in config.get(field, []):
             if eid.split(".", 1)[-1].startswith(own_prefix):
                 return f"Cannot assign ThermalAccountant's own entity '{eid}' to a room"
@@ -352,6 +370,10 @@ def _validate_no_own_entities(config: dict, own_prefix: str) -> str | None:
         eid = config.get(field, "")
         if eid and eid.split(".", 1)[-1].startswith(own_prefix):
             return f"Cannot assign ThermalAccountant's own entity '{eid}' to a room"
+    for cfg in (config.get("sensor_groups") or {}).values():
+        for eid in cfg.get("backups", []) if isinstance(cfg, dict) else []:
+            if eid.split(".", 1)[-1].startswith(own_prefix):
+                return f"Cannot assign ThermalAccountant's own entity '{eid}' to a room"
     return None
 
 
@@ -663,6 +685,7 @@ async def websocket_list_rooms(
             "occupancy_vacant": live.get("occupancy_vacant", False),
             "co2": live.get("co2"),
             "voc": live.get("voc"),
+            "sensor_groups": live.get("sensor_groups", {}),
             "air_quality_bad": live.get("air_quality_bad", False),
             "air_quality_reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("ventilation_active", False),
@@ -743,6 +766,9 @@ async def websocket_list_rooms(
             "schedule_off_action": settings.get("schedule_off_action", "eco"),
             "anyone_home": _compute_anyone_home(hass, settings),
             "valve_protection_enabled": settings.get("valve_protection_enabled", False),
+            "sensor_frozen_check_enabled": bool(settings.get("sensor_frozen_check_enabled", False)),
+            "sensor_frozen_minutes": settings.get("sensor_frozen_minutes", SENSOR_FROZEN_MINUTES_DEFAULT),
+            "sensor_auto_calibrate_enabled": bool(settings.get("sensor_auto_calibrate_enabled", True)),
             "coil_dry_enabled": settings.get("coil_dry_enabled", False),
             "coil_dry_minutes": settings.get("coil_dry_minutes", DEFAULT_COIL_DRY_MINUTES),
             "coil_dry_mode": settings.get("coil_dry_mode", COIL_DRY_MODE_FAN_ONLY),
@@ -832,6 +858,23 @@ async def websocket_list_rooms(
         vol.Optional("sensor_auto_calibrate"): bool,
         # Frozen-source suspension: None = follow the global setting.
         vol.Optional("sensor_frozen_check"): vol.Any(None, bool),
+        # Ranked backups and per-group calibration/switches for the other groups.
+        vol.Optional("backup_humidity_sensors"): [str],
+        vol.Optional("backup_co2_sensors"): [str],
+        vol.Optional("backup_voc_sensors"): [str],
+        vol.Optional("backup_ventilation_sensors"): [str],
+        vol.Optional("sensor_groups"): {
+            str: vol.Schema(
+                {
+                    vol.Optional("backups"): [str],
+                    vol.Optional("calibration"): {str: vol.Coerce(float)},
+                    vol.Optional("calibrate_from"): {str: str},
+                    vol.Optional("auto_calibrate"): bool,
+                    vol.Optional("frozen_check"): bool,
+                },
+                extra=vol.ALLOW_EXTRA,
+            )
+        },
         vol.Optional("occupancy_sensors"): [str],
         vol.Optional("occupancy_eco_enabled"): bool,
         vol.Optional("occupancy_eco_delay"): vol.All(
@@ -1314,6 +1357,7 @@ async def websocket_get_settings(
         vol.Optional("temp_readout_window_min"): vol.All(vol.Coerce(float), vol.Range(min=0, max=120)),
         vol.Optional("sensor_frozen_check_enabled"): bool,
         vol.Optional("sensor_frozen_minutes"): vol.All(vol.Coerce(int), vol.Range(min=15, max=120)),
+        vol.Optional("sensor_auto_calibrate_enabled"): bool,
         vol.Optional("outdoor_cooling_min"): vol.Coerce(float),
         vol.Optional("outdoor_heating_max"): vol.Coerce(float),
         vol.Optional("control_mode"): vol.In([CONTROL_MODE_MPC, CONTROL_MODE_BANGBANG]),
@@ -1716,6 +1760,12 @@ async def websocket_save_settings(
                     return
 
     settings = await store.async_save_settings(changes)
+    if "sensor_frozen_check_enabled" in changes or "sensor_auto_calibrate_enabled" in changes:
+        # A global switch is the default for every granular one: rewrite all rooms.
+        await store.async_apply_sensor_group_defaults(
+            bool(settings.get("sensor_frozen_check_enabled", False)),
+            bool(settings.get("sensor_auto_calibrate_enabled", True)),
+        )
     connection.send_result(msg["id"], {"settings": settings})
     coordinator = _get_coordinator(hass)
     if "climate_control_active" in changes and coordinator:

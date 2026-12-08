@@ -56,6 +56,42 @@ export interface TempSourceDetail {
   active: boolean;
 }
 
+/** Per-group calibration, references and switches saved on a room. */
+export interface SensorGroupConfig {
+  backups?: string[];
+  calibration?: Record<string, number>;
+  calibrate_from?: Record<string, string>;
+  auto_calibrate?: boolean;
+  frozen_check?: boolean;
+}
+
+/** One source's live reading inside a sensor group. */
+export interface SensorGroupDetail {
+  entity: string;
+  value: number | null;
+  raw: number | null;
+  manual: number;
+  learned: number;
+  learned_raw?: number;
+  learned_n: number;
+  suspended: boolean;
+  active: boolean;
+}
+
+/** A resolved sensor group for the room page. */
+export interface SensorGroupSnapshot {
+  kind: string;
+  numeric: boolean;
+  unit: string;
+  sensors: string[];
+  details: SensorGroupDetail[];
+  value: number | null;
+  active: string | null;
+  suspended: Record<string, string>;
+  auto_calibrate: boolean;
+  frozen_check: boolean;
+}
+
 export interface RoomLiveData {
   current_temp: number | null;
   /** Mean of the configured rolling window behind the readouts; null before samples exist. */
@@ -87,6 +123,8 @@ export interface RoomLiveData {
   temp_source_details?: TempSourceDetail[];
   /** entity_id -> reason text for sources the room currently suspends (frozen readings). */
   sensor_suspended?: Record<string, string>;
+  /** Per-group live readings, calibration and suspension state. */
+  sensor_groups?: Record<string, SensorGroupSnapshot>;
   presence_away: boolean;
   occupancy_vacant?: boolean;
   /** True while "manual while occupied" keeps the room out of ThermalAccountant's hands (#590). */
@@ -264,6 +302,13 @@ export interface RoomConfig {
   sensor_auto_calibrate?: boolean;
   /** Room override for frozen-source suspension; null/undefined = follow the global setting. */
   sensor_frozen_check?: boolean | null;
+  /** Ranked backup sensors for groups that used to hold just one entity. */
+  backup_humidity_sensors?: string[];
+  backup_co2_sensors?: string[];
+  backup_voc_sensors?: string[];
+  backup_ventilation_sensors?: string[];
+  /** Per-group calibration, references and switches. */
+  sensor_groups?: Record<string, SensorGroupConfig>;
   humidity_sensor: string;
   occupancy_sensors?: string[];
   /** Ancillary heat sources (ovens, water heaters, dryers) feeding the model's beta_a channel. */
@@ -547,6 +592,8 @@ export interface GlobalSettings {
   /** Global default for freezing suspended sources; each room can override. */
   sensor_frozen_check_enabled?: boolean;
   sensor_frozen_minutes?: number;
+  /** Global default for the per-group automatic calibration switches. */
+  sensor_auto_calibrate_enabled?: boolean;
   climate_control_active?: boolean;
   learning_disabled_rooms?: string[];
   /** Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary). */

@@ -6,6 +6,8 @@ import type {
   HomeAssistant,
   HassArea,
   RoomLiveData,
+  SensorGroupConfig,
+  SensorGroupDetail,
   TempSourceDetail,
 } from "../types";
 import { getEntitiesForArea } from "../utils/room-state";
@@ -55,6 +57,67 @@ const SINGLE_KEYS: Record<SingleKind, string> = {
   ventilation: "ventilation_entity",
 };
 
+interface GroupMeta {
+  primary?: string;
+  backups?: string;
+  list?: string;
+  numeric: boolean;
+  unit: string;
+  min: number;
+  max: number;
+  step: number;
+}
+
+/** Every group keeps its own ranked sources, calibration and switches. */
+const GROUP_META: Partial<Record<SensorKind, GroupMeta>> = {
+  humidity: {
+    primary: "humidity_sensor",
+    backups: "backup_humidity_sensors",
+    numeric: true,
+    unit: "%",
+    min: -20,
+    max: 20,
+    step: 0.5,
+  },
+  co2: {
+    primary: "co2_sensor",
+    backups: "backup_co2_sensors",
+    numeric: true,
+    unit: "ppm",
+    min: -500,
+    max: 500,
+    step: 10,
+  },
+  voc: {
+    primary: "voc_sensor",
+    backups: "backup_voc_sensors",
+    numeric: true,
+    unit: "",
+    min: -1000,
+    max: 1000,
+    step: 1,
+  },
+  ancillary: {
+    list: "ancillary_sources",
+    numeric: true,
+    unit: "",
+    min: -1000,
+    max: 1000,
+    step: 1,
+  },
+  occupancy: { list: "occupancy_sensors", numeric: false, unit: "", min: 0, max: 0, step: 1 },
+  window: { list: "window_sensors", numeric: false, unit: "", min: 0, max: 0, step: 1 },
+  ventilation: {
+    primary: "ventilation_entity",
+    backups: "backup_ventilation_sensors",
+    numeric: false,
+    unit: "",
+    min: 0,
+    max: 0,
+    step: 1,
+  },
+};
+
 @customElement("rs-sensor-section")
 export class RsSensorSection extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -71,6 +134,15 @@ export class RsSensorSection extends LitElement {
   @property({ type: Boolean }) public sensorAutoCalibrate = true;
   /** Room override for frozen-source suspension; null = follow the global setting. */
   @property({ attribute: false }) public sensorFrozenCheck: boolean | null = null;
+  @property({ attribute: false }) public backupHumiditySensors: string[] = [];
+  @property({ attribute: false }) public backupCo2Sensors: string[] = [];
+  @property({ attribute: false }) public backupVocSensors: string[] = [];
+  @property({ attribute: false }) public backupVentilationSensors: string[] = [];
+  /** Per-group calibration, references and switches. */
+  @property({ attribute: false }) public sensorGroups: Record<string, SensorGroupConfig> = {};
+  /** Global defaults: a room with no explicit group switch inherits these. */
+  @property({ type: Boolean }) public sensorFrozenCheckEnabled = false;
+  @property({ type: Boolean }) public sensorAutoCalibrateEnabled = true;
   @property({ attribute: false }) public occupancySensors: Set<string> = new Set();
   @property({ type: Boolean }) public occupancyEcoEnabled = false;
   @property({ type: Number }) public occupancyEcoDelay = DEFAULT_OCCUPANCY_ECO_DELAY;
@@ -611,8 +683,107 @@ export class RsSensorSection extends LitElement {
     }
     if (kind === "ancillary") return this.ancillarySources.map((s) => s.entity_id);
     if (kind === "temp") return this._tempRanked();
-    const id = this._single(kind);
-    return id ? [id] : [];
+    const meta = GROUP_META[kind];
+    if (meta?.list) return this._assignedList(kind);
+    return [this._groupPrimary(kind), ...this._groupBackups(kind)].filter(Boolean);
+  }
+
+  private _assignedList(kind: SensorKind): string[] {
+    if (kind === "ancillary") return this.ancillarySources.map((s) => s.entity_id);
+    return [...(kind === "occupancy" ? this.occupancySensors : this.windowSensors)];
+  }
+
+  private _groupPrimary(kind: SensorKind): string {
+    return this._single(kind as SingleKind);
+  }
+
+  private _groupBackups(kind: SensorKind): string[] {
+    switch (kind) {
+      case "humidity":
+        return this.backupHumiditySensors ?? [];
+      case "co2":
+        return this.backupCo2Sensors ?? [];
+      case "voc":
+        return this.backupVocSensors ?? [];
+      case "ventilation":
+        return this.backupVentilationSensors ?? [];
+      default:
+        return [];
+    }
+  }
+
+  /** Commit a re-ranked group back to its own config keys, never across types. */
+  private _commitGroupRanked(kind: SensorKind, ranked: string[]) {
+    const meta = kind === "temp" ? undefined : GROUP_META[kind];
+    if (meta?.list) {
+      if (kind === "ancillary") {
+        const byId = new Map(this.ancillarySources.map((s) => [s.entity_id, s]));
+        this._commitAux(
+          ranked.map((id) => byId.get(id) ?? { entity_id: id, kind: "", nominal_w: 0, label: "" }),
+        );
+      } else {
+        this._fireSensorChanged(meta.list, [...ranked]);
+      }
+      return;
+    }
+    if (meta?.primary && meta?.backups) {
+      this._fireSensorChanged(meta.primary, ranked[0] ?? "");
+      this._fireSensorChanged(meta.backups, ranked.slice(1));
+    }
+  }
+
+  private _moveGroup(kind: SensorKind, index: number, delta: number) {
+    const ranked = [...this._assigned(kind)];
+    const j = index + delta;
+    if (j < 0 || j >= ranked.length) return;
+    [ranked[index], ranked[j]] = [ranked[j], ranked[index]];
+    if (kind === "temp") this._commitRanked(ranked);
+    else this._commitGroupRanked(kind, ranked);
+  }
+
+  private _removeGroup(kind: SensorKind, index: number) {
+    const ranked = [...this._assigned(kind)];
+    ranked.splice(index, 1);
+    if (kind === "temp") this._commitRanked(ranked);
+    else this._commitGroupRanked(kind, ranked);
+  }
+
+  private _groupDetail(kind: SensorKind, entityId: string): SensorGroupDetail | undefined {
+    return this.live?.sensor_groups?.[kind]?.details?.find((d) => d.entity === entityId);
+  }
+
+  private _groupSwitch(kind: SensorKind, which: "auto_calibrate" | "frozen_check"): boolean {
+    const configured = this.sensorGroups[kind]?.[which];
+    if (typeof configured === "boolean") return configured;
+    if (which === "frozen_check" && typeof this.sensorFrozenCheck === "boolean")
+      return this.sensorFrozenCheck;
+    if (which === "auto_calibrate" && typeof this.sensorAutoCalibrate === "boolean")
+      return this.sensorAutoCalibrate;
+    return which === "frozen_check"
+      ? this.sensorFrozenCheckEnabled
+      : this.sensorAutoCalibrateEnabled;
+  }
+
+  private _setGroupSwitch(
+    kind: SensorKind,
+    which: "auto_calibrate" | "frozen_check",
+    value: boolean,
+  ) {
+    this._setGroupConfig(kind, { [which]: value } as Partial<SensorGroupConfig>);
+  }
+
+  private _setGroupConfig(kind: SensorKind, patch: Partial<SensorGroupConfig>) {
+    const next: Record<string, SensorGroupConfig> = {
+      ...this.sensorGroups,
+      [kind]: { ...(this.sensorGroups[kind] ?? {}), ...patch },
+    };
+    this.dispatchEvent(
+      new CustomEvent("sensor-changed", {
+        detail: { key: "sensor_groups", value: next },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   /** The ranked temperature list: #1 controls, the rest are its backups in trust order. */
@@ -762,7 +933,10 @@ export class RsSensorSection extends LitElement {
         ${assigned.map((id, i) =>
           kind === "temp"
             ? [this._renderTempRow(id, i, assigned.length, l), this._renderCalibration(id, l)]
-            : this._renderAssigned(kind, id, this._areaIds.has(id)),
+            : [
+                this._renderAssigned(kind, id, i, assigned.length, l, this._areaIds.has(id)),
+                GROUP_META[kind]?.numeric ? this._renderGroupCalibration(kind, id, l) : nothing,
+              ],
         )}
         ${
           !assigned.length && kind !== "temp"
@@ -783,7 +957,7 @@ export class RsSensorSection extends LitElement {
                   ? localize("sensors.add_backup", l)
                   : localize(
                       single && assigned.length
-                        ? "sensors.use_instead"
+                        ? "sensors.add_backup"
                         : "detail.devices.add_suggestion",
                       l,
                     )
@@ -794,16 +968,29 @@ export class RsSensorSection extends LitElement {
         )}
         ${this._renderPicker(kind)}
       </div>
-      ${settings}
+      ${settings}${kind === "temp" ? nothing : this._renderGroupTail(kind, l)}
     </section>`;
   }
 
-  private _renderAssigned(kind: SensorKind, entityId: string, inArea: boolean) {
-    const l = this.hass.language;
+  private _renderAssigned(
+    kind: SensorKind,
+    entityId: string,
+    index: number,
+    total: number,
+    l: string,
+    inArea: boolean,
+  ) {
     const name = this._entityName(entityId);
     const on = this.hass.states[entityId]?.state === "on";
-    const color =
-      kind === "window" && on ? "var(--rs-warn)" : kind === "occupancy" && on ? "var(--rs-ok)" : "";
+    const detail = this._groupDetail(kind, entityId);
+    const suspended = this.live?.sensor_groups?.[kind]?.suspended?.[entityId] ?? detail?.suspended;
+    const color = suspended
+      ? "var(--rs-warn)"
+      : kind === "window" && on
+        ? "var(--rs-warn)"
+        : kind === "occupancy" && on
+          ? "var(--rs-ok)"
+          : "";
     const icon =
       kind === "window"
         ? on
@@ -817,9 +1004,12 @@ export class RsSensorSection extends LitElement {
       icon-label=${localize("detail.more_info", l)}
       .heading=${name}
       .secondary=${[
+        `#${index + 1}`,
         entityId,
-        kind === "temp" && entityId.startsWith("climate.")
-          ? localize("sensors.device_sensor", l)
+        suspended
+          ? localize("sensors.suspended_reason", l, {
+              reason: this.live?.sensor_groups?.[kind]?.suspended?.[entityId] ?? "",
+            })
           : "",
         inArea ? "" : localize("devices.other_area", l),
       ]
@@ -831,11 +1021,139 @@ export class RsSensorSection extends LitElement {
       <rs-icon-button
         slot="end"
         size="sm"
+        icon="mdi:arrow-up"
+        .label=${localize("common.move_up_named", l, { name })}
+        ?disabled=${index === 0}
+        @click=${() => this._moveGroup(kind, index, -1)}
+      ></rs-icon-button>
+      <rs-icon-button
+        slot="end"
+        size="sm"
+        icon="mdi:arrow-down"
+        .label=${localize("common.move_down_named", l, { name })}
+        ?disabled=${index === total - 1}
+        @click=${() => this._moveGroup(kind, index, 1)}
+      ></rs-icon-button>
+      <rs-icon-button
+        slot="end"
+        size="sm"
         icon="mdi:close"
         .label=${localize("common.remove_named", l, { name })}
-        @click=${() => this._remove(kind, entityId)}
+        @click=${() => this._removeGroup(kind, index)}
       ></rs-icon-button>
     </rs-list-row>`;
+  }
+
+  /** Per-source calibration in that group's own unit; references stay in the group. */
+  private _renderGroupCalibration(kind: SensorKind, entityId: string, l: string) {
+    const meta = GROUP_META[kind];
+    if (!meta?.numeric) return nothing;
+    const cfg = this.sensorGroups[kind] ?? {};
+    const detail = this._groupDetail(kind, entityId);
+    const manual = cfg.calibration?.[entityId];
+    const learned = detail?.learned || detail?.learned_raw || 0;
+    const value =
+      manual != null ? manual : Math.abs(learned) >= 0.05 ? Number(learned.toFixed(1)) : null;
+    const ref = cfg.calibrate_from?.[entityId] ?? "";
+    const key = `${kind}:${entityId}`;
+    const fromOpen = this._calFromOpen[key] ?? ref !== "";
+    if (fromOpen) {
+      const ids = this._assigned(kind).filter((id) => id !== entityId);
+      if (ref && !ids.includes(ref)) ids.push(ref);
+      return html`<div class="cal-row">
+        <ha-select
+          .label=${localize("sensors.calibrate_from", l)}
+          .options=${[
+            { value: "", label: localize("sensors.calibrate_from_clear", l) },
+            ...ids.map((id) => ({ value: id, label: this._entityName(id) })),
+          ]}
+          .value=${ref}
+          naturalMenuWidth
+          @selected=${(e: Event) => this._pickGroupCalibrateFrom(kind, entityId, getSelectValue(e))}
+          @closed=${(e: Event) => e.stopPropagation()}
+        ></ha-select>
+        <rs-icon-button
+          size="sm"
+          icon="mdi:plus-minus"
+          .label=${localize("sensors.calibration", l)}
+          @click=${() => {
+            this._calFromOpen = { ...this._calFromOpen, [key]: false };
+          }}
+        ></rs-icon-button>
+      </div>`;
+    }
+    return html`<div class="cal-row">
+      <rs-number-field
+        .label=${localize("sensors.calibration", l)}
+        .info=${localize("sensors.calibration_info", l)}
+        .hint=${localize("sensors.calibration_hint", l)}
+        suffix=${meta.unit}
+        allow-empty
+        .min=${meta.min}
+        .max=${meta.max}
+        .step=${meta.step}
+        .value=${value}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._setGroupCalibration(kind, entityId, e.detail.value)}
+      ></rs-number-field>
+      <rs-icon-button
+        size="sm"
+        icon="mdi:target-variant"
+        .label=${localize("sensors.calibrate_from", l)}
+        ?disabled=${this._assigned(kind).length < 2}
+        @click=${() => {
+          this._calFromOpen = { ...this._calFromOpen, [key]: true };
+        }}
+      ></rs-icon-button>
+    </div>`;
+  }
+
+  private _setGroupCalibration(kind: SensorKind, entityId: string, value: number | null) {
+    const cfg = this.sensorGroups[kind] ?? {};
+    const next = { ...(cfg.calibration ?? {}) };
+    if (value == null || value === 0) delete next[entityId];
+    else next[entityId] = value;
+    this._setGroupConfig(kind, { calibration: next });
+    if ((value == null || value === 0) && this._groupDetail(kind, entityId)?.learned_n)
+      void this._resetLearned(entityId);
+  }
+
+  private _pickGroupCalibrateFrom(kind: SensorKind, entityId: string, refId: string) {
+    const cfg = this.sensorGroups[kind] ?? {};
+    const next = { ...(cfg.calibrate_from ?? {}) };
+    if (!refId || refId === entityId) delete next[entityId];
+    else next[entityId] = refId;
+    this._calFromOpen = { ...this._calFromOpen, [`${kind}:${entityId}`]: false };
+    this._setGroupConfig(kind, { calibrate_from: next });
+  }
+
+  /** Per-group automatic-calibration and stuck-sensor switches. */
+  private _renderGroupTail(kind: SensorKind, l: string) {
+    const numeric = kind === "temp" || GROUP_META[kind]?.numeric;
+    return html`<div class="temp-backup">
+      ${
+        numeric
+          ? html`<rs-list-row
+              switch
+              wrap
+              .heading=${localize("sensors.auto_calibrate", l)}
+              .secondary=${localize("sensors.auto_calibrate_info", l)}
+              .checked=${this._groupSwitch(kind, "auto_calibrate")}
+              @toggle-changed=${(e: CustomEvent<boolean>) =>
+                this._setGroupSwitch(kind, "auto_calibrate", e.detail)}
+            ></rs-list-row>`
+          : nothing
+      }
+      <rs-list-row
+        switch
+        wrap
+        .heading=${localize("sensors.frozen_check", l)}
+        .secondary=${localize("sensors.frozen_check_info", l)}
+        .checked=${this._groupSwitch(kind, "frozen_check")}
+        @toggle-changed=${(e: CustomEvent<boolean>) =>
+          this._setGroupSwitch(kind, "frozen_check", e.detail)}
+      ></rs-list-row>
+    </div>`;
   }
 
   /** Assigned temperature source: rank in the trust order plus the arrows that re-rank the whole list. */
@@ -1255,19 +1573,16 @@ export class RsSensorSection extends LitElement {
     }
   }
 
-  /** Occupancy and window hold a list, every other kind one entity (a new one replaces it). */
+  /** Every kind holds a ranked list: the first is the truth, the rest are backups. */
   private _add(kind: SensorKind, entityId: string) {
     this._pickerFor = null;
     this._focusKind = kind;
-    if (kind === "occupancy") this._onOccupancyToggle(entityId, true);
-    else if (kind === "window") this._onWindowToggle(entityId, true);
-    else if (kind === "ancillary")
-      this._commitAux([
-        ...this.ancillarySources,
-        { entity_id: entityId, kind: "", nominal_w: 0, label: "" },
-      ]);
-    else if (kind === "temp") this._addTemp(entityId);
-    else this._onSensorSelected(entityId, kind);
+    if (kind === "temp") {
+      this._addTemp(entityId);
+      return;
+    }
+    const ranked = [...this._assigned(kind), entityId];
+    this._commitGroupRanked(kind, ranked);
   }
 
   /** Suggestions add to the trust order; the top slot is only taken when the room has no sensor yet. */
@@ -1296,15 +1611,6 @@ export class RsSensorSection extends LitElement {
     this._commitBackups(ranked.slice(1));
   }
 
-  private _remove(kind: SensorKind, entityId: string) {
-    this._focusKind = kind;
-    if (kind === "occupancy") this._onOccupancyToggle(entityId, false);
-    else if (kind === "window") this._onWindowToggle(entityId, false);
-    else if (kind === "ancillary")
-      this._commitAux(this.ancillarySources.filter((s) => s.entity_id !== entityId));
-    else this._onSensorSelected("", kind);
-  }
-
   /** Ancillary sources: the whole list travels as one room field. */
   private _commitAux(next: AncillarySource[]) {
     this.dispatchEvent(
@@ -1327,32 +1633,6 @@ export class RsSensorSection extends LitElement {
     this.dispatchEvent(
       new CustomEvent("sensor-changed", {
         detail: { key, value: entityId },
-        bubbles: true,
-        composed: true,
-      }),
-    );
-  }
-
-  private _onOccupancyToggle(entityId: string, checked: boolean) {
-    const next = new Set(this.occupancySensors);
-    if (checked) next.add(entityId);
-    else next.delete(entityId);
-    this.dispatchEvent(
-      new CustomEvent("sensor-changed", {
-        detail: { key: "occupancy_sensors", value: [...next] },
-        bubbles: true,
-        composed: true,
-      }),
-    );
-  }
-
-  private _onWindowToggle(entityId: string, checked: boolean) {
-    const next = new Set(this.windowSensors);
-    if (checked) next.add(entityId);
-    else next.delete(entityId);
-    this.dispatchEvent(
-      new CustomEvent("sensor-changed", {
-        detail: { key: "window_sensors", value: [...next] },
         bubbles: true,
         composed: true,
       }),
@@ -1395,29 +1675,11 @@ export class RsSensorSection extends LitElement {
     ></rs-number-field>`;
   }
 
-  /** Below the ranked sources: the live readout and the learned-correction switch. */
+  /** Below the ranked sources: the live readout and the group switches. */
   private _renderTempTail(l: string) {
     const src = this.live?.temp_source;
     return html`<div class="temp-backup">
-      ${this._renderSourceTable(l)}
-      <rs-list-row
-        switch
-        wrap
-        .heading=${localize("sensors.auto_calibrate", l)}
-        .secondary=${localize("sensors.auto_calibrate_info", l)}
-        .checked=${this.sensorAutoCalibrate}
-        @toggle-changed=${(e: CustomEvent<boolean>) =>
-          this._fireSensorChanged("sensor_auto_calibrate", e.detail)}
-      ></rs-list-row>
-      <rs-list-row
-        switch
-        wrap
-        .heading=${localize("sensors.frozen_check", l)}
-        .secondary=${localize("sensors.frozen_check_info", l)}
-        .checked=${this.sensorFrozenCheck === true}
-        @toggle-changed=${(e: CustomEvent<boolean>) =>
-          this._fireSensorChanged("sensor_frozen_check", e.detail)}
-      ></rs-list-row>
+      ${this._renderSourceTable(l)} ${this._renderGroupTail("temp", l)}
       ${
         src && src !== "primary" && src !== "managed"
           ? html`<p class="note">
@@ -1522,7 +1784,7 @@ export class RsSensorSection extends LitElement {
     }
   }
 
-  private _fireSensorChanged(key: string, value: boolean | number | null) {
+  private _fireSensorChanged(key: string, value: unknown) {
     this.dispatchEvent(
       new CustomEvent("sensor-changed", {
         detail: { key, value },

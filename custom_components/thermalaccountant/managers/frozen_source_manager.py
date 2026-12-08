@@ -27,6 +27,8 @@ class FrozenSourceManager:
     def __init__(self) -> None:
         # area_id -> {"entity", "start", "min_v", "max_v"}
         self._windows: dict[str, dict] = {}
+        # (area_id, kind) -> {entity_id: {"start", "value", "peers_moved"}}
+        self._group_windows: dict[tuple[str, str], dict[str, dict]] = {}
         # entity_id -> {"value": float, "since": float, "area_id": str, "reason": str}
         self._suspended: dict[str, dict] = {}
 
@@ -36,6 +38,10 @@ class FrozenSourceManager:
     def clear(self, entity_id: str) -> None:
         """Drop any suspension for a source: used when the feature is turned off."""
         self._suspended.pop(entity_id, None)
+        for key, windows in list(self._group_windows.items()):
+            windows.pop(entity_id, None)
+            if not windows:
+                del self._group_windows[key]
 
     def reason(self, entity_id: str) -> str | None:
         info = self._suspended.get(entity_id)
@@ -47,15 +53,96 @@ class FrozenSourceManager:
 
     def resume_check(self, read_base: dict[str, float]) -> list[tuple[str, str]]:
         """Release suspended entities that moved again. ``read_base`` maps entity ->
-        current uncalibrated base in °C. Returns ("resume", entity) events."""
+        current uncalibrated base. Returns ("resume", entity) events."""
         events: list[tuple[str, str]] = []
         for eid, info in list(self._suspended.items()):
             value = read_base.get(eid)
             if value is None:
                 continue
-            if abs(value - info["value"]) >= SENSOR_FROZEN_RESUME_C:
+            if abs(value - info["value"]) >= info.get("resume_delta", SENSOR_FROZEN_RESUME_C):
                 del self._suspended[eid]
+                self.clear(eid)
                 events.append(("resume", eid))
+        return events
+
+    def update_group(
+        self,
+        area_id: str,
+        kind: str,
+        readings: dict[str, float | None],
+        enabled: bool,
+        minutes: float,
+        now: float,
+        *,
+        drift: float,
+        resume_delta: float,
+        drive_active: bool = False,
+    ) -> list[tuple[str, str, str]]:
+        """Group-relative stuck verdict: no change while peers (or the drive) move.
+
+        Temperature keeps ``update`` with its heating/cooling physics verdict.
+        Here a source is suspended when its own value holds for ``minutes``
+        while another source in the same group changed during that window. A
+        group with one source uses active heating/cooling as the peer signal.
+        """
+        key = (area_id, kind)
+        if not enabled:
+            self._group_windows.pop(key, None)
+            for eid in readings:
+                if self._suspended.get(eid, {}).get("kind") == kind:
+                    self.clear(eid)
+            return []
+        windows = self._group_windows.setdefault(key, {})
+        present = set(readings)
+        for eid in list(windows):
+            if eid not in present:
+                del windows[eid]
+
+        moved: dict[str, bool] = {}
+        for eid, value in readings.items():
+            window = windows.get(eid)
+            if value is None or self._suspended.get(eid, {}).get("kind") == kind:
+                windows.pop(eid, None)
+                continue
+            if window is None:
+                windows[eid] = {"start": now, "value": value, "peers_moved": drive_active}
+                moved[eid] = False
+                continue
+            changed = abs(value - window["value"]) >= drift
+            moved[eid] = changed
+            if changed:
+                windows[eid] = {"start": now, "value": value, "peers_moved": drive_active}
+            else:
+                window["value"] = value
+                if drive_active:
+                    window["peers_moved"] = True
+
+        any_moved = any(moved.values()) or drive_active
+        if any_moved:
+            for eid, window in windows.items():
+                if not moved.get(eid, False):
+                    window["peers_moved"] = True
+
+        events: list[tuple[str, str, str]] = []
+        for eid, window in list(windows.items()):
+            if window["peers_moved"] and now - window["start"] >= minutes * 60.0:
+                value = readings[eid]
+                if value is None:
+                    continue
+                reason = (
+                    f"{minutes:.0f} minutes without change in {kind} "
+                    f"while other {kind} sources moved (stuck at {value:g})"
+                )
+                self._suspended[eid] = {
+                    "value": value,
+                    "since": now,
+                    "area_id": area_id,
+                    "reason": reason,
+                    "kind": kind,
+                    "resume_delta": resume_delta,
+                }
+                del windows[eid]
+                events.append(("suspend", eid, reason))
         return events
 
     def update(

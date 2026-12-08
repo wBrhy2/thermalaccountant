@@ -302,6 +302,47 @@ SENSOR_FROZEN_DRIFT_C = 0.1  # less than this total swing counts as "no signal o
 SENSOR_FROZEN_RESUME_C = 0.2  # movement of a suspended source that clears the suspension
 SENSOR_FROZEN_TARGET_BAND_C = 0.5  # frozen AT target is equilibrium, not a suspect instrument
 
+# Group-scoped sensor mechanics: calibration units and limits outside temperature.
+# A group's offsets, learned corrections and stuck verdicts never cross into
+# another group; these are the per-group magnitudes of "a change" and "a drift".
+SENSOR_GROUP_UNITS = {
+    "temp": "°C",
+    "humidity": "%",
+    "co2": "ppm",
+    "voc": "",
+    "ancillary": "",
+    "occupancy": "",
+    "window": "",
+    "ventilation": "",
+}
+SENSOR_GROUP_CAL_MAX = {
+    "temp": 10.0,
+    "humidity": 20.0,
+    "co2": 500.0,
+    "voc": 1000.0,
+    "ancillary": 1000.0,
+}
+SENSOR_GROUP_DRIFT = {
+    "temp": SENSOR_FROZEN_DRIFT_C,
+    "humidity": 1.0,
+    "co2": 20.0,
+    "voc": 5.0,
+    "ancillary": 5.0,
+    "occupancy": 0.5,
+    "window": 0.5,
+    "ventilation": 0.5,
+}
+SENSOR_GROUP_RESUME = {
+    "temp": SENSOR_FROZEN_RESUME_C,
+    "humidity": 2.0,
+    "co2": 40.0,
+    "voc": 10.0,
+    "ancillary": 10.0,
+    "occupancy": 0.5,
+    "window": 0.5,
+    "ventilation": 0.5,
+}
+
 # Coordinator throttle intervals (in cycles of UPDATE_INTERVAL)
 HISTORY_WRITE_CYCLES = 6  # ~3 min at 30s cycle
 THERMAL_SAVE_CYCLES = 30  # ~15 min

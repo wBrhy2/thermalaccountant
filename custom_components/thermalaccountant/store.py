@@ -32,6 +32,7 @@ from .utils.device_utils import (
     legacy_to_devices,
     migrate_heat_pump_devices,
 )
+from .utils.sensor_group_utils import SENSOR_GROUP_KINDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -249,6 +250,29 @@ class ThermalAccountantStore:
         await self._async_save()
         return dict(self._settings)
 
+    async def async_apply_sensor_group_defaults(self, frozen_check: bool, auto_calibrate: bool) -> None:
+        """A global switch change rewrites every room's per-group switches.
+
+        The global value is the default for all granular switches: when it
+        changes, every room and every sensor group follows it. A room can still
+        be changed afterwards until the next global change.
+        """
+        for room in self._data.values():
+            groups = room.get("sensor_groups")
+            if not isinstance(groups, dict):
+                groups = {}
+            for kind in SENSOR_GROUP_KINDS:
+                cfg = groups.get(kind)
+                if not isinstance(cfg, dict):
+                    cfg = {}
+                cfg["frozen_check"] = frozen_check
+                cfg["auto_calibrate"] = auto_calibrate
+                groups[kind] = cfg
+            room["sensor_groups"] = groups
+            room["sensor_frozen_check"] = frozen_check
+            room["sensor_auto_calibrate"] = auto_calibrate
+        await self._async_save()
+
     def get_thermal_data(self) -> dict:
         """Return a deep copy of thermal learning data."""
         return copy.deepcopy(dict(self._thermal_data))
@@ -326,10 +350,15 @@ class ThermalAccountantStore:
             # Ranked temperature views: first fresh view is truth, climate units
             # included (head-offset corrected); calibration = manual + learned per entity.
             "backup_temperature_sensors": config.get("backup_temperature_sensors", []),
+            "backup_humidity_sensors": config.get("backup_humidity_sensors", []),
+            "backup_co2_sensors": config.get("backup_co2_sensors", []),
+            "backup_voc_sensors": config.get("backup_voc_sensors", []),
+            "backup_ventilation_sensors": config.get("backup_ventilation_sensors", []),
             "sensor_calibration": config.get("sensor_calibration", {}),
             "sensor_calibrate_from": config.get("sensor_calibrate_from", {}),
             "sensor_auto_calibrate": config.get("sensor_auto_calibrate", True),
             "sensor_frozen_check": config.get("sensor_frozen_check", None),
+            "sensor_groups": config.get("sensor_groups", {}),
             "occupancy_sensors": config.get("occupancy_sensors", []),
             # Ancillary heat sources: [{entity_id, kind, nominal_w, label}] feeding the beta_a channel
             "ancillary_sources": config.get("ancillary_sources", []),

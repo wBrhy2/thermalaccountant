@@ -112,6 +112,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["temp_readout_window_min", plain("tempReadoutWindowMin", 5)],
   ["sensor_frozen_check_enabled", plain("sensorFrozenCheckEnabled", false)],
   ["sensor_frozen_minutes", plain("sensorFrozenMinutes", 30)],
+  ["sensor_auto_calibrate_enabled", plain("sensorAutoCalibrateEnabled", true)],
   ["prediction_enabled", plain("predictionEnabled", true)],
   ["activity_log_enabled", plain("activityLogEnabled", false)],
   // Goes out with every switch-on like switch.thermalaccountant_vacation: without it vacation does nothing.
@@ -285,6 +286,7 @@ export class RsSettings extends LitElement {
   @state() private _tempReadoutWindowMin = 5;
   @state() private _sensorFrozenCheckEnabled = false;
   @state() private _sensorFrozenMinutes = 30;
+  @state() private _sensorAutoCalibrateEnabled = true;
   @state() private _predictionEnabled = true;
   @state() private _activityLogEnabled = false;
   @state() private _vacationActive = false;
@@ -572,6 +574,7 @@ export class RsSettings extends LitElement {
           .tempReadoutWindowMin=${this._tempReadoutWindowMin}
           .sensorFrozenCheckEnabled=${this._sensorFrozenCheckEnabled}
           .sensorFrozenMinutes=${this._sensorFrozenMinutes}
+          .sensorAutoCalibrateEnabled=${this._sensorAutoCalibrateEnabled}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-sensors>`;
       case "price":
