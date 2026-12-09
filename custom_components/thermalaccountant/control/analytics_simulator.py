@@ -7,7 +7,7 @@ from functools import partial
 from typing import cast
 
 from ..const import (
-    APPROACH_RATE_MIN,
+    APPROACH_RATE,
     BANGBANG_COOL_HYSTERESIS,
     BANGBANG_HEAT_HYSTERESIS,
     DEFAULT_COMFORT_WEIGHT,
@@ -17,7 +17,6 @@ from ..const import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    PREHEAT_LEAD_MODE_AUTO,
     is_override_active,
 )
 from ..utils.device_utils import get_ac_eids, get_trv_eids
@@ -37,7 +36,7 @@ from .mpc_controller import (
     outdoor_gate_limits,
     valve_demand,
 )
-from .mpc_optimizer import MPCOptimizer, preheat_max_blocks, slow_start_penalty
+from .mpc_optimizer import MPCOptimizer, slow_start_penalty
 from .residual_heat import (
     advance_rebound,
     build_residual_series,
@@ -371,14 +370,13 @@ def _simulate_mpc(
         settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
     )
     override_active = is_override_active(room_config)
-    cw = settings.get("comfort_weight", 70)
-    # Auto lead mode: the MPC-derived window owns the timing, the slider stays
-    # a lead cap only (preheat_max_blocks below) — the cost weighting freezes
-    # at the default, exactly as in the controller.
-    weight = DEFAULT_COMFORT_WEIGHT if settings.get("preheat_lead_mode") == PREHEAT_LEAD_MODE_AUTO else cw
-    w_comfort = max(1.0, weight / 10.0)
-    w_energy = max(1.0, (100 - weight) / 10.0)
-    approach_rate = min(1.0, APPROACH_RATE_MIN + (1.0 - APPROACH_RATE_MIN) * weight / DEFAULT_COMFORT_WEIGHT)
+    # Same balance as the controller: price participation on runs the former
+    # default weights, off runs pure comfort; the room's pre-heat switch is the
+    # only lead cap.
+    price_aware = bool(settings.get("tou_price_weighting", True))
+    w_comfort = DEFAULT_COMFORT_WEIGHT / 10.0
+    w_energy = max(0.05, (100 - DEFAULT_COMFORT_WEIGHT) / 10.0) if price_aware else 0.05
+    approach_rate = APPROACH_RATE
     valve_modulating = is_valve_modulating(
         room_config.get("devices", []), acs_can_heat, bool(room_config.get("temperature_sensor"))
     )
@@ -474,9 +472,7 @@ def _simulate_mpc(
                 approach_rate=approach_rate,
                 start_penalty=start_penalty,
                 fast_heater_shares_model=acs_can_heat,
-                preheat_max_blocks=preheat_max_blocks(
-                    cw, PLAN_DT_MINUTES, enabled=room_config.get("preheat_enabled", True)
-                ),
+                preheat_max_blocks=None if room_config.get("preheat_enabled", True) else 0,
                 residual_scale=residual_scale,
                 residual_tau=residual_tau,
             )

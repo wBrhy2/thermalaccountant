@@ -2,35 +2,37 @@
 
 This page explains ThermalAccountant's control settings and related device options.
 
-## What Priority Does
+## Control balance: switches and limits, not a slider
 
-In `Settings -> Control -> Priority`, the slider balances comfort against runtime/energy use for MPC.
+The comfort-vs-efficiency slider is gone. Preference lives in things the optimizer must obey:
 
-- Toward `Comfort`: ThermalAccountant reacts earlier and works harder to stay close to the target temperature.
-- Toward `Efficiency`: ThermalAccountant allows more drift around the target to reduce heating/cooling runtime.
+- The per-room `Pre-heat before schedule blocks` switch (the timing kill).
+- The price participation switches under `Settings -> Price`: with price weighting off, planning is pure comfort and no energy term shapes targets or timing; with it on, the optimizer trades energy against the prices the tariff actually provides.
+- The price limits: maximum deviation from target (swing), heating/cooling bounds and the maximum coasting time.
 
 ### Pre-heating
 
 When a schedule block raises the target (for example eco 17 °C until 06:00, then 21 °C), ThermalAccountant works out from the learned room model how long the room needs to heat up and starts early enough for the room to be warm when the block begins. Rooms whose radiators need hours to recover from a night setback start correspondingly early.
 
-- At the default position and toward `Comfort`, pre-heating may start up to 12 hours ahead.
-- Below the default, the longest pre-heat lead shrinks with the slider; at full `Efficiency` ThermalAccountant only heats shortly before the block, as before v1.7.9. The room then reaches the comfort temperature some time after the block has started, which uses a little less energy. The line under the slider shows the current limit in hours.
-- Each room has its own switch `Pre-heat before schedule blocks` in the schedule section. Turned off, that room only heats shortly before a block, whatever the slider says, for example a bedroom that should not heat up during the night. The same applies to the end of a vacation or an override. The switch is shown for rooms with their own temperature sensor in `Intelligent (MPC)` mode; underfloor heating keeps its own pre-heating unless an orchestrated AC heats the room.
+- The pre-heat lead is the learned room model's call: a slow radiator room starts early, a quick AC starts late, each just far enough to reach the block warm. No slider bounds it - the model, the plan horizon and the price limits decide.
+- Each room has its own switch `Pre-heat before schedule blocks` in the schedule section. Turned off, that room only heats shortly before a block, for example a bedroom that should not heat up during the night. The same applies to the end of a vacation or an override. The switch is shown for rooms with their own temperature sensor in `Intelligent (MPC)` mode; underfloor heating keeps its own pre-heating unless an orchestrated AC heats the room.
 - Underfloor heating uses its own pre-heating that accounts for the heat stored in the screed.
 - Radiator rooms learn how much heat their radiators release after a run stops, and how slowly (from the room sensor in the hour after each undisturbed run). A run whose stored heat carries the room to the target stops early, also during pre-heating. Where a short run is enough, the pre-heat is a short run started as late as it still reaches the block, so less of the stored heat arrives after the block. Diagnostics show the learned values as `residual_scale` and `residual_decay_minutes`.
-- Rooms with an AC that cools pre-cool the same way: when a cooler schedule block (for example comfort 24 °C after eco 27 °C) cannot be reached by starting shortly before it, cooling starts early enough that the room is near the target when the block begins. It counts on the AC pulling the air down quickly at the start of a run, as the learned model does. The slider limit and the room switch apply to pre-cooling too; the switch is then called `Pre-cool before schedule blocks` (cool only) or `Pre-heat and pre-cool before schedule blocks`.
+- Rooms with an AC that cools pre-cool the same way: when a cooler schedule block (for example comfort 24 °C after eco 27 °C) cannot be reached by starting shortly before it, cooling starts early enough that the room is near the target when the block begins. It counts on the AC pulling the air down quickly at the start of a run, as the learned model does. The room switch applies to pre-cooling too; it is then called `Pre-cool before schedule blocks` (cool only) or `Pre-heat and pre-cool before schedule blocks`.
 - `Simple` control mode does not pre-heat or pre-cool.
 
 This setting does **not** change your schedule targets, overrides, comfort temperature, or eco temperature. It only changes how aggressively MPC tries to reach and hold those targets.
 
-### Pre-heat lead mode
+### Timing from observed transitions and announced prices
 
-`Settings -> Control -> Pre-heat lead` chooses what the Priority slider means:
+Pre-charge timing takes its input from what the tariff actually offers, never from a schedule ThermalAccountant would guess:
 
-- `Priority slider` (default): the behaviour described above. The slider weights comfort against efficiency and, below the default, bounds how early pre-heating may start.
-- `MPC window`: the timing is the model's call. Pre-charge starts when the learned decay model and the tariff say it pays (both before schedule blocks and before expensive tariff runs), the comfort/efficiency weighting freezes at the default, and the slider keeps one job: a hard lead cap. A computed window that needs to start earlier than the cap allows starts at the cap instead - the room may then enter the run slightly below comfort, and the cap holds.
+- The period sensors are the only source of when a tariff period begins or ends. Rules react to the moment a period is reported; a flip nobody announced is handled the cycle the sensor reports it.
+- Prices are the current rate plus the rate the source announces for its next period (the `next_*` sensors, or a forecast curve). Those are the prices the optimizer trades against; beyond announced evidence, nothing is assumed.
+- A tariff rule with a clock promise (arrive 22 by 09:00) opens the moment its charge period is reported and holds its derived floor until the clock, across any later period change - a boost started in cheap hours is not dropped when the price rises at 07:00.
+- The store layer pre-charges toward expensive stretches only where they are announced or observed, and relaxes during them within the swing, the bounds and the maximum coasting time.
 
-The per-room `Pre-heat before schedule blocks` switch beats both modes: switched off, no lead, whatever the mode says.
+The per-room `Pre-heat before schedule blocks` switch beats all of it: switched off, no lead.
 
 ### While the model learns (stand-in values)
 

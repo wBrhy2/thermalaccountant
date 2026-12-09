@@ -1567,7 +1567,10 @@ void customElements.whenDefined("home-assistant").then(() => {
   const LEGACY_TAG = "roommind-room-card";
   if (!window.customElements.get(LEGACY_TAG)) {
     // One class may only own one tag (spec), hence the empty subclass alias.
-    window.customElements.define(LEGACY_TAG, class RoomMindRoomCardAlias extends ThermalAccountantRoomCard {});
+    window.customElements.define(
+      LEGACY_TAG,
+      class RoomMindRoomCardAlias extends ThermalAccountantRoomCard {},
+    );
   }
 });
 

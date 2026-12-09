@@ -135,10 +135,21 @@ def _migrate_room(room: dict) -> dict:
     _migrate_device_backup_ranking(room)
     migrate_heat_pump_devices(room.get("devices", []))
     ensure_room_has_devices(room)
+    # The comfort-vs-efficiency slider and the pre-heat lead mode are gone:
+    # per-room leftovers of both drop silently, preference lives in the price
+    # participation switches and the price limits now.
+    room.pop("comfort_weight", None)
+    room.pop("preheat_lead_mode", None)
     return room
 
 
-_ORPHAN_SETTINGS_KEYS = ("heating_threshold", "cooling_threshold", "price_entity")
+_ORPHAN_SETTINGS_KEYS = (
+    "heating_threshold",
+    "cooling_threshold",
+    "price_entity",
+    "comfort_weight",
+    "preheat_lead_mode",
+)
 
 
 class ThermalAccountantStore:

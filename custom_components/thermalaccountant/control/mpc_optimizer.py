@@ -6,14 +6,12 @@ import math
 from dataclasses import dataclass, field
 
 from ..const import (
-    DEFAULT_COMFORT_WEIGHT,
     HEATING_SYSTEM_PROFILES,
     HEATING_SYSTEM_RADIATOR,
     MIN_POWER_FRACTION,
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    PREHEAT_LEAD_MODE_AUTO,
     RADIATOR_LOOKAHEAD_TAUS,
     SLOW_SYSTEM_START_PENALTY,
 )
@@ -31,41 +29,11 @@ LOOKAHEAD_HORIZON_SCALE = 1.0
 PREHEAT_DEADLINE_MARGIN = 0.1
 # A running pre-heat continues while waiting this long (1 h) would miss the target.
 PREHEAT_CONTINUE_BLOCKS = 12
-# Pre-heat lead at the default comfort weight; the slider scales it down to 0 at full efficiency.
-PREHEAT_MAX_LEAD_HOURS = 12.0
 # Predictions are clamped to [temp_min, temp_max], but never closer than this to where the
 # room starts: a room already past a bound must still see which action moves it back.
 CLAMP_HEADROOM_K = 5.0
 # A radiator run the plan would pause for at most this many blocks runs on instead
 RADIATOR_PAUSE_BLOCKS = 2
-
-
-def preheat_max_blocks(comfort_weight: float, dt_minutes: float = 5.0, *, enabled: bool = True) -> int | None:
-    """Pre-heat lead the comfort/efficiency slider allows: the default and above
-    plan up to the horizon, towards efficiency the lead shrinks to none.
-    ``enabled`` is the room's pre-heat switch; off means no lead at all."""
-    if not enabled:
-        return 0
-    if comfort_weight >= DEFAULT_COMFORT_WEIGHT:
-        return None
-    hours = PREHEAT_MAX_LEAD_HOURS * max(0.0, comfort_weight) / DEFAULT_COMFORT_WEIGHT
-    return int(hours * 60 / dt_minutes)
-
-
-def preheat_lead_cap_hours(comfort_weight: float, mode: str) -> float | None:
-    """Hours the Priority slider hard-caps the MPC-derived pre-heat window to.
-
-    Only the auto lead mode caps: manual keeps today's behaviour, where the
-    slider weights comfort against efficiency and the computed window acts on
-    its own. At or above the default weight the slider caps nothing (same
-    uncapped reading as ``preheat_max_blocks``), below it the lead shrinks
-    linearly to zero.
-    """
-    if mode != PREHEAT_LEAD_MODE_AUTO:
-        return None
-    if comfort_weight >= DEFAULT_COMFORT_WEIGHT:
-        return None
-    return PREHEAT_MAX_LEAD_HOURS * max(0.0, comfort_weight) / DEFAULT_COMFORT_WEIGHT
 
 
 def slow_start_penalty(min_run_blocks: int, dt_minutes: float = 5.0) -> float:
@@ -144,7 +112,9 @@ class MPCOptimizer:
     # A heat-capable AC heats the room too, so the learned heating rate is not the screed's
     fast_heater_shares_model: bool = False
     start_penalty: float = 0.0  # comfort-weighted cost of starting a heating/cooling run (#429)
-    # Longest pre-heat lead the deadline may plan (blocks); None = up to the horizon.
+    # Longest pre-heat lead the deadline may plan (blocks); the controller sets 0 when
+    # the room's pre-heat switch is off and None otherwise: timing is the optimizer's
+    # own call over the known price horizon, bounded by the price limits.
     preheat_max_blocks: int | None = None
     # Learned multiplier on the heating system's residual heat profile (ResidualHeatLearner)
     residual_scale: float = 1.0

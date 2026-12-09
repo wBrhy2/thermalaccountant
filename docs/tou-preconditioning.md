@@ -323,18 +323,28 @@ is enabled. The dashboard's price pill reads the same tier dictionary, the
 analytics page keeps its price line and the cheap/expensive heating-hours
 breakdown, and diagnostics export the current tier timeline.
 
-## Pre-heat lead mode
+## Timing without the slider: observed periods, announced prices
 
-`Settings -> Control -> Pre-heat lead` decides who times the pre-charge.
-**Priority slider** (default) keeps today's behaviour: the slider weights
-comfort against efficiency in the optimizer's costs, and the store layer's
-computed window is not capped by it. **MPC window** hands the timing to the
-model: the comfort/efficiency weighting freezes at the default, and the slider
-becomes a hard cap on the pre-charge lead - for the store layer's window as
-well as for schedule pre-heating. A window that would need more lead than the
-cap allows starts at the cap instead, so a long expensive run can be entered
-slightly below comfort. The cap is consent; the remaining window decides the
-arrival. Vacation, overrides and every safety limit keep priority as always.
+The comfort/efficiency slider and the lead-mode switch are gone; preference
+lives in the price participation switches, the swing, the temperature bounds
+and the maximum coasting time. What drives *when* energy is spent instead:
+
+- **Periods are sensor facts.** The tier and rate sensors report what is
+  running now; the timeline knows the current period's observed start and the
+  flips the manager watched. Rules react to those transitions the cycle they
+  are reported - ThermalAccountant never predicts a tariff schedule it was not
+  shown (no invented boundaries between an observed flip and the next one).
+- **Prices are current plus announced.** The next period the source declares
+  (its `next_*` sensors or a forecast curve) gives the second price the
+  optimizer trades against; a higher announced rate is a reason to charge now
+  while the current one is cheap, and a lower one is a reason to wait. Where
+  only the current rate is known, shaping runs on it alone.
+- **Arrive promises span flips.** A rule like "arrive 22 by 09:00" opens the
+  moment its charge period is reported and keeps the derived floor until its
+  own clock - the morning rise across an unannounced boundary keeps the
+  promise instead of snapping to the setback that follows.
+
+Vacation, overrides and every safety limit keep priority as always.
 
 ## Refresh semantics
 

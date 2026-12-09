@@ -141,15 +141,6 @@ def test_an_eco_holding_run_does_not_turn_into_an_early_preheat():
     assert plan.preheat_blocks == 0
 
 
-def test_slider_limits_the_preheat_lead():
-    from custom_components.thermalaccountant.control.mpc_optimizer import preheat_max_blocks
-
-    assert preheat_max_blocks(70) is None
-    assert preheat_max_blocks(100) is None
-    assert preheat_max_blocks(35) == 72  # 6 h
-    assert preheat_max_blocks(0) == 0
-
-
 @pytest.mark.parametrize(
     ("limit", "expected"), [(None, MODE_HEATING), (48, MODE_HEATING), (24, MODE_IDLE), (0, MODE_IDLE)]
 )
@@ -165,7 +156,8 @@ def test_efficiency_setting_starts_no_earlier_than_allowed(limit, expected):
     assert plan.actions[0] == expected
 
 
-def test_controller_and_analytics_take_the_limit_from_the_slider():
+def test_controller_and_analytics_ignore_the_legacy_slider_key():
+    """The dropped Priority slider: comfort_weight neither caps the lead nor weights costs."""
     ctrl = MPCController(
         build_hass(),
         make_room(),
@@ -174,16 +166,21 @@ def test_controller_and_analytics_take_the_limit_from_the_slider():
         settings={"comfort_weight": 0},
         has_external_sensor=True,
     )
-    assert ctrl._preheat_max_blocks == 0
+    assert ctrl._preheat_max_blocks is None  # only the room's pre-heat switch caps the lead
+    assert ctrl._w_comfort == 7.0 and ctrl._w_energy == 3.0  # price weighting on: fixed default balance
 
 
-def test_room_switch_turns_the_preheat_lead_off():
-    """Pre-heating off for a room (#478): no lead, whatever the slider says."""
-    from custom_components.thermalaccountant.control.mpc_optimizer import preheat_max_blocks
-
-    assert preheat_max_blocks(70, enabled=False) == 0
-    assert preheat_max_blocks(100, enabled=False) == 0
-    assert preheat_max_blocks(70, enabled=True) is None
+def test_price_weighting_off_runs_pure_comfort():
+    ctrl = MPCController(
+        build_hass(),
+        make_room(),
+        model_manager=RoomModelManager(),
+        outdoor_temp=0.0,
+        settings={"tou_price_weighting": False},
+        has_external_sensor=True,
+    )
+    assert ctrl._w_energy < 1.0  # the energy term falls silent; comfort drives alone
+    assert ctrl._w_comfort == 7.0
 
 
 @pytest.mark.parametrize(("room_value", "expected"), [(False, 0), (True, None), ("missing", None)])

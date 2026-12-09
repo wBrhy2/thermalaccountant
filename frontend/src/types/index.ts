@@ -576,8 +576,6 @@ export interface GlobalSettings {
   outdoor_cooling_min?: number;
   outdoor_heating_max?: number;
   control_mode?: "mpc" | "bangbang";
-  comfort_weight?: number;
-  preheat_lead_mode?: "manual" | "auto";
   weather_entity?: string;
   weather_split_enabled?: boolean;
   forecast_temp_entity?: string;

@@ -15,10 +15,9 @@ from homeassistant.core import HomeAssistant
 
 from ..const import (
     AC_BOOST_DELTA_MAX,
-    AC_BOOST_DELTA_MIN,
     AC_COOLING_BOOST_TARGET,
     AC_HEATING_BOOST_TARGET,
-    APPROACH_RATE_MIN,
+    APPROACH_RATE,
     BANGBANG_COOL_HYSTERESIS,
     BANGBANG_HEAT_HYSTERESIS,
     BOOST_CAP_FALLBACK_STEP,
@@ -38,7 +37,6 @@ from ..const import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    PREHEAT_LEAD_MODE_AUTO,
     PRIOR_MPC_ASSUMED_CAPACITY_W,
     PRIOR_MPC_PF_FLOOR,
     PRIOR_MPC_SETPOINT_DELTA_C,
@@ -75,7 +73,7 @@ from ..utils.device_utils import (
 )
 from ..utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp
 from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache
-from .mpc_optimizer import MPCOptimizer, MPCPlan, preheat_max_blocks, slow_start_penalty
+from .mpc_optimizer import MPCOptimizer, MPCPlan, slow_start_penalty
 from .residual_heat import get_min_run_blocks, heat_min_run_blocks, mean_rebound
 from .thermal_model import RoomModelManager
 
@@ -1538,27 +1536,21 @@ class MPCController:
         self.outdoor_cooling_min = s.get("outdoor_cooling_min", DEFAULT_OUTDOOR_COOLING_MIN)
         self.outdoor_heating_max = s.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX)
 
-        # Comfort weight from UI slider (0-100, default 70 = comfort-biased).
-        # Maps to optimizer w_comfort / w_energy ratio. In the auto pre-heat lead
-        # mode the timing is the MPC-derived window's call (decided from the decay
-        # model and the tariff), the slider keeps acting on it only through
-        # preheat_max_blocks as a hard lead cap — so the comfort/efficiency
-        # weighting freezes at the default.
-        cw = s.get("comfort_weight", 70)
-        weight = DEFAULT_COMFORT_WEIGHT if s.get("preheat_lead_mode") == PREHEAT_LEAD_MODE_AUTO else cw
-        self._w_comfort = max(1.0, weight / 10.0)
-        self._w_energy = max(1.0, (100 - weight) / 10.0)
-        self._preheat_max_blocks = preheat_max_blocks(
-            cw, PLAN_DT_MINUTES, enabled=room_config.get("preheat_enabled", True)
-        )
-        self._approach_rate = min(1.0, APPROACH_RATE_MIN + (1.0 - APPROACH_RATE_MIN) * weight / DEFAULT_COMFORT_WEIGHT)
+        # The comfort-vs-efficiency slider is gone. Preference lives in the
+        # price-participation switches and the price limits: bounds, max swing
+        # and the coast/pre-charge time cap. Weighting on runs the former
+        # default balance; off runs pure comfort with the energy term silent.
+        # A pre-heat's timing is the optimizer's own call over the known price
+        # horizon, with the room's pre-heat switch as the only kill.
+        price_aware = bool(s.get("tou_price_weighting", True))
+        self._w_comfort = DEFAULT_COMFORT_WEIGHT / 10.0
+        self._w_energy = max(0.05, (100 - DEFAULT_COMFORT_WEIGHT) / 10.0) if price_aware else 0.05
+        self._preheat_max_blocks = None if room_config.get("preheat_enabled", True) else 0
+        self._approach_rate = APPROACH_RATE
         self._valve_modulating = is_valve_modulating(
             self._devices, check_acs_can_heat(hass, room_config), self.has_external_sensor
         )
-        self._ac_boost_delta = min(
-            AC_BOOST_DELTA_MAX,
-            AC_BOOST_DELTA_MIN + (AC_BOOST_DELTA_MAX - AC_BOOST_DELTA_MIN) * weight / DEFAULT_COMFORT_WEIGHT,
-        )
+        self._ac_boost_delta = AC_BOOST_DELTA_MAX
         # Stand-in-prior MPC for compressor rooms while the thermal model calibrates.
         self._prior_mpc_allowed = is_prior_mpc_enabled(room_config, s)
         self.prior_path_used = False

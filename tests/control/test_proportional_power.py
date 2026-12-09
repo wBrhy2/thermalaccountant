@@ -484,50 +484,11 @@ def _ctrl_with_cw(cw):
     )
 
 
-def test_slider_default_and_comfort_keep_approach_rate_one():
-    assert _ctrl_with_cw(None)._approach_rate == 1.0  # default cw=70
-    assert _ctrl_with_cw(70)._approach_rate == 1.0
-    assert _ctrl_with_cw(100)._approach_rate == 1.0
-
-
-def test_slider_efficiency_lowers_approach_rate():
-    assert _ctrl_with_cw(0)._approach_rate == pytest.approx(0.2)
-    assert _ctrl_with_cw(35)._approach_rate == pytest.approx(0.6)
-
-
-def test_slider_default_and_comfort_keep_ac_cap_unbounded():
-    assert _ctrl_with_cw(None)._ac_boost_delta == 50.0
-    assert _ctrl_with_cw(70)._ac_boost_delta == 50.0
-    assert _ctrl_with_cw(100)._ac_boost_delta == 50.0
-
-
-def test_slider_efficiency_tightens_ac_cap():
-    assert _ctrl_with_cw(0)._ac_boost_delta == pytest.approx(3.0)
-
-
-@pytest.mark.asyncio
-async def test_ac_boost_cap_limits_setpoint_at_efficiency():
-    """At full efficiency the AC heating setpoint is capped at target + 3°C."""
-    hass = build_hass()
-    ac_state = MagicMock()
-    ac_state.state = "heat"
-    ac_state.attributes = {"hvac_modes": ["heat", "off"], "temperature": 21.0, "min_temp": 16.0, "max_temp": 30.0}
-    hass.states.get = MagicMock(return_value=ac_state)
-
-    room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
-        hass,
-        room,
-        model_manager=RoomModelManager(),
-        outdoor_temp=5.0,
-        settings={"comfort_weight": 0},
-        has_external_sensor=True,
-    )
-    # pf=1.0 would map to boost 30°C; cap must clamp to target(21) + 3 = 24°C
-    await ctrl.async_apply("heating", 21.0, power_fraction=1.0, current_temp=18.0)
-    set_temp = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
-    assert set_temp
-    assert set_temp[-1][0][2]["temperature"] == 24.0
+def test_legacy_comfort_weight_key_changes_nothing():
+    """The dropped Priority slider: a stored comfort_weight key is inert."""
+    for cw in (None, 0, 35, 70, 100):
+        assert _ctrl_with_cw(cw)._approach_rate == 1.0
+        assert _ctrl_with_cw(cw)._ac_boost_delta == 50.0
 
 
 @pytest.mark.asyncio
@@ -552,31 +513,6 @@ async def test_ac_boost_cap_does_not_apply_at_comfort():
     set_temp = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
     assert set_temp
     assert set_temp[-1][0][2]["temperature"] == 29.5
-
-
-@pytest.mark.asyncio
-async def test_ac_cooling_boost_cap_floors_setpoint_at_efficiency():
-    """At full efficiency the AC cooling setpoint is floored at target - 3°C."""
-    hass = build_hass()
-    ac_state = MagicMock()
-    ac_state.state = "cool"
-    ac_state.attributes = {"hvac_modes": ["cool", "off"], "temperature": 23.0, "min_temp": 16.0, "max_temp": 30.0}
-    hass.states.get = MagicMock(return_value=ac_state)
-
-    room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
-        hass,
-        room,
-        model_manager=RoomModelManager(),
-        outdoor_temp=30.0,
-        settings={"comfort_weight": 0},
-        has_external_sensor=True,
-    )
-    # pf=1.0 would map to cool boost 16°C; cap must floor at target(23) - 3 = 20°C
-    await ctrl.async_apply("cooling", 23.0, power_fraction=1.0, current_temp=26.0)
-    set_temp = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
-    assert set_temp
-    assert set_temp[-1][0][2]["temperature"] == 20.0
 
 
 def settings_for(cw):
@@ -611,17 +547,6 @@ def test_proportional_deadband_helper_exact_at_comfort():
     assert ctrl._proportional_deadband("climate.x", 18.0, 22.0) == 0.0
 
 
-def test_proportional_deadband_helper_values_at_efficiency():
-    from custom_components.thermalaccountant.const import (
-        PROPORTIONAL_DEADBAND_C,
-        PROPORTIONAL_DEADBAND_NEAR_TARGET_C,
-    )
-
-    _, ctrl = _make_controller(0)  # full efficiency
-    assert ctrl._proportional_deadband("climate.x", 18.0, 22.0) == PROPORTIONAL_DEADBAND_C
-    assert ctrl._proportional_deadband("climate.x", 21.5, 22.0) == PROPORTIONAL_DEADBAND_NEAR_TARGET_C
-
-
 def test_proportional_deadband_helper_none_for_direct_device():
     _, ctrl = _make_controller(0)
     ctrl._direct_eids = {"climate.direct"}
@@ -629,7 +554,7 @@ def test_proportional_deadband_helper_none_for_direct_device():
 
 
 def test_proportional_deadband_helper_none_when_current_temp_unknown():
-    _, ctrl = _make_controller(0)  # full efficiency
+    _, ctrl = _make_controller(0)  # legacy key, ignored
     assert ctrl._proportional_deadband("climate.x", None, 22.0) is None
 
 

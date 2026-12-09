@@ -64,7 +64,6 @@ thermalaccountant:
     outdoor_temp_sensor: sensor.aussen_temp
     weather_entity: weather.simhome
     control_mode: mpc
-    comfort_weight: 50
     compressor_groups:
       - id: kessel
         name: Kessel

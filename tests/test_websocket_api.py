@@ -1332,18 +1332,6 @@ async def test_save_settings_weather_split_fields(ws_hass, store, connection):
 
 
 @pytest.mark.asyncio
-async def test_save_settings_preheat_lead_mode(ws_hass, store, connection):
-    """The pre-heat lead mode persists through the settings save command."""
-    await store.async_load()
-
-    await _save_settings(ws_hass, connection, {"id": 15, "type": "thermalaccountant/settings/save", "preheat_lead_mode": "auto"})
-
-    connection.send_result.assert_called_once()
-    result = connection.send_result.call_args[0][1]
-    assert result["settings"]["preheat_lead_mode"] == "auto"
-
-
-@pytest.mark.asyncio
 async def test_save_settings_climate_control_refreshes_at_once(ws_hass, store, connection):
     """The panel toggle stops or resumes control and updates the switch entity now (#291)."""
     await store.async_load()
@@ -1356,7 +1344,9 @@ async def test_save_settings_climate_control_refreshes_at_once(ws_hass, store, c
     )
     coordinator.async_request_refresh.assert_awaited_once()
 
-    await _save_settings(ws_hass, connection, {"id": 14, "type": "thermalaccountant/settings/save", "outdoor_temp_sensor": "x"})
+    await _save_settings(
+        ws_hass, connection, {"id": 14, "type": "thermalaccountant/settings/save", "outdoor_temp_sensor": "x"}
+    )
     coordinator.async_request_refresh.assert_awaited_once()
 
 
@@ -1502,9 +1492,7 @@ def _make_coordinator_with_offsets(ws_hass):
     from custom_components.thermalaccountant.managers.sensor_offset_tracker import SensorOffsetTracker
 
     heads = HeadOffsetTracker()
-    heads.load_state(
-        {"climate.mini": {"heat": [3.2, 120]}, "climate.other": {"idle": [0.4, 90]}}
-    )
+    heads.load_state({"climate.mini": {"heat": [3.2, 120]}, "climate.other": {"idle": [0.4, 90]}})
     sensors = SensorOffsetTracker()
     sensors.load_state({"sensor.bad": [-1.0, 40]})
 
@@ -1991,7 +1979,9 @@ async def test_analytics_mpc_active_follows_control_mode(ws_hass, store, connect
     coordinator = _make_analytics_coordinator(history_rows=[], estimator=_make_mock_estimator(n_cooling=0))
     ws_hass.data[DOMAIN]["coordinator"] = coordinator
 
-    await _get_analytics(ws_hass, connection, {"id": 56, "type": "thermalaccountant/analytics/get", "area_id": "room_a"})
+    await _get_analytics(
+        ws_hass, connection, {"id": 56, "type": "thermalaccountant/analytics/get", "area_id": "room_a"}
+    )
 
     assert connection.send_result.call_args[0][1]["model"]["mpc_active"] is expected
 
@@ -3275,7 +3265,9 @@ async def test_setpoint_offset_schema_default_and_range():
     schema = websocket_save_room._ws_schema
 
     def _validate(device):
-        return schema({"type": "thermalaccountant/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+        return schema({"type": "thermalaccountant/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})[
+            "devices"
+        ][0]
 
     assert _validate({"entity_id": "climate.ac", "type": "ac"})["setpoint_offset"] == 0.0
     assert _validate({"entity_id": "climate.ac", "type": "ac", "setpoint_offset": "1.5"})["setpoint_offset"] == 1.5
@@ -3514,7 +3506,9 @@ async def test_analytics_model_reports_the_afterglow(ws_hass, store, connection,
     msg = {"id": 63, "type": "thermalaccountant/analytics/get", "area_id": "room_a"}
     with (
         patch("custom_components.thermalaccountant.services.analytics_service.clear_sky_peak_today", return_value=0.0),
-        patch("custom_components.thermalaccountant.services.analytics_service.check_acs_can_heat", return_value=ac_heats),
+        patch(
+            "custom_components.thermalaccountant.services.analytics_service.check_acs_can_heat", return_value=ac_heats
+        ),
     ):
         await _get_analytics(ws_hass, connection, msg)
 
@@ -3595,7 +3589,9 @@ async def test_save_room_preheat_switch_roundtrip(ws_hass, store, connection):
 
     await store.async_load()
     await _save_room(
-        ws_hass, connection, {"id": 11, "type": "thermalaccountant/rooms/save", "area_id": "bedroom", "preheat_enabled": False}
+        ws_hass,
+        connection,
+        {"id": 11, "type": "thermalaccountant/rooms/save", "area_id": "bedroom", "preheat_enabled": False},
     )
     assert store.get_room("bedroom")["preheat_enabled"] is False
 
@@ -3607,7 +3603,9 @@ def test_setback_auto_off_schema_has_no_default():
     schema = websocket_save_room._ws_schema
 
     def _validate(device):
-        return schema({"type": "thermalaccountant/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+        return schema({"type": "thermalaccountant/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})[
+            "devices"
+        ][0]
 
     assert "setback_auto_off" not in _validate({"entity_id": "climate.ac", "type": "ac", "idle_action": "setback"})
     on = _validate({"entity_id": "climate.ac", "type": "ac", "idle_action": "setback", "setback_auto_off": True})
@@ -3781,7 +3779,9 @@ async def test_analytics_model_reports_which_gains_were_observed(ws_hass, store,
     coordinator = _make_analytics_coordinator(history_rows=[], estimator=est)
     ws_hass.data[DOMAIN]["coordinator"] = coordinator
 
-    await _get_analytics(ws_hass, connection, {"id": 63, "type": "thermalaccountant/analytics/get", "area_id": "room_a"})
+    await _get_analytics(
+        ws_hass, connection, {"id": 63, "type": "thermalaccountant/analytics/get", "area_id": "room_a"}
+    )
 
     model = connection.send_result.call_args[0][1]["model"]
     assert model["solar_learned"] is True
@@ -3829,7 +3829,9 @@ def test_air_quality_schema():
 )
 async def test_save_room_rejects_own_air_quality_entities(ws_hass, store, connection, field, value):
     await store.async_load()
-    await _save_room(ws_hass, connection, {"id": 2, "type": "thermalaccountant/rooms/save", "area_id": "office", field: value})
+    await _save_room(
+        ws_hass, connection, {"id": 2, "type": "thermalaccountant/rooms/save", "area_id": "office", field: value}
+    )
     assert connection.send_error.call_args[0][1] == "invalid_entity"
 
 
@@ -4515,11 +4517,15 @@ async def test_save_settings_tou_rules_invalid(ws_hass, store, connection):
     assert connection.send_error.call_args[0][1] == "duplicate_tou_rule_name"
 
     bad_action = {"id": "rl3", "name": "n3", "tier": "peak", "action": "sundial", "heat": 19.0}
-    await _save_settings(ws_hass, connection, {"id": 104, "type": "thermalaccountant/settings/save", "tou_rules": [bad_action]})
+    await _save_settings(
+        ws_hass, connection, {"id": 104, "type": "thermalaccountant/settings/save", "tou_rules": [bad_action]}
+    )
     assert connection.send_error.call_args[0][1] == "invalid_tou_rule"
 
     arrive_any = {"id": "rl4", "name": "n4", "tier": "any", "action": "arrive", "heat": 20.0}
-    await _save_settings(ws_hass, connection, {"id": 105, "type": "thermalaccountant/settings/save", "tou_rules": [arrive_any]})
+    await _save_settings(
+        ws_hass, connection, {"id": 105, "type": "thermalaccountant/settings/save", "tou_rules": [arrive_any]}
+    )
     assert connection.send_error.call_args[0][1] == "invalid_tou_rule"
 
 
@@ -4557,7 +4563,9 @@ async def test_save_settings_tou_schedules_invalid(ws_hass, store, connection):
     assert connection.send_error.call_args[0][1] == "invalid_tou_schedule"
 
     good = {**base_rec, "minutes": 60}
-    await _save_settings(ws_hass, connection, {"id": 109, "type": "thermalaccountant/settings/save", "tou_schedules": [good]})
+    await _save_settings(
+        ws_hass, connection, {"id": 109, "type": "thermalaccountant/settings/save", "tou_schedules": [good]}
+    )
     connection.send_result.assert_called_once()
     assert store.get_settings()["tou_schedules"][0]["minutes"] == 60
 
@@ -4654,13 +4662,17 @@ async def test_save_settings_tou_schedules_named_valid(ws_hass, store, connectio
         "until": "window",
         "value": {"mode": "comfort"},
     }
-    await _save_settings(ws_hass, connection, {"id": 132, "type": "thermalaccountant/settings/save", "tou_schedules": [rec]})
+    await _save_settings(
+        ws_hass, connection, {"id": 132, "type": "thermalaccountant/settings/save", "tou_schedules": [rec]}
+    )
     connection.send_result.assert_called_once()
     assert store.get_settings()["tou_schedules"][0]["value"] == {"mode": "comfort"}
 
     # An unknown mode still fails validation (the delta branch cannot read it).
     bogus = {**rec, "id": "s2", "value": {"mode": "wild"}}
-    await _save_settings(ws_hass, connection, {"id": 133, "type": "thermalaccountant/settings/save", "tou_schedules": [bogus]})
+    await _save_settings(
+        ws_hass, connection, {"id": 133, "type": "thermalaccountant/settings/save", "tou_schedules": [bogus]}
+    )
     assert connection.send_error.call_args[0][1] == "invalid_tou_schedule"
 
 
@@ -4697,7 +4709,11 @@ async def test_save_settings_extra_tiers(ws_hass, store, connection):
     # Reserved ids (the grid four) are rejected.
     connection.send_result.reset_mock()
     connection.send_error.reset_mock()
-    bad = {"id": 121, "type": "thermalaccountant/settings/save", "tou_extra_tiers": [{**gen, "id": "peak", "name": "no"}]}
+    bad = {
+        "id": 121,
+        "type": "thermalaccountant/settings/save",
+        "tou_extra_tiers": [{**gen, "id": "peak", "name": "no"}],
+    }
     await _save_settings(ws_hass, connection, bad)
     connection.send_error.assert_called_once()
     assert connection.send_error.call_args[0][1] == "invalid_tou_extra_tier"
@@ -4798,7 +4814,9 @@ async def test_save_settings_change_mode_rules(ws_hass, store, connection):
         "cool": None,
         "until": "tier_window",
     }
-    await _save_settings(ws_hass, connection, {"id": 120, "type": "thermalaccountant/settings/save", "tou_rules": [good]})
+    await _save_settings(
+        ws_hass, connection, {"id": 120, "type": "thermalaccountant/settings/save", "tou_rules": [good]}
+    )
     assert connection.send_result.called
     assert store.get_settings()["tou_rules"][0]["heat"] == "fan_only"
 
@@ -4809,7 +4827,9 @@ async def test_save_settings_change_mode_rules(ws_hass, store, connection):
     assert connection.send_error.call_args[0][1] == "invalid_tou_rule"
 
     named_side = {**good, "id": "rlm3", "name": "n3", "heat": "eco"}
-    await _save_settings(ws_hass, connection, {"id": 122, "type": "thermalaccountant/settings/save", "tou_rules": [named_side]})
+    await _save_settings(
+        ws_hass, connection, {"id": 122, "type": "thermalaccountant/settings/save", "tou_rules": [named_side]}
+    )
     assert connection.send_error.call_args[0][1] == "invalid_tou_rule"
 
     # A plain temperature action cannot carry a mode name on its side either.
@@ -4834,7 +4854,12 @@ async def test_rooms_save_accepts_parked_climate_modes(ws_hass, store, connectio
         await _save_room(
             ws_hass,
             connection,
-            {"id": 130, "type": "thermalaccountant/rooms/save", "area_id": "living_room_abc12345", "climate_mode": mode},
+            {
+                "id": 130,
+                "type": "thermalaccountant/rooms/save",
+                "area_id": "living_room_abc12345",
+                "climate_mode": mode,
+            },
         )
     assert store.get_room("living_room_abc12345")["climate_mode"] == "off"
     # Returning from a parked mode is a plain mode write

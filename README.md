@@ -5,6 +5,8 @@
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wBrhy2&repository=thermalaccountant&category=integration)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.5%2B-blue.svg)](https://www.home-assistant.io/)
 
+Current work in progress: MPC sophisitcation with internal heat transfers, time of use + quadratic gains and losses, more flexible dynamic power pricing accounting.
+
 This fork is maintained separately from the original RoomMind project. My focus is multiple energy sources and energy cost optimization. The fork occurred at v2.0. Integrating my energy management entities created too many changes in the original program, and the pull to bring them in was far too sweeping and broke his progress. Without knowing the original creator's plans, I can't account for them, so I maintain my own version here.
 
 For power management, I convert everything to $/kWh regardless of fuel type. I work from experience with grids that have dynamic pricing, where a simple time-of-day schedule doesn't cut it: my setup has 3 power sources, and one of them runs 2 schedules with up to 4 blocks per day.
@@ -32,7 +34,7 @@ Below: what this fork added and changed, then a trimmed summary of the core engi
 - **Energy price rules** - Supports per-room tariff rules and a shared rule library. Rules can shift, set, hold, or arrive at comfort, eco, or fixed targets.
 - **TOU store layer** - Pre-charges before expensive periods and relaxes targets during expensive periods. Uses the learned decay model, consent band, swing, and price gap.
 - **Bounded pre-charge window** - Pre-charge starts only inside the feasible lead window before an expensive period, capped by `tou_coast_max_minutes`. When the learned decay model shows the room cannot coast the whole period, it charges the bounded window instead of holding the swing cap for the entire tier.
-- **Pre-heat lead mode** - Choose who times the pre-charge: the Priority slider (classic: weights comfort against efficiency and bounds the lead below its default), or the MPC-derived window (the learned decay model and the tariff pick the start, the comfort weighting freezes at the default, and the slider keeps acting as a hard lead cap on the computed window).
+- **Timing from observed transitions and announced prices** - Tariff periods are never assumed: rules open when a tier sensor reports a period, survive flips until their own clock, and the optimizer trades only against the prices the source actually provides (the current rate plus the announced next one).
 - **TOU replaces the simple price shift** - When Time-of-Use is enabled, the per-room electricity price shift is cleared and no longer applied. Only the TOU store layer moves the target. Without that rule the two mechanisms stack.
 - **Sensor-driven energy tiers** - Treats generator, solar production, or export credit sensors as tariff tiers. Includes an energy tier editor in settings.
 - **MPC price weighting** - Weights the MPC's energy cost in cost-weighted kWh: every block is priced by its real cost when a forecast or a rate window supplies one, so a price that moves hour to hour inside a single tier moves the plan too, not only tier changes.
@@ -164,7 +166,7 @@ The Extended Kalman Filter observes temperature changes and learns each room's h
 
 `Settings -> Control -> Control Mode` decides whether MPC is used at all. **Intelligent (MPC)** is the default. **Simple** keeps every room on the on/off control with hysteresis. The thermal model still learns in the background and feeds the analytics prediction, but it never makes heating or cooling decisions. Automatic blinds then shade from a simpler solar estimate instead of the MPC forecast.
 
-For a more detailed explanation of the `Priority` slider, device types, setpoint modes, idle behavior, and smart source selection, see the [Control and Device Guide](docs/control-and-devices.md).
+For a more detailed explanation of the price participation switches and limits, device types, setpoint modes, idle behavior, and smart source selection, see the [Control and Device Guide](docs/control-and-devices.md).
 
 ## Entities Created
 

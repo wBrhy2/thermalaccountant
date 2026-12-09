@@ -1,29 +1,28 @@
 /**
- * rs-settings-control – Control settings: mode, comfort weight, thresholds, prediction.
+ * rs-settings-control – Control settings: mode, thresholds, prediction.
+ *
+ * There is no comfort-vs-efficiency slider: preference lives in the
+ * electricity-price participation switches (Settings -> Price) and the price
+ * limits there (bounds, max swing, max coast/pre-charge time). The room's
+ * per-device pre-heat switch stays the only timing kill.
  */
-import { html, css, nothing } from "lit";
+import { html, css } from "lit";
 import { RsSettingsBase } from "./rs-settings-base";
 import "../shared/rs-number-field";
-import { customElement, property, state } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 import type { HomeAssistant } from "../../types";
 import { localize } from "../../utils/localize";
-import { preheatLeadHours, DEFAULT_COMFORT_WEIGHT } from "../../utils/constants";
-import { formatHours } from "../../utils/format";
 import "../shared/rs-segmented";
 
 @customElement("rs-settings-control")
 export class RsSettingsControl extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
-  @property({ type: Number }) public comfortWeight = 70;
-  @property({ type: String }) public preheatLeadMode: "manual" | "auto" = "manual";
   @property({ type: Number }) public outdoorCoolingMin = 16;
   @property({ type: Number }) public outdoorHeatingMax = 22;
   @property({ type: Boolean }) public predictionEnabled = true;
   @property({ type: Boolean }) public activityLogEnabled = false;
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
-  /** Slider position while dragging, so the pre-heat line follows before the value is saved. */
-  @state() private _dragWeight: number | null = null;
 
   render() {
     const l = this.hass.language;
@@ -34,11 +33,7 @@ export class RsSettingsControl extends RsSettingsBase {
         <rs-segmented
           .label=${localize("settings.control_mode", l)}
           .options=${[
-            {
-              value: "mpc",
-              label: localize("settings.control_mode_mpc", l),
-              icon: "mdi:brain",
-            },
+            { value: "mpc", label: localize("settings.control_mode_mpc", l), icon: "mdi:brain" },
             {
               value: "bangbang",
               label: localize("settings.control_mode_simple", l),
@@ -51,94 +46,6 @@ export class RsSettingsControl extends RsSettingsBase {
         ></rs-segmented>
         <p class="hint">${localize("settings.control_mode_hint", l)}</p>
       </div>
-
-      ${
-        // The weight and the pre-heat lead only act in the MPC
-        this.controlMode === "mpc"
-          ? html`
-              <div class="settings-section">
-                <span class="field-label">${localize("settings.preheat_lead_mode", l)}</span>
-                <rs-segmented
-                  .label=${localize("settings.preheat_lead_mode", l)}
-                  .options=${[
-                    {
-                      value: "manual",
-                      label: localize("settings.preheat_lead_mode_manual", l),
-                      icon: "mdi:tune-variant",
-                    },
-                    {
-                      value: "auto",
-                      label: localize("settings.preheat_lead_mode_auto", l),
-                      icon: "mdi:brain",
-                    },
-                  ]}
-                  .value=${this.preheatLeadMode}
-                  @value-changed=${(e: CustomEvent<{ value: string }>) =>
-                    this._setPreheatLeadMode(e.detail.value as "manual" | "auto")}
-                ></rs-segmented>
-                <p class="hint">${localize("settings.preheat_lead_mode_hint", l)}</p>
-              </div>
-
-              <div class="settings-section">
-                <span class="field-label"
-                  >${localize(
-                    this.preheatLeadMode === "auto"
-                      ? "settings.comfort_weight_cap"
-                      : "settings.comfort_weight",
-                    l,
-                  )}</span
-                >
-                <div class="slider-row">
-                  ${
-                    this.preheatLeadMode === "auto"
-                      ? nothing
-                      : html`<span class="slider-label"
-                          >${localize("settings.comfort_weight_efficiency", l)}</span
-                        >`
-                  }
-                  <input
-                    type="range"
-                    aria-label=${localize(
-                      this.preheatLeadMode === "auto"
-                        ? "settings.comfort_weight_cap"
-                        : "settings.comfort_weight",
-                      l,
-                    )}
-                    min="0"
-                    max="100"
-                    step="5"
-                    .value=${String(this.comfortWeight)}
-                    @input=${(e: Event) => {
-                      const v = parseInt((e.target as HTMLInputElement).value, 10);
-                      this._dragWeight = isNaN(v) ? null : v;
-                    }}
-                    @change=${(e: Event) => {
-                      const v = parseInt((e.target as HTMLInputElement).value, 10);
-                      this._dragWeight = null;
-                      if (!isNaN(v) && v !== this.comfortWeight) this._fire("comfortWeight", v);
-                    }}
-                  />
-                  ${
-                    this.preheatLeadMode === "auto"
-                      ? nothing
-                      : html`<span class="slider-label"
-                          >${localize("settings.comfort_weight_comfort", l)}</span
-                        >`
-                  }
-                </div>
-                <p class="preheat-lead">${this._preheatLeadText(l)}</p>
-                <p class="hint helper-text">
-                  ${localize(
-                    this.preheatLeadMode === "auto"
-                      ? "settings.comfort_weight_hint_auto"
-                      : "settings.comfort_weight_hint",
-                    l,
-                  )}
-                </p>
-              </div>
-            `
-          : nothing
-      }
 
       <div class="settings-section">
         <div class="threshold-grid">
@@ -208,29 +115,9 @@ export class RsSettingsControl extends RsSettingsBase {
     `;
   }
 
-  private _preheatLeadText(l: string): string {
-    const cw = this._dragWeight ?? this.comfortWeight;
-    const hours = preheatLeadHours(cw);
-    if (this.preheatLeadMode === "auto") {
-      // At or above the default the slider caps nothing (mirrors
-      // preheat_max_blocks / preheat_lead_cap_hours).
-      if (cw >= DEFAULT_COMFORT_WEIGHT) return localize("settings.preheat_lead_cap_none", l);
-      return localize("settings.preheat_lead_cap", l, { time: formatHours(hours, l) });
-    }
-    if (hours <= 0) return localize("settings.preheat_lead_none", l);
-    return localize("settings.preheat_lead", l, {
-      time: formatHours(hours, l),
-    });
-  }
-
   private _setControlMode(mode: "mpc" | "bangbang") {
     if (this.controlMode === mode) return;
     this._fire("controlMode", mode);
-  }
-
-  private _setPreheatLeadMode(mode: "manual" | "auto") {
-    if (this.preheatLeadMode === mode) return;
-    this._fire("preheatLeadMode", mode);
   }
 
   static styles = [
@@ -247,26 +134,6 @@ export class RsSettingsControl extends RsSettingsBase {
       }
       .helper-text {
         margin: 10px 0 0;
-      }
-      .preheat-lead {
-        margin: 10px 0 0;
-        font-size: 13px;
-        font-weight: 500;
-        color: var(--primary-text-color);
-      }
-      .slider-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-      .slider-row input[type="range"] {
-        flex: 1;
-        accent-color: var(--primary-color);
-      }
-      .slider-label {
-        font-size: 12px;
-        color: var(--secondary-text-color);
-        white-space: nowrap;
       }
       .helper-link {
         display: inline-block;

@@ -1,0 +1,81 @@
+name: tou-clock-arrive-preheat
+description: >
+  A schedule-derived tariff served only by a period sensor and a rate sensor -
+  nothing announces the 07:00 rise, the sensors just report it. The room's
+  "morning boost" rule (arrive 22 by 09:00 anchored on the ultra-low period)
+  must therefore open the moment the cheap period is OBSERVED (~00:00) and
+  charge through it, then carry the promise across the unannounced 07:00 flip
+  to mid-peak instead of snapping to the eco setback ranked under it, and
+  release to eco after 09:00. Pre-heating on cheap power, coasting the rise:
+  the optimizer acts on two known prices (current and announced rate sensor)
+  and reacts to changes, never on knowledge of future boundaries.
+  Regression for the next-peak-as-next-change anchor (the boost window died at
+  the boundary it was anchored on) and for the slider-less lead caps.
+refs: [450]
+tags: [price, control]
+start: 2026-01-12T12:00
+duration: 2d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      name: Wohnzimmer
+      floor_area_m2: 25
+      initial: {temperature: 20.0}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - {entity_id: climate.wohnzimmer_trv, profile: generic_trv, h_radiator_w_k: 160}
+      sensors: {temperature: {entity_id: sensor.wohnzimmer_temp}}
+helpers:
+  template:
+    - sensor:
+        - name: Tarifperiode
+          unique_id: sim_tarifperiode
+          state: >-
+            {% set h = now().hour %}
+            {{ 'ulo_overnight' if 0 <= h < 7 else ('ulo_on_peak' if 16 <= h < 21 else 'ulo_mid_peak') }}
+        - name: Tarifpreis
+          unique_id: sim_tarifpreis
+          unit_of_measurement: EUR/kWh
+          state: >-
+            {% set h = now().hour %}
+            {{ 0.037 if 0 <= h < 7 else (0.377 if 16 <= h < 21 else 0.146) }}
+thermalaccountant:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+    tou_enabled: true
+    tou_period_entity: sensor.tarifperiode
+    tou_rate_entity: sensor.tarifpreis
+    tou_rules:
+      - {id: mideo, name: mid-peak eco, tier: mid, edge: start, action: set, heat: eco, until: tier_window}
+      - {id: peakmin, name: peak minimum, tier: peak, edge: start, action: set, heat: 16.0, until: tier_window}
+      - {id: boost, name: morning boost, tier: ultra_low, edge: start, action: arrive, heat: 22.0, until: clock, clock: "09:00"}
+  rooms:
+    wohnzimmer:
+      temperature_sensor: sensor.wohnzimmer_temp
+      devices: [{entity_id: climate.wohnzimmer_trv, type: trv}]
+      climate_mode: heat_only
+      comfort_heat: 20.0
+      eco_heat: 18.0
+      schedules: []
+      tou_schedule_enabled: true
+      tou_overrides:
+        - {id: row1, rule_id: mideo, enabled: true}
+        - {id: row2, rule_id: peakmin, enabled: true}
+        - {id: row3, rule_id: boost, enabled: true}
+expect:
+  - {invariant: no_rejected_commands}
+  # Day 2 (start is 12:00): the cheap overnight period begins at 00:00, the promise is due 09:00.
+  - {check: "room.wohnzimmer.price_level == 'cheap' and room.wohnzimmer.heat_target >= 22.0", at: "+18h30m", label: the arrive promise charges through the cheap night}
+  - {check: "room.wohnzimmer.current_temp >= 21.0", at: "+18h30m", label: the room actually got warm before the rise}
+  - {check: "room.wohnzimmer.price_level == 'normal' and room.wohnzimmer.heat_target >= 22.0", at: "+19h30m", label: the boost survives the unannounced 07:00 flip instead of dropping to eco}
+  - {check: "room.wohnzimmer.heat_target == 18.0", at: "+21h10m", label: after the clock the setback resumes}
+  # 2026-12-09 baseline: charge hours land in the cheap block; peak heating stays near zero
+  # because the 16 °C peak minimum parks the room and the boost is long gone.
+  - {metric: room.heating_h_cheap, room: wohnzimmer, min: 6, label: pre-heating spent its hours on cheap power}
+  - {metric: room.heating_h_expensive, room: wohnzimmer, max: 3, label: little heating during the announced peak}

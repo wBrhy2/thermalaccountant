@@ -754,7 +754,7 @@ async def test_price_entity_migrates_to_the_tou_engine(store):
     assert settings["tou_rate_entity"] == "sensor.strompreis"
     assert settings["tou_enabled"] is True
     assert "price_entity" not in settings
-    assert settings["comfort_weight"] == 70
+    assert "comfort_weight" not in settings  # the slider is gone; its stored value is pruned too
     assert store.migrated_price_source == "sensor.strompreis"
     saved_data = store._store.async_save.call_args[0][0]
     assert "price_entity" not in saved_data["settings"]

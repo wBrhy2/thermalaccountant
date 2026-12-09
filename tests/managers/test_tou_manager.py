@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import time
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -1331,9 +1332,9 @@ def test_store_precharge_waits_for_lead_window() -> None:
     assert adjust(inside_lead, TargetTemps(heat=20.0, cool=None)).heat == 25.0
 
 
-def test_auto_lead_cap_bounds_the_precharge_window() -> None:
-    """The MPC-window mode caps the computed pre-charge lead at the slider's
-    value; the same timestamps still charge inside the raw window in manual."""
+def test_legacy_slider_keys_no_longer_cap_the_lead() -> None:
+    """comfort_weight / preheat_lead_mode are gone: the raw model window owns
+    the pre-charge timing whatever old values a stored settings dict holds."""
     mgr = TouManager(_make_hass({}))
     b = time.time()
     # Peak starts 8h from now and lasts 4h; the raw max-coast window is ~64 min.
@@ -1341,36 +1342,14 @@ def test_auto_lead_cap_bounds_the_precharge_window() -> None:
     room = _room(tou_store_enabled=True, comfort_heat=20.0, eco_heat=18.0, tou_swing=5.0)
     decay = (0.48, 7.5)
     peak_start = b + 480 * 60
-    auto = {"comfort_weight": 5.0, "preheat_lead_mode": "auto"}  # cap = 12*5/70 h ~ 51 min
-    manual = {"comfort_weight": 5.0}
-
-    adjust_auto = mgr.make_adjuster(room, auto, decay=decay)
-    adjust_manual = mgr.make_adjuster(room, manual, decay=decay)
-    assert adjust_auto is not None and adjust_manual is not None
-
-    # 55 min before the peak: inside the raw window, outside the capped one.
-    between = peak_start - 55 * 60
-    assert adjust_manual(between, TargetTemps(heat=20.0, cool=None)).heat == 25.0
-    assert adjust_auto(between, TargetTemps(heat=20.0, cool=None)).heat == 20.0
-
-    # 45 min before the peak: inside both windows, same capped pre-charge.
-    inside = peak_start - 45 * 60
-    assert adjust_auto(inside, TargetTemps(heat=20.0, cool=None)).heat == 25.0
-    assert adjust_manual(inside, TargetTemps(heat=20.0, cool=None)).heat == 25.0
-
-
-def test_auto_lead_cap_at_default_weight_stays_uncapped() -> None:
-    """At or above the default the auto cap binds nothing - the window is the
-    model's, exactly as in manual."""
-    mgr = TouManager(_make_hass({}))
-    b = time.time()
-    mgr._timeline = _timeline((TOU_TIER_ULTRA_LOW, 480), (TOU_TIER_PEAK, 240))
-    room = _room(tou_store_enabled=True, comfort_heat=20.0, eco_heat=18.0, tou_swing=5.0)
-    adjust = mgr.make_adjuster(room, {"comfort_weight": 70.0, "preheat_lead_mode": "auto"}, decay=(0.48, 7.5))
+    adjust = mgr.make_adjuster(room, {"comfort_weight": 5.0, "preheat_lead_mode": "auto"}, decay=decay)
     assert adjust is not None
-    peak_start = b + 480 * 60
-    max_coast_s = (math.log((25.0 - 7.5) / (18.0 - 7.5)) / 0.48) * 3600.0
-    inside = peak_start - max_coast_s + 60.0
+
+    # 55 min before the peak sat outside the old 51-min slider cap; the window
+    # is the model's now, so the pre-charge runs.
+    between = peak_start - 55 * 60
+    assert adjust(between, TargetTemps(heat=20.0, cool=None)).heat == 25.0
+    inside = peak_start - 45 * 60
     assert adjust(inside, TargetTemps(heat=20.0, cool=None)).heat == 25.0
 
 
@@ -1695,7 +1674,7 @@ def test_row_records_expansion() -> None:
     arrive = by_id["a2-heat"]
     assert arrive["value"] == {"mode": "arrive", "temp": 20.0}
     assert arrive["until"] == "clock" and arrive["clock"] == "09:00"
-    assert arrive["tier"] == "ultra_low" and arrive["edge"] == "end" and arrive["phase"] == "after"
+    assert arrive["tier"] == "ultra_low" and arrive["edge"] == "start" and arrive["phase"] == "after"
     lower = by_id["l-heat"]
     assert lower["value"] == {"mode": "shift", "direction": "lower", "delta": 2.0}
 
@@ -1834,13 +1813,14 @@ def test_row_arrive_curve_derives_boundary_temperature() -> None:
 
 def test_row_arrive_clock_infers_time_mode() -> None:
     """An arrive rule carrying a clock is time-mode regardless of ``edge``
-    echo (the card hides that field): the anchor flips to the period's end."""
+    echo (the card hides that field): it opens on the period's observed start
+    and runs to the clock."""
     room, settings = _room_schedule(
         {"tier": "ultra_low", "edge": "start", "action": "arrive", "heat": 20.0, "clock": "09:00"}
     )
     (rec,) = TouManager.row_records(room, TouManager.rule_library(settings))
     assert rec["until"] == "clock" and rec["clock"] == "09:00"
-    assert rec["edge"] == "end" and rec["tier"] == "ultra_low"
+    assert rec["edge"] == "start" and rec["tier"] == "ultra_low"
     assert rec["value"] == {"mode": "arrive", "temp": 20.0}
 
 
@@ -1890,17 +1870,18 @@ def test_row_arrive_coast_through_lands_at_period_end() -> None:
     assert adjust(b + 4 * 3600.0 + 60.0, TargetTemps(heat=21.0, cool=None)).heat == 21.0
 
 
-def test_row_arrive_clock_coast_survives_its_anchor_boundary() -> None:
+def test_row_arrive_clock_opens_at_observed_start_and_survives_the_flip() -> None:
     """The morning boost: "arrive 22 by 09:00" anchored on the ultra-low period.
 
-    Once the charge period has ENDED, the coast is the whole promise - it must
-    stay live until the clock instead of vanishing at the boundary, which let
-    the next tier's setback rule (ranked under it) snap the target to eco the
-    very minute the price rose.
+    The window opens the moment the charge period is REPORTED (23:00 here, the
+    observed start anchor) - so the MPC plans the pre-heat during the cheap
+    hours - and it holds until the clock across the later, unannounced flip to
+    mid-peak, instead of evaporating at the boundary or re-anchoring tonight.
     """
     mgr = TouManager(_make_hass({}))
     now = time.time()
-    boundary = now - 30 * 60.0  # ultra_low ended half an hour ago; now mid-peak
+    start = now - 8 * 3600.0  # ultra_low began eight hours ago (observed)
+    flip = now - 30 * 60.0  # and ended half an hour ago: now mid-peak
     mgr._timeline = TouTimeline(
         [
             TouSegment(start=now, end=now + 3.5 * 3600.0, tier=TOU_TIER_MID),
@@ -1908,7 +1889,7 @@ def test_row_arrive_clock_coast_survives_its_anchor_boundary() -> None:
         ],
         current_tier=TOU_TIER_MID,
         current_rate=None,
-        past_edges=[(boundary, TOU_TIER_ULTRA_LOW, TOU_TIER_MID)],
+        past_edges=[(start, TOU_TIER_ULTRA_LOW, TOU_TIER_ULTRA_LOW), (flip, TOU_TIER_ULTRA_LOW, TOU_TIER_MID)],
     )
     clock = dt_util.as_local(dt_util.utc_from_timestamp(now + 2 * 3600.0)).strftime("%H:%M")
     room, settings = _room_schedule(
@@ -1924,29 +1905,141 @@ def test_row_arrive_clock_coast_survives_its_anchor_boundary() -> None:
     assert adjust(now + 10.0, TargetTemps(heat=21.0, cool=None)).heat == 22.0
     # Past the promised clock the setback resumes.
     assert adjust(now + 2 * 3600.0 + 60.0, TargetTemps(heat=21.0, cool=None)).heat == 17.0
+    # The tier-window eco ends at the next boundary; the boost's end is the clock.
+    windows = mgr._compile_schedules(
+        "living", settings, mgr._timeline, TouManager.row_records(room, TouManager.rule_library(settings))
+    )
+    boost = next(
+        w for w in windows["heat"] if w["rec"]["name"].startswith("rule") and w["rec"]["value"]["mode"] == "arrive"
+    )
+    assert abs(boost["start"] - start) < 1.0  # anchored on the observed period start
+    assert abs(boost["end"] - (now + 2 * 3600.0)) < 61.0  # lands on the clock
+
+
+def test_emergency_timeline_keeps_only_the_observed_tier() -> None:
+    """A failed build must not leave a stale timeline: the fallback paints the
+    reported tier alone - no boundaries, no anchors, no predictions."""
+    hass = _make_hass({"sensor.rate_period": "ulo_overnight", "sensor.rate": "0.037"})
+    mgr = TouManager(hass)
+    mgr._timeline = TouTimeline(
+        [TouSegment(start=time.time(), end=time.time() + 3600.0, tier=TOU_TIER_PEAK)],
+        current_tier=TOU_TIER_PEAK,
+        current_rate=0.4,
+    )
+    mgr.emergency_timeline({"tou_period_entity": "sensor.rate_period", "tou_rate_entity": "sensor.rate"})
+    timeline = mgr.timeline
+    assert timeline is not None
+    assert timeline.current_tier == TOU_TIER_ULTRA_LOW
+    assert not timeline.boundaries() and not timeline.past_edges
+    assert timeline.rate_at(time.time() + 60.0) == pytest.approx(0.037)
+
+
+def test_emergency_timeline_without_a_reported_tier_pauses() -> None:
+    hass = _make_hass({})
+    mgr = TouManager(hass)
+    mgr.emergency_timeline({"tou_period_entity": "sensor.rate_period"})
+    assert mgr.timeline is None
 
 
 @pytest.mark.asyncio
 async def test_observed_tier_change_feeds_the_coast_anchor() -> None:
-    """Two builds across a live ultra_low→mid change record the edge, and a
+    """Two builds across a live ultra_low→mid change record the edges, and a
     clock-anchored coast compiled from the fresh timeline is active now."""
     hass = _make_hass({"sensor.rate_period": "ulo_overnight", "sensor.rate": "0.04"})
     mgr = TouManager(hass)
     settings = {"tou_enabled": True, "tou_period_entity": "sensor.rate_period", "tou_rate_entity": "sensor.rate"}
-    await mgr.async_build_timeline(settings)
+    first = await mgr.async_build_timeline(settings)
+    assert first is not None
     assert mgr._tier_since is not None and mgr._tier_since[0] == TOU_TIER_ULTRA_LOW
     hass.states.get("sensor.rate_period").state = "ulo_mid_peak"
     timeline = await mgr.async_build_timeline(settings)
     assert timeline is not None
-    assert len(timeline.past_edges) == 1
-    edge_ts, edge_from, edge_to = timeline.past_edges[0]
-    assert edge_from == TOU_TIER_ULTRA_LOW and edge_to == TOU_TIER_MID
-    assert abs(edge_ts - time.time()) < 5.0
+    # Edges kept: the ultra_low start anchor, the flip, and the mid start anchor
+    starts = {e[1] for e in timeline.past_edges if e[1] == e[2]}
+    flips = [e for e in timeline.past_edges if e[1] != e[2]]
+    assert starts == {TOU_TIER_ULTRA_LOW, TOU_TIER_MID}
+    assert len(flips) == 1 and flips[0][1] == TOU_TIER_ULTRA_LOW and flips[0][2] == TOU_TIER_MID
+    assert abs(flips[0][0] - time.time()) < 65.0
     clock = dt_util.as_local(dt_util.utc_from_timestamp(time.time() + 2 * 3600.0)).strftime("%H:%M")
     room, s2 = _room_schedule({"tier": "ultra_low", "edge": "start", "action": "arrive", "heat": 22.0, "clock": clock})
     adjust = mgr.make_adjuster(room, {"tou_enabled": True, **s2})
     assert adjust is not None
     assert adjust(time.time(), TargetTemps(heat=21.0, cool=None)).heat == 22.0
+
+
+@pytest.mark.asyncio
+async def test_announced_rate_without_a_name_is_price_knowledge_not_tier_knowledge() -> None:
+    """A next-change sensor giving a time and a rate but no readable tier paints
+    a KNOWN future price under an UNKNOWN tier: two prices for the optimizer,
+    zero invented schedule."""
+    now = time.time()
+    nxt = datetime.fromtimestamp(now + 4 * 3600.0, tz=UTC).isoformat()
+    hass = _make_hass(
+        {
+            "sensor.rate_period": "ulo_overnight",
+            "sensor.rate": "0.037",
+            "sensor.next_change": nxt,
+            "sensor.next_rate": "0.377",
+        }
+    )
+    mgr = TouManager(hass)
+    timeline = await mgr.async_build_timeline(
+        {
+            "tou_enabled": True,
+            "tou_period_entity": "sensor.rate_period",
+            "tou_rate_entity": "sensor.rate",
+            "tou_next_change_entity": "sensor.next_change",
+            "tou_next_rate_entity": "sensor.next_rate",
+            "tou_lookahead": "next_change_rate",
+            "tou_price_history": {"ultra_low": {"rate": 0.037, "ts": now}, "peak": {"rate": 0.377, "ts": now}},
+        }
+    )
+    assert timeline is not None
+    assert timeline.segments[0].tier == TOU_TIER_ULTRA_LOW
+    future = timeline.segments[-1]
+    assert future.tier == TOU_TIER_UNKNOWN  # no invented continuation of ultra_low
+    assert future.rate == pytest.approx(0.377)  # the announced price is kept
+    assert timeline.rate_at(now + 5 * 3600.0) == pytest.approx(0.377)
+    signal = mgr.price_signal()
+    assert signal is not None
+    # Cheap now with an announced rise: charge while it is cheap.
+    assert signal.direction_at(now) == 1
+    assert signal.price_at(now + 5 * 3600.0) == pytest.approx(0.377)
+
+
+@pytest.mark.asyncio
+async def test_announced_hop_never_extends_the_current_period_claim() -> None:
+    """Regression for the next_peak-as-next-change anchor: a peak announcement
+    four hours out must not pretend the running overnight period lasts that
+    long - rules anchored on that period's window end at the announcement
+    boundary, and real flips are corrected by observation."""
+    now = time.time()
+    nxt = datetime.fromtimestamp(now + 4 * 3600.0, tz=UTC).isoformat()
+    hass = _make_hass(
+        {
+            "sensor.rate_period": "ulo_overnight",
+            "sensor.rate": "0.037",
+            "sensor.next_change": nxt,
+            "sensor.next_rate": "0.377",
+        }
+    )
+    mgr = TouManager(hass)
+    settings = {
+        "tou_enabled": True,
+        "tou_period_entity": "sensor.rate_period",
+        "tou_rate_entity": "sensor.rate",
+        "tou_next_change_entity": "sensor.next_change",
+        "tou_next_rate_entity": "sensor.next_rate",
+        "tou_lookahead": "next_change_rate",
+        "tou_price_history": {"ultra_low": {"rate": 0.037, "ts": now}, "peak": {"rate": 0.377, "ts": now}},
+    }
+    timeline = await mgr.async_build_timeline(settings)
+    assert timeline is not None
+    # A future boundary exists at the hop: the current period is not painted over it.
+    assert timeline.boundaries()
+    b_ts, b_from, b_to = timeline.boundaries()[0]
+    assert abs(b_ts - (now + 4 * 3600.0)) < 5.0
+    assert b_from == TOU_TIER_ULTRA_LOW and b_to == TOU_TIER_UNKNOWN
 
 
 def test_row_arrive_fallbacks_flat() -> None:

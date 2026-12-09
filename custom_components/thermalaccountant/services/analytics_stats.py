@@ -19,7 +19,8 @@ RHYTHM_MIN_DAYS = 2
 RHYTHM_MEANS = {"temp": "room_temp", "humidity": "humidity", "outdoor": "outdoor_temp"}
 # How long after a run the room may still carry it past the target (radiators keep giving heat)
 OVERSHOOT_WINDOW_S = 3600
-# A pre-heat starts at most this long before the block it heats for (PREHEAT_MAX_LEAD_HOURS)
+# A pre-heat starts at most this long before the block it heats for; the stats
+# window mirrors the longest lead the plan horizon can produce (12 h)
 PREHEAT_LOOKAHEAD_S = 12 * 3600
 
 

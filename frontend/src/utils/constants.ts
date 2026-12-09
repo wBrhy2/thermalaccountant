@@ -22,19 +22,6 @@ export const MAX_CO2_THRESHOLD = 5000;
 /** Air counts as good again below this share of the threshold; mirrors AIR_QUALITY_CLEAR_FACTOR. */
 export const AIR_QUALITY_CLEAR_FACTOR = 0.8;
 
-/** Slider default; mirrors DEFAULT_COMFORT_WEIGHT. At and above it pre-heating is not limited. */
-export const DEFAULT_COMFORT_WEIGHT = 70;
-/** Longest pre-heat lead; mirrors PREHEAT_MAX_LEAD_HOURS (mpc_optimizer). */
-export const PREHEAT_MAX_LEAD_HOURS = 12;
-
-/** Pre-heat lead in hours the slider allows; mirrors preheat_max_blocks() (5-min blocks). */
-export function preheatLeadHours(comfortWeight: number): number {
-  const hours =
-    (PREHEAT_MAX_LEAD_HOURS * Math.min(Math.max(comfortWeight, 0), DEFAULT_COMFORT_WEIGHT)) /
-    DEFAULT_COMFORT_WEIGHT;
-  return (Math.floor((hours * 60) / 5) * 5) / 60;
-}
-
 /** MPC data gate; mirror MIN_IDLE_UPDATES, MIN_ACTIVE_UPDATES and MPC_MAX_PREDICTION_STD (mpc_controller). */
 export const MPC_MIN_IDLE_SAMPLES = 60;
 export const MPC_MIN_ACTIVE_SAMPLES = 20;

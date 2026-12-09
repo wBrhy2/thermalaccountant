@@ -1,17 +1,15 @@
 name: ac-efficiency-near-target
 extends: ekf-summer-ac
 description: >
-  The 3.5 kW AC of ekf-summer-ac with the priority slider at efficiency (comfort_weight 20).
-  The energy bias then removes the small cooling demand of a room just past its target.
-  The plan still chose cooling but had no power fraction for it, fell back to full power,
-  and the AC got its lowest setpoint (16 °C) every time the room touched the target:
-  efficiency weights cooled harder than comfort weights (#450).
+  The 3.5 kW AC of ekf-summer-ac with the price-aware optimizer at its fixed
+  default balance. The energy bias removes the small cooling demand of a room
+  just past its target.
+  The plan once still chose cooling but had no power fraction for it, fell back to full
+  power, and the AC got its lowest setpoint (16 °C) every time the room touched the
+  target: the energy-weighted side cooled harder than the comfort side (#450).
 refs: [450]
 tags: [ac, control]
 duration: 3d
-thermalaccountant:
-  settings:
-    comfort_weight: 20
 expect:
   - {invariant: no_rejected_commands}
   - {invariant: min_run_respected}

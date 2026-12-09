@@ -50,7 +50,6 @@ from ..const import (
     CLIMATE_MODES,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
-    DEFAULT_COMFORT_WEIGHT,
     DEFAULT_ECO_COOL,
     DEFAULT_ECO_HEAT,
     DEFAULT_TOU_COAST_MAX_MINUTES,
@@ -61,7 +60,6 @@ from ..const import (
     DEFAULT_TOU_STORE_GAP,
     DEFAULT_TOU_SWING,
     DOMAIN,
-    PREHEAT_LEAD_MODE_MANUAL,
     TOU_ARRIVAL_EXPONENT_CAP,
     TOU_LAST_RATE_TIER_MAX_AGE_S,
     TOU_LEVEL_HOLD_S,
@@ -87,7 +85,6 @@ from ..const import (
     tou_cost_for_tier,
     tou_price_multiplier,
 )
-from ..control.mpc_optimizer import preheat_lead_cap_hours
 from ..utils.price_utils import (
     HISTORY_WINDOW_S,
     LEVEL_CHEAP,
@@ -374,8 +371,15 @@ class TouTimeline:
         return out
 
     def next_boundary_after(self, ts: float, to_tier: str | None = None) -> float | None:
-        """First change after *ts* (optionally into *to_tier*), or None."""
-        for b_ts, _, tier_after in self.boundaries():
+        """First change after *ts* (optionally into *to_tier*), or None.
+
+        Considers observed past edges too: a period that ended between "now" and
+        the last rebuild still bounds the windows it anchored, so a tier rule
+        dies at the flip the sensor reported instead of riding a painted
+        continuation toward the next announced hop.
+        """
+        cands = [*self.boundaries(), *(e for e in self.past_edges if e[0] > ts)]
+        for b_ts, _, tier_after in sorted(cands, key=lambda e: e[0]):
             if b_ts > ts and (to_tier is None or tier_after == to_tier):
                 return b_ts
         return None
@@ -433,6 +437,11 @@ class TouPriceSignal(PriceSignal):
     def price_at(self, ts: float) -> float | None:
         if self._is_current(ts) and self.current_price is not None:
             return self.current_price
+        # An announced rate is knowledge even when the announced tier is not:
+        # read the segment's own price before falling back to a tier lookup.
+        for seg in self.segments:
+            if seg.start <= ts < seg.end and seg.rate is not None:
+                return seg.rate
         return self.tier_prices.get(self._tier_at(ts))
 
     def direction_at(self, ts: float) -> int:
@@ -448,8 +457,15 @@ class TouPriceSignal(PriceSignal):
             return 1  # no future to check: like the base without a forecast
         horizon = ts + PRICE_LOOKAHEAD_H * 3600.0
         for seg in self.segments:
-            if seg.start > ts and seg.start < horizon and _TIER_TO_LEVEL.get(seg.tier) == LEVEL_EXPENSIVE:
-                return 1
+            if seg.start > ts and seg.start < horizon:
+                lvl = _TIER_TO_LEVEL.get(seg.tier)
+                if lvl == LEVEL_EXPENSIVE:
+                    return 1
+                if lvl is None and seg.rate is not None and self.current_price:
+                    # An announced price higher than the current one is an
+                    # announced rise, even when no period name came with it.
+                    if seg.rate > self.current_price:
+                        return 1
         return 0
 
 
@@ -567,8 +583,14 @@ class TouManager:
 
         if not events and lookahead in ("auto", "next_change", "next_change_rate"):
             next_ts, next_tier, next_rate, next_unit = self._resolve_next_view(settings, lookahead)
-            if next_ts is not None and next_tier is not None and now < next_ts < horizon:
-                events.append((next_ts, horizon, next_tier, next_rate))
+            if next_ts is not None and now < next_ts < horizon and (next_tier is not None or next_rate is not None):
+                # The announced hop is knowledge: the utility itself declares a next
+                # period, by name and/or by its price, at a known time. Paint it as
+                # declared - an announced rate without a name is a KNOWN future price
+                # under an UNKNOWN tier, never a continuation of the current one.
+                # The optimizer needs at least two prices to trade against; this
+                # segment is the second.
+                events.append((next_ts, horizon, next_tier or TOU_TIER_UNKNOWN, next_rate))
             if next_tier is not None and next_rate is not None:
                 # The provider's price for the upcoming period is a real cost
                 # observation of that tier: keep it now, so the tier row can
@@ -587,20 +609,43 @@ class TouManager:
         await self._async_persist_history()
         return timeline
 
+    def emergency_timeline(self, settings: dict[str, Any]) -> None:
+        """Fallback timeline after a failed build: the tier the sources report
+        right now and nothing else. Rules anchored on it may fire (it is
+        observed), nothing is predicted, and the next successful cycle replaces
+        it. A stale timeline must never steer control silently."""
+        try:
+            current, rate, _unit, _source = self._resolve_current_tier(settings)
+            if current == TOU_TIER_UNKNOWN:
+                self._timeline = None
+                return
+            now = time.time()
+            self._timeline = TouTimeline(
+                [TouSegment(start=now, end=now + TOU_TIMELINE_HORIZON_MINUTES * 60.0, tier=current, rate=rate)],
+                current_tier=current,
+                current_rate=rate,
+                tier_since=self._tier_since,
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Emergency tariff timeline failed too; TOU pauses this cycle")
+            self._timeline = None
+
     def _track_tier_edges(self, settings: dict[str, Any], tier: str, now: float) -> None:
-        """Remember tier transitions the freshly painted timeline cannot see.
+        """Remember tier changes the freshly painted timeline cannot see.
 
-        Segments cover [now, now + horizon], so the boundary where the current
-        tier began - and the period that ended there - are invisible once they
-        pass. An arrive-by-clock coast anchored on a period's END would then
-        vanish at the very boundary it was built to carry the room across,
-        re-anchoring to the period's next occurrence instead. This memory keeps
-        the just-elapsed edge part of the anchor set until its horizon is gone.
+        Segments cover [now, now + horizon], so where the running period began
+        and where it ended are invisible once they pass. Rules anchored on a
+        period (the arrive-by-clock charge opens at the period's observed
+        start; a tier-window rule ends at the period's observed end) would
+        otherwise vanish at - or leap past - the boundaries they exist for,
+        re-anchoring to the period's next occurrence instead. This memory
+        keeps every observed boundary until the horizon passes it: a flip as
+        (ts, from, to) and each period's start as (ts, tier, tier).
 
-        The first sight of a tier also seeds the in-progress period's true
-        start from the period entity's own ``last_changed`` when the source
-        knows it, so start-anchored rules ("for N minutes") measure from the
-        tier's real beginning rather than from this cycle.
+        The first sight of a tier also seeds the running period's true start
+        from the period entity's own ``last_changed`` when the source knows
+        it, so the rules measure from the tier's real beginning even right
+        after a restart.
         """
         if tier == TOU_TIER_UNKNOWN:
             return  # a source blip is not a tier edge
@@ -614,13 +659,19 @@ class TouManager:
                     if now - TOU_TIMELINE_HORIZON_MINUTES * 60.0 <= ts <= now:
                         start = ts
             self._tier_since = (tier, start)
+            self._remember_edge(start, tier, tier)
             return
         if self._tier_since[0] == tier:
             return
-        self._past_edges.append((now, self._tier_since[0], tier))
-        cutoff = now - TOU_TIMELINE_HORIZON_MINUTES * 60.0
-        self._past_edges = [edge for edge in self._past_edges if edge[0] >= cutoff][-48:]
+        self._remember_edge(now, self._tier_since[0], tier)
+        self._remember_edge(now, tier, tier)  # the new period's start anchor
         self._tier_since = (tier, now)
+
+    def _remember_edge(self, ts: float, frm: str, to: str) -> None:
+        """Keep a recently observed boundary, trimmed to the horizon window."""
+        self._past_edges.append((ts, frm, to))
+        cutoff = ts - TOU_TIMELINE_HORIZON_MINUTES * 60.0
+        self._past_edges = [edge for edge in self._past_edges if edge[0] >= cutoff][-64:]
 
     def _resolve_current_tier(self, settings: dict[str, Any]) -> tuple[str, float | None, str, str]:
         """Return (tier, rate, rate_unit, source_kind) for *now*.
@@ -1559,8 +1610,9 @@ class TouManager:
         A blank side skips the rule in that mode entirely, so a heating
         adjustment can never command cooling. "arrive" schedules the
         decay-derived action in two modes: by a wall-clock time (window runs
-        from the charge period's end to the clock) or coasting through the
-        anchored period (window = the period itself, arrival at its end).
+        from the charge period's observed start to the clock, surviving later
+        tier flips) or coasting through the anchored period (window = the
+        period itself, arrival at its observed end).
         Both hold the flat temp until the learned model can derive the
         boundary temperature.
         """
@@ -1571,16 +1623,20 @@ class TouManager:
         edge = str(rule.get("edge") or "start")
         if action == "arrive":
             # Two arrival modes share the decay curve, keyed by whether an
-            # arrival clock exists: "reach by HH:MM" coasts from the charge
-            # period's end to that time (anchor = the period ending — heating
-            # stops at the boundary and stored heat carries the room), while a
-            # period-end arrival rides the whole anchored period and lands at
-            # the next change. A fixed duration is meaningless for an arrival
+            # arrival clock exists: "reach by HH:MM" opens the moment the charge
+            # period is REPORTED (anchor = the period's observed start) and
+            # holds the derived floor until the clock - the room aims for the
+            # promise for as long as the period lasts, and the window survives
+            # later flips because its end is the user's clock, not a tariff
+            # boundary nobody announced. If the period only starts late, the
+            # climb simply starts late and still lands on time. A period-end
+            # arrival (no clock) rides the whole anchored period and lands at
+            # its observed end. A fixed duration is meaningless for an arrival
             # promise, and an empty "clock" end has nothing to reach.
             rec_clock = str(rule.get("clock") or "")
             if rec_clock:
                 rec_until, rec_minutes = "clock", 0
-                edge = "end"
+                edge = "start"
             elif until == "tier_window":
                 rec_until, rec_clock, rec_minutes = "window", "", 0
                 edge = "start"
@@ -1908,13 +1964,6 @@ class TouManager:
                 DEFAULT_TOU_COAST_MAX_MINUTES,
             ),
         )
-        # Auto pre-heat lead mode: the Priority slider becomes a hard cap on
-        # how early the computed window may start; manual caps nothing (as
-        # today, where the slider only weights the optimizer's costs).
-        lead_cap_hours = preheat_lead_cap_hours(
-            _num(settings.get("comfort_weight"), DEFAULT_COMFORT_WEIGHT),
-            str(settings.get("preheat_lead_mode") or PREHEAT_LEAD_MODE_MANUAL),
-        )
         # Named-value resolution ("set to Comfort/Eco") reads the v2 split
         # fields only: this suite never shipped on the v1 single-temp
         # aliases, so there is nothing to stay compatible with.
@@ -1978,8 +2027,6 @@ class TouManager:
                                     )
                                     if max_coast_h > 0:
                                         lead_h = min(max_coast_h, coast_cap_minutes / 60.0)
-                                        if lead_cap_hours is not None:
-                                            lead_h = min(lead_h, lead_cap_hours)
                                         charge_start = run_next[0] - lead_h * 3600.0
                                         if ts >= charge_start:
                                             exponent = min(
@@ -2042,8 +2089,6 @@ class TouManager:
                                     )
                                     if max_coast_h > 0:
                                         lead_h = min(max_coast_h, coast_cap_minutes / 60.0)
-                                        if lead_cap_hours is not None:
-                                            lead_h = min(lead_h, lead_cap_hours)
                                         charge_start = run_next[0] - lead_h * 3600.0
                                         if ts >= charge_start:
                                             exponent = min(

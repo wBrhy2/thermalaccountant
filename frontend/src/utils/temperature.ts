@@ -12,7 +12,9 @@ export function tempUnit(hass: HomeAssistant): string {
 /** Room temperature for readouts: the rolling-window mean when the backend
  *  provides one (Settings -> Sensors -> Readout smoothing), else the live value.
  *  Control-facing numbers keep using the live reading, never this. */
-export function readoutTemp(live: { current_temp?: number | null; current_temp_smoothed?: number | null } | undefined): number | null {
+export function readoutTemp(
+  live: { current_temp?: number | null; current_temp_smoothed?: number | null } | undefined,
+): number | null {
   const smoothed = live?.current_temp_smoothed;
   if (smoothed != null) return smoothed;
   const current = live?.current_temp;

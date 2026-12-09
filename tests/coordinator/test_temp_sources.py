@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -30,7 +30,7 @@ def _sensor_state(value: str, age_s: float | None) -> MagicMock:
         s.last_reported = None
         s.last_updated = None
     else:
-        ts = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+        ts = datetime.now(UTC) - timedelta(seconds=age_s)
         s.last_reported = ts
         s.last_updated = ts
     return s
@@ -42,7 +42,16 @@ def _ac_state(value: str, current_temperature: float | None, age_s: float, actio
     return s
 
 
-def _setup(hass, mock_config_entry, *, primary_age_s=60.0, backup_age_s=60.0, states_extra=None, room_over=None, settings_over=None):
+def _setup(
+    hass,
+    mock_config_entry,
+    *,
+    primary_age_s=60.0,
+    backup_age_s=60.0,
+    states_extra=None,
+    room_over=None,
+    settings_over=None,
+):
     room = {
         "area_id": AREA,
         "thermostats": [],
@@ -151,12 +160,14 @@ class TestSourceResolution:
     @pytest.mark.asyncio
     async def test_manual_calibration_applied(self, hass, mock_config_entry):
         coordinator, _ = _setup(
-            hass, mock_config_entry,
+            hass,
+            mock_config_entry,
             room_over={"sensor_calibration": {PRIMARY: -0.5}},
         )
         data = await coordinator._async_update_data()
         state = data["rooms"][AREA]
         assert state["current_temp"] == pytest.approx(19.5)
+
 
 class TestRankedUnitSources:
     """Climate entities are full-ranked temperature views: no opt-in, no special kind.
@@ -247,7 +258,7 @@ class TestRankedUnitSources:
         now_epoch = time.time()
         assert ThermalAccountantCoordinator._last_seen_age_s(now_epoch - 120) == pytest.approx(120, abs=1)
         assert ThermalAccountantCoordinator._last_seen_age_s((now_epoch - 60) * 1000) == pytest.approx(60, abs=1)
-        iso = datetime.fromtimestamp(now_epoch - 3600, tz=timezone.utc).isoformat()
+        iso = datetime.fromtimestamp(now_epoch - 3600, tz=UTC).isoformat()
         assert ThermalAccountantCoordinator._last_seen_age_s(iso) == pytest.approx(3600, abs=2)
         assert ThermalAccountantCoordinator._last_seen_age_s(now_epoch + 7200) == 0.0  # future: fresh, not stale
         assert ThermalAccountantCoordinator._last_seen_age_s("not a date") is None

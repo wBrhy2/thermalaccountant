@@ -69,8 +69,8 @@ from .const import (
     TARGET_REASON_OVERRIDE,
     TARGET_REASON_VACANT,
     TARGET_REASON_VACATION,
-    THERMAL_SAVE_CYCLES,
     TEMP_ROLLING_WINDOW_MIN_DEFAULT,
+    THERMAL_SAVE_CYCLES,
     TOU_ARRIVAL_MIN_CONFIDENCE,
     UPDATE_INTERVAL,
     TargetTemps,
@@ -513,7 +513,14 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         )
 
         # Time-of-Use: build the tariff tier timeline once per cycle for all rooms.
-        await self._tou_manager.async_build_timeline(settings, history_loader=self._async_load_price_history)
+        # A failed build must never freeze the chain on a stale timeline (yesterday's
+        # 15 h target freeze on the live instance): log loudly, run one cycle on
+        # nothing but the currently reported tier.
+        try:
+            await self._tou_manager.async_build_timeline(settings, history_loader=self._async_load_price_history)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("TOU timeline build failed; running this cycle on the reported tier alone")
+            self._tou_manager.emergency_timeline(settings)
 
         await self._async_switch_resting_rooms_off(stored_rooms, rooms, settings)
         await self._async_switch_deleted_rooms_off(settings)

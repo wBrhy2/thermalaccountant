@@ -1,6 +1,12 @@
 import { LitElement, html, css, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { CLIMATE_PARKED_MODES, type HomeAssistant, type HassArea, type RoomConfig, type RoomLiveData } from "../../types";
+import {
+  CLIMATE_PARKED_MODES,
+  type HomeAssistant,
+  type HassArea,
+  type RoomConfig,
+  type RoomLiveData,
+} from "../../types";
 import {
   hintText,
   isRoomControlled,
@@ -605,7 +611,9 @@ export class RsRoomHero extends LitElement {
       ${
         live.current_temp != null
           ? html`<div class="now">
-              ${formatTempLocale(readoutTemp(live) ?? live.current_temp, this.hass)}<small>${unit}</small>
+              ${formatTempLocale(readoutTemp(live) ?? live.current_temp, this.hass)}<small
+                >${unit}</small
+              >
             </div>`
           : html`<div class="now none">--</div>`
       }
@@ -729,9 +737,7 @@ export class RsRoomHero extends LitElement {
       const devicesOff = live.heat_target === null && live.cool_target === null;
       // A parked room says what it is parked as, not just "Off"
       const parked =
-        live.tou_hold ??
-        live.parked_mode ??
-        (CLIMATE_PARKED_MODES.includes(mode) ? mode : null);
+        live.tou_hold ?? live.parked_mode ?? (CLIMATE_PARKED_MODES.includes(mode) ? mode : null);
       value =
         single != null
           ? `${fmt(single)} ${unit}`

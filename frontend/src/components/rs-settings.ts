@@ -98,8 +98,6 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["outdoor_cooling_min", plain("outdoorCoolingMin", 16)],
   ["outdoor_heating_max", plain("outdoorHeatingMax", 22)],
   ["control_mode", plain("controlMode", "mpc")],
-  ["comfort_weight", plain("comfortWeight", 70)],
-  ["preheat_lead_mode", plain("preheatLeadMode", "manual")],
   ["weather_entity", plain("weatherEntity", "")],
   ["weather_split_enabled", plain("weatherSplitEnabled", false)],
   ["forecast_temp_entity", plain("forecastTempEntity", "")],
@@ -272,8 +270,6 @@ export class RsSettings extends LitElement {
   @state() private _outdoorCoolingMin = 16;
   @state() private _outdoorHeatingMax = 22;
   @state() private _controlMode: "mpc" | "bangbang" = "mpc";
-  @state() private _comfortWeight = 70;
-  @state() private _preheatLeadMode: "manual" | "auto" = "manual";
   @state() private _weatherEntity = "";
   @state() private _weatherSplitEnabled = false;
   @state() private _forecastTempEntity = "";
@@ -611,8 +607,6 @@ export class RsSettings extends LitElement {
         return html`<rs-settings-control
           .hass=${this.hass}
           .controlMode=${this._controlMode}
-          .comfortWeight=${this._comfortWeight}
-          .preheatLeadMode=${this._preheatLeadMode}
           .outdoorCoolingMin=${this._outdoorCoolingMin}
           .outdoorHeatingMax=${this._outdoorHeatingMax}
           .predictionEnabled=${this._predictionEnabled}
@@ -783,9 +777,7 @@ export class RsSettings extends LitElement {
           text:
             this._controlMode === "bangbang"
               ? localize("settings.summary.control_simple", l)
-              : localize("settings.summary.control_mpc", l, {
-                  weight: formatPercent(this._comfortWeight, this.hass),
-                }),
+              : localize("settings.summary.control_mpc", l),
         };
       case "sensors": {
         const parts: string[] = [];
