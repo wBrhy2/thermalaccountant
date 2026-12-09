@@ -8,7 +8,7 @@ import pytest
 from homeassistant.const import UnitOfTemperature
 
 from custom_components.thermalaccountant.const import MODE_HEATING, MODE_IDLE, TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import MPCController, _active_targets
+from custom_components.thermalaccountant.control.rhc_controller import RHCController, _active_targets
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 from custom_components.thermalaccountant.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
 
@@ -37,7 +37,7 @@ def _setup(state, *, room=None, fahrenheit=False):
     if fahrenheit:
         hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
     hass.states.get = MagicMock(return_value=state)
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room or make_room(thermostats=[], acs=[AC]),
         model_manager=RoomModelManager(),
@@ -195,7 +195,7 @@ async def test_value_is_clamped_to_the_device_limits():
 async def test_managed_mode_records_the_target_of_the_active_command():
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state("heat"))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         make_room(thermostats=[], acs=[AC], climate_mode="auto"),
         model_manager=RoomModelManager(),

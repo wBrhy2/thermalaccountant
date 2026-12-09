@@ -42,7 +42,7 @@ the grid tier for the cycle: state, price, and rule anchoring.
   behaves like a very expensive period; free solar and feed-in credit land
   on the floor (never inverted, never a reward the optimizer can chase);
   an unpriced extra is neutral 1.0. The store-layer series builders and
-  the MPC energy term already passed `settings` through (PR-04b), so they
+  the RHC energy term already passed `settings` through (PR-04b), so they
   pick this up with zero further changes.
 - **Rules**: a tariff rule may anchor on an extra tier id
   (`"Generator · starts"`). Validation threads the live registry into

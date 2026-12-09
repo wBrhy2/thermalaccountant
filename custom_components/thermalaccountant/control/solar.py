@@ -194,7 +194,7 @@ def build_solar_series(
     start_ts: float | None = None,
     cloud_series: list[float | None] | None = None,
 ) -> list[float]:
-    """Build a series of Q_solar_norm values for MPC/analytics lookahead.
+    """Build a series of Q_solar_norm values for RHC/analytics lookahead.
 
     Args:
         latitude / longitude: site coordinates.

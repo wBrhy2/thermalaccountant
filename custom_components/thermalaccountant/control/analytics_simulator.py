@@ -20,23 +20,6 @@ from ..const import (
     is_override_active,
 )
 from ..utils.device_utils import get_ac_eids, get_trv_eids
-from .mpc_controller import (
-    HARD_OVERSHOOT_CEILING,
-    PLAN_DT_MINUTES,
-    SAFETY_GUARD_MIN_BLOCKS,
-    compute_horizon_blocks,
-    decide_mpc_action,
-    fill_missing_targets,
-    gentle_power,
-    get_can_heat_cool,
-    heat_start_hysteresis,
-    is_mpc_enabled,
-    is_slow_heat,
-    is_valve_modulating,
-    outdoor_gate_limits,
-    valve_demand,
-)
-from .mpc_optimizer import MPCOptimizer, slow_start_penalty
 from .residual_heat import (
     advance_rebound,
     build_residual_series,
@@ -45,6 +28,23 @@ from .residual_heat import (
     heat_min_run_blocks,
     mean_rebound,
 )
+from .rhc_controller import (
+    HARD_OVERSHOOT_CEILING,
+    PLAN_DT_MINUTES,
+    SAFETY_GUARD_MIN_BLOCKS,
+    compute_horizon_blocks,
+    decide_rhc_action,
+    fill_missing_targets,
+    gentle_power,
+    get_can_heat_cool,
+    heat_start_hysteresis,
+    is_rhc_enabled,
+    is_slow_heat,
+    is_valve_modulating,
+    outdoor_gate_limits,
+    valve_demand,
+)
+from .rhc_optimizer import RHCOptimizer, slow_start_penalty
 from .thermal_model import RCModel, ThermalEKF
 
 
@@ -59,9 +59,9 @@ def build_forecast_outdoor_series(
     blocks expand each hourly forecast entry to ``60 // PLAN_DT_MINUTES`` blocks.
     Padded with the last forecast value when the horizon exceeds the forecast.
     Without a reading (None) block 0 keeps the forecast and only gaps get the
-    placeholder, as in ``MPCController._build_outdoor_series``.
+    placeholder, as in ``RHCController._build_outdoor_series``.
     """
-    from .mpc_controller import DEFAULT_OUTDOOR_TEMP_FALLBACK, PLAN_DT_MINUTES
+    from .rhc_controller import DEFAULT_OUTDOOR_TEMP_FALLBACK, PLAN_DT_MINUTES
 
     fallback = current_outdoor if current_outdoor is not None else DEFAULT_OUTDOOR_TEMP_FALLBACK
     if not forecast:
@@ -95,12 +95,12 @@ def build_forecast_solar_series(
     """Build solar series for analytics prediction from forecast cloud coverage.
 
     Expands hourly ``cloud_coverage`` entries to ``60 // PLAN_DT_MINUTES`` blocks
-    before passing to the solar module, matching the MPC controller's solar
+    before passing to the solar module, matching the RHC controller's solar
     series construction. Returns None if latitude/longitude are not available.
     """
     if latitude == 0.0 and longitude == 0.0:
         return None
-    from .mpc_controller import PLAN_DT_MINUTES
+    from .rhc_controller import PLAN_DT_MINUTES
     from .solar import build_solar_series
 
     cloud_series: list[float | None] | None = None
@@ -158,7 +158,7 @@ def simulate_prediction(
     outdoor_series: list[float],
     current_temp: float,
     window_open: bool,
-    mpc_active: bool,
+    rhc_active: bool,
     room_config: dict,
     settings: dict,
     all_points: list[dict],
@@ -182,7 +182,7 @@ def simulate_prediction(
 
     Dispatches to the appropriate simulation strategy:
     - Window open: pure heat exchange via window
-    - MPC active: rolling-horizon optimizer simulation
+    - RHC active: rolling-horizon optimizer simulation
     - Fallback: bang-bang with hysteresis
     """
     # Run rules follow the system actually heating (AC alone in a UFH room, as in the controller)
@@ -190,8 +190,8 @@ def simulate_prediction(
     if window_open:
         return _simulate_window_open(model, estimator, target_forecast, outdoor_series, current_temp)
 
-    if mpc_active:
-        return _simulate_mpc(
+    if rhc_active:
+        return _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -236,7 +236,7 @@ def simulate_prediction(
         mode_elapsed_minutes=mode_elapsed_minutes,
         q_rebound=q_rebound,
         run_system=rules,
-        capped=is_mpc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
+        capped=is_rhc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
     )
 
 
@@ -283,7 +283,7 @@ def _idle_drift(
 
 
 def _continuation_power(
-    optimizer: MPCOptimizer,
+    optimizer: RHCOptimizer,
     T: float,
     T_out: float,
     q_solar: float,
@@ -331,7 +331,7 @@ def _schedule_series(window: list[dict], T: float) -> tuple[list[float], list[fl
     return [h for h, _ in filled], [c for _, c in filled]
 
 
-def _simulate_mpc(
+def _simulate_rhc(
     model: RCModel,
     target_forecast: list[dict],
     outdoor_series: list[float],
@@ -355,10 +355,10 @@ def _simulate_mpc(
     run_system: str | None = None,
     outdoor_known: bool = True,
 ) -> list[float]:
-    """Rolling-horizon MPC simulation matching the real controller.
+    """Rolling-horizon RHC simulation matching the real controller.
 
     Every 5-min step runs the optimizer over the controller's horizon and then the
-    controller's own rules (``decide_mpc_action``: hard ceiling, guard, start
+    controller's own rules (``decide_rhc_action``: hard ceiling, guard, start
     hysteresis, min-run continuation at gentle power, drift pre-heat only for slow
     heat). ``previous_mode``/``mode_elapsed_minutes`` seed the run in progress, so a
     room inside the hysteresis band keeps heating like the real one. ``outdoor_known=False``
@@ -457,7 +457,7 @@ def _simulate_mpc(
                     residual_scale,
                     residual_tau,
                 )
-            optimizer = MPCOptimizer(
+            optimizer = RHCOptimizer(
                 model=model,
                 can_heat=can_heat,
                 can_cool=can_cool,
@@ -497,7 +497,7 @@ def _simulate_mpc(
                 schedule_cool_series=schedule_series[1] if schedule_series else None,
             )
             in_run = run_seconds is not None
-            action, pf = decide_mpc_action(
+            action, pf = decide_rhc_action(
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
                 T,

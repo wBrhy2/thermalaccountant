@@ -1,4 +1,4 @@
-"""Tests for MPC evaluation: confidence transition, outdoor series, evaluate_mpc safety guards, target resolver, solar series."""
+"""Tests for RHC evaluation: confidence transition, outdoor series, evaluate_rhc safety guards, target resolver, solar series."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
+    RHCController,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCPlan
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
 from .conftest import build_hass, make_room
@@ -22,14 +22,14 @@ from .conftest import build_hass, make_room
 
 @pytest.mark.asyncio
 async def test_confidence_transition_threshold():
-    """pred_std >= 0.5 -> bang-bang, pred_std < 0.5 -> MPC."""
+    """pred_std >= 0.5 -> bang-bang, pred_std < 0.5 -> RHC."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
     model_mgr.update("living_room", 18.5, 5.0, "heating", 5.0)
     model_mgr.update("living_room", 19.0, 5.0, "heating", 5.0)
 
-    # Enough training data for MPC
+    # Enough training data for RHC
     model_mgr.get_mode_counts = MagicMock(return_value=(100, 30, 0))
     # Mock a realistic trained model (2 EKF updates give alpha=_ALPHA_MIN which is
     # too low for the optimizer to distinguish heating from idle via T_eq clamping)
@@ -37,7 +37,7 @@ async def test_confidence_transition_threshold():
 
     # Just above threshold — bang-bang
     model_mgr.get_prediction_std = MagicMock(return_value=0.5)
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -49,9 +49,9 @@ async def test_confidence_transition_threshold():
     assert mode == "heating"  # bang-bang also heats when cold
     assert pf == 1.0  # bang-bang: full power
 
-    # Just below threshold — MPC path
+    # Just below threshold — RHC path
     model_mgr.get_prediction_std = MagicMock(return_value=0.49)
-    ctrl2 = MPCController(
+    ctrl2 = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -60,7 +60,7 @@ async def test_confidence_transition_threshold():
         has_external_sensor=True,
     )
     mode2, pf2 = await ctrl2.async_evaluate(current_temp=17.0, target_temp=21.0)
-    assert mode2 == "heating"  # MPC also heats when cold
+    assert mode2 == "heating"  # RHC also heats when cold
     assert 0.0 < pf2 <= 1.0
 
 
@@ -70,14 +70,14 @@ async def test_confidence_transition_threshold():
 
 
 class TestBuildOutdoorSeries:
-    """Unit tests for MPCController._build_outdoor_series."""
+    """Unit tests for RHCController._build_outdoor_series."""
 
     def test_constant_outdoor_no_forecast(self):
         """Without forecast, returns constant outdoor temp repeated n_blocks times."""
         hass = build_hass()
         room = make_room()
         model_mgr = RoomModelManager()
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -90,12 +90,12 @@ class TestBuildOutdoorSeries:
 
     def test_fallback_when_outdoor_temp_none_no_forecast(self):
         """Without forecast and outdoor_temp=None, uses DEFAULT_OUTDOOR_TEMP_FALLBACK."""
-        from custom_components.thermalaccountant.control.mpc_controller import DEFAULT_OUTDOOR_TEMP_FALLBACK
+        from custom_components.thermalaccountant.control.rhc_controller import DEFAULT_OUTDOOR_TEMP_FALLBACK
 
         hass = build_hass()
         room = make_room()
         model_mgr = RoomModelManager()
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -116,7 +116,7 @@ class TestBuildOutdoorSeries:
             {"temperature": 6.0},
             {"temperature": 7.0},
         ]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -138,7 +138,7 @@ class TestBuildOutdoorSeries:
             {"temperature": 5.0},
             {"temperature": 6.0},
         ]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -163,7 +163,7 @@ class TestBuildOutdoorSeries:
             {"temperature": 8.0},
             {"temperature": 9.0},
         ]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -186,7 +186,7 @@ class TestBuildOutdoorSeries:
             {"condition": "cloudy"},  # no temperature key
             {"temperature": 7.0},
         ]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -201,7 +201,7 @@ class TestBuildOutdoorSeries:
 
     def test_forecast_missing_temp_key_and_outdoor_none_uses_fallback(self):
         """Missing temperature + outdoor_temp=None falls back to DEFAULT for all blocks."""
-        from custom_components.thermalaccountant.control.mpc_controller import DEFAULT_OUTDOOR_TEMP_FALLBACK
+        from custom_components.thermalaccountant.control.rhc_controller import DEFAULT_OUTDOOR_TEMP_FALLBACK
 
         hass = build_hass()
         room = make_room()
@@ -209,7 +209,7 @@ class TestBuildOutdoorSeries:
         forecast = [
             {"condition": "cloudy"},  # no temperature key
         ]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -228,7 +228,7 @@ class TestBuildOutdoorSeries:
         room = make_room()
         model_mgr = RoomModelManager()
         forecast = [{"temperature": 15.6}, {"temperature": 14.0}]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -246,7 +246,7 @@ class TestBuildOutdoorSeries:
         room = make_room()
         model_mgr = RoomModelManager()
         forecast = [{"temperature": 15.6}, {"temperature": 14.0}]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -266,7 +266,7 @@ class TestBuildOutdoorSeries:
         room = make_room()
         model_mgr = RoomModelManager()
         forecast = [{"temperature": 12.3}]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -284,7 +284,7 @@ class TestBuildOutdoorSeries:
         room = make_room()
         model_mgr = RoomModelManager()
         forecast = [{"temperature": 5.0}, {"temperature": 6.0}]
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -299,17 +299,17 @@ class TestBuildOutdoorSeries:
 
 
 # ---------------------------------------------------------------------------
-# _evaluate_mpc edge cases
+# _evaluate_rhc edge cases
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_evaluate_mpc_none_inputs():
+async def test_evaluate_rhc_none_inputs():
     """None current_temp or target_temp returns idle."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -317,11 +317,11 @@ async def test_evaluate_mpc_none_inputs():
         settings={},
         has_external_sensor=True,
     )
-    mode, pf = ctrl._evaluate_mpc(None, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(None, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
-    mode, pf = ctrl._evaluate_mpc(20.0, TargetTemps(heat=None, cool=None))
+    mode, pf = ctrl._evaluate_rhc(20.0, TargetTemps(heat=None, cool=None))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
@@ -332,16 +332,16 @@ async def test_evaluate_mpc_none_inputs():
 
 
 # ---------------------------------------------------------------------------
-# _evaluate_mpc safety guard
+# _evaluate_rhc safety guard
 # ---------------------------------------------------------------------------
 
 
-def test_evaluate_mpc_safety_guard_heating_above_target(monkeypatch):
+def test_evaluate_rhc_safety_guard_heating_above_target(monkeypatch):
     """Safety guard overrides heating to idle when temp >= max(near_targets)."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -350,27 +350,27 @@ def test_evaluate_mpc_safety_guard_heating_above_target(monkeypatch):
         has_external_sensor=True,
     )
     # Mock optimizer to return HEATING so the safety guard is actually tested
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 6,
         temperatures=[22.0] * 7,
         power_fractions=[0.8] * 6,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # current_temp=22 >= target=21 → safety guard should override to idle
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
 
-def test_evaluate_mpc_safety_guard_cooling_below_target(monkeypatch):
+def test_evaluate_rhc_safety_guard_cooling_below_target(monkeypatch):
     """Safety guard overrides cooling to idle when temp <= min(near_targets)."""
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], thermostats=[], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -379,27 +379,27 @@ def test_evaluate_mpc_safety_guard_cooling_below_target(monkeypatch):
         has_external_sensor=True,
     )
     # Mock optimizer to return COOLING so the safety guard is tested
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_COOLING] * 6,
         temperatures=[22.0] * 7,
         power_fractions=[0.8] * 6,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # current_temp=22 <= target=23 → safety guard should override to idle
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=23.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=23.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
 
-def test_evaluate_mpc_safety_guard_respects_min_run_heating(monkeypatch):
+def test_evaluate_rhc_safety_guard_respects_min_run_heating(monkeypatch):
     """Safety guard must NOT override heating when within minimum run window."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -410,26 +410,26 @@ def test_evaluate_mpc_safety_guard_respects_min_run_heating(monkeypatch):
         heating_system_type="underfloor",
         mode_on_since=time.time() - 60,  # started 1 min ago (within 30-min window)
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 6,
         temperatures=[22.0] * 7,
         power_fractions=[0.8] * 6,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # current_temp=22 >= target=21 but we're in min-run window → must keep heating
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_HEATING
 
 
-def test_evaluate_mpc_safety_guard_fires_after_min_run_heating(monkeypatch):
+def test_evaluate_rhc_safety_guard_fires_after_min_run_heating(monkeypatch):
     """Safety guard must override heating when minimum run window has elapsed."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -440,26 +440,26 @@ def test_evaluate_mpc_safety_guard_fires_after_min_run_heating(monkeypatch):
         heating_system_type="underfloor",
         mode_on_since=time.time() - 2000,  # started 33 min ago (past 30-min window)
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 6,
         temperatures=[22.0] * 7,
         power_fractions=[0.8] * 6,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
 
-def test_evaluate_mpc_safety_guard_fires_after_default_min_run_heating(monkeypatch):
+def test_evaluate_rhc_safety_guard_fires_after_default_min_run_heating(monkeypatch):
     """Safety guard must override heating when default minimum run window has elapsed."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -470,16 +470,16 @@ def test_evaluate_mpc_safety_guard_fires_after_default_min_run_heating(monkeypat
         heating_system_type="",
         mode_on_since=time.time() - 660,  # started 11 min ago (past 10-min default window)
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 6,
         temperatures=[22.0] * 7,
         power_fractions=[0.8] * 6,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
@@ -494,7 +494,7 @@ def test_predict_idle_drift_returns_model_prediction():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -523,14 +523,14 @@ def test_predict_idle_drift_returns_model_prediction():
 
 def test_predict_idle_drift_uses_fallback_outdoor_temp():
     """When outdoor_temp is None, uses DEFAULT_OUTDOOR_TEMP_FALLBACK."""
-    from custom_components.thermalaccountant.control.mpc_controller import (
+    from custom_components.thermalaccountant.control.rhc_controller import (
         DEFAULT_OUTDOOR_TEMP_FALLBACK,
     )
 
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -559,7 +559,7 @@ def test_safety_guard_no_drift_preheat_for_fast_systems(monkeypatch):
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -568,19 +568,19 @@ def test_safety_guard_no_drift_preheat_for_fast_systems(monkeypatch):
         has_external_sensor=True,
     )
 
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[21.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
 
     # 30-min idle prediction from 21 °C dips below 20.8, but the system is fast
     assert ctrl._predict_idle_drift(21.0, 30.0) < 20.8
-    mode, pf = ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=25.0))
+    mode, pf = ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=25.0))
     assert (mode, pf) == (MODE_IDLE, 0.0)
 
 
@@ -588,7 +588,7 @@ def test_safety_guard_fast_system_keeps_heating_within_min_run(monkeypatch):
     """Past the target a fast system continues only for its min run."""
     hass = build_hass()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         make_room(),
         model_manager=mgr,
@@ -598,16 +598,16 @@ def test_safety_guard_fast_system_keeps_heating_within_min_run(monkeypatch):
         previous_mode=MODE_HEATING,
         mode_on_since=time.time() - 60,
     )
-    fake_plan = MPCPlan(actions=[MODE_HEATING] * 24, temperatures=[21.3] * 25, power_fractions=[1.0] * 24)
+    fake_plan = RHCPlan(actions=[MODE_HEATING] * 24, temperatures=[21.3] * 25, power_fractions=[1.0] * 24)
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
 
-    assert ctrl._evaluate_mpc(21.3, TargetTemps(heat=21.0, cool=25.0)) == (MODE_HEATING, 1.0)
+    assert ctrl._evaluate_rhc(21.3, TargetTemps(heat=21.0, cool=25.0)) == (MODE_HEATING, 1.0)
 
     ctrl.previous_mode = MODE_IDLE
-    assert ctrl._evaluate_mpc(21.3, TargetTemps(heat=21.0, cool=25.0)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(21.3, TargetTemps(heat=21.0, cool=25.0)) == (MODE_IDLE, 0.0)
 
 
 def test_safety_guard_suppresses_when_prediction_stays_warm(monkeypatch):
@@ -615,7 +615,7 @@ def test_safety_guard_suppresses_when_prediction_stays_warm(monkeypatch):
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -624,18 +624,18 @@ def test_safety_guard_suppresses_when_prediction_stays_warm(monkeypatch):
         has_external_sensor=True,
     )
 
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[22.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
 
     # current_temp=22 >= target=21, outdoor=20 → prediction stays warm → suppress
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=25.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=25.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
@@ -651,7 +651,7 @@ def test_safety_guard_adaptive_horizon_underfloor(monkeypatch):
     hass = build_hass()
     room = make_room(heating_system_type="underfloor")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -661,20 +661,20 @@ def test_safety_guard_adaptive_horizon_underfloor(monkeypatch):
         heating_system_type="underfloor",
     )
 
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[21.0] * 25,
         power_fractions=[0.8] * 24,
         lookahead_blocks=24,  # what the optimizer reports for UFH
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
 
     # At outdoor=5, idle drift from 21°C drops below 21 - 0.2 = 20.8
     # → guard allows heating regardless of horizon length
-    mode, pf = ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=25.0))
+    mode, pf = ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=25.0))
     assert mode == MODE_HEATING
 
 
@@ -683,7 +683,7 @@ def test_safety_guard_no_drift_precool_for_fast_systems(monkeypatch):
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], thermostats=[], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -693,19 +693,19 @@ def test_safety_guard_no_drift_precool_for_fast_systems(monkeypatch):
         q_solar=0.5,
     )
 
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_COOLING] * 24,
         temperatures=[24.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
 
     # With outdoor=35 and solar=0.5 the prediction rises above 24 + 0.2, but an AC is fast
     assert ctrl._predict_idle_drift(24.0, 30.0) > 24.2
-    mode, pf = ctrl._evaluate_mpc(24.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(24.0, TargetTemps(heat=21.0, cool=24.0))
     assert (mode, pf) == (MODE_IDLE, 0.0)
 
 
@@ -714,7 +714,7 @@ def test_safety_guard_suppresses_cooling_when_prediction_stays_cool(monkeypatch)
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], thermostats=[], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -723,18 +723,18 @@ def test_safety_guard_suppresses_cooling_when_prediction_stays_cool(monkeypatch)
         has_external_sensor=True,
     )
 
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_COOLING] * 24,
         temperatures=[23.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
 
     # current_temp=23 <= cool_target=23, outdoor=23 → prediction stays stable → suppress
-    mode, pf = ctrl._evaluate_mpc(23.0, TargetTemps(heat=21.0, cool=23.0))
+    mode, pf = ctrl._evaluate_rhc(23.0, TargetTemps(heat=21.0, cool=23.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
@@ -749,7 +749,7 @@ def test_hard_ceiling_overrides_heating_past_overshoot(monkeypatch):
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -760,17 +760,17 @@ def test_hard_ceiling_overrides_heating_past_overshoot(monkeypatch):
         heating_system_type="underfloor",
         mode_on_since=time.time() - 60,  # within 30-min min-run window
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[23.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # 23°C > 21°C + 1.0 → hard ceiling must fire, overriding min-run
-    mode, pf = ctrl._evaluate_mpc(23.0, TargetTemps(heat=21.0, cool=25.0))
+    mode, pf = ctrl._evaluate_rhc(23.0, TargetTemps(heat=21.0, cool=25.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
@@ -780,7 +780,7 @@ def test_hard_ceiling_does_not_fire_below_threshold(monkeypatch):
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -790,17 +790,17 @@ def test_hard_ceiling_does_not_fire_below_threshold(monkeypatch):
         previous_mode=MODE_HEATING,
         mode_on_since=time.time() - 60,  # within min-run
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[21.5] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # 21.5°C >= 21°C → model-based guard entry, min-run keeps heating; ceiling (22) not reached
-    mode, pf = ctrl._evaluate_mpc(21.5, TargetTemps(heat=21.0, cool=25.0))
+    mode, pf = ctrl._evaluate_rhc(21.5, TargetTemps(heat=21.0, cool=25.0))
     assert mode == MODE_HEATING
     assert pf > 0.0
 
@@ -810,7 +810,7 @@ def test_hard_ceiling_overrides_cooling_past_overshoot(monkeypatch):
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], thermostats=[], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -818,17 +818,17 @@ def test_hard_ceiling_overrides_cooling_past_overshoot(monkeypatch):
         settings={},
         has_external_sensor=True,
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_COOLING] * 24,
         temperatures=[21.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # 21°C < 23°C - 1.0 = 22°C → hard ceiling must fire
-    mode, pf = ctrl._evaluate_mpc(21.0, TargetTemps(heat=20.0, cool=23.0))
+    mode, pf = ctrl._evaluate_rhc(21.0, TargetTemps(heat=20.0, cool=23.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
@@ -838,7 +838,7 @@ def test_hard_ceiling_exact_boundary_does_not_fire(monkeypatch):
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -846,33 +846,33 @@ def test_hard_ceiling_exact_boundary_does_not_fire(monkeypatch):
         settings={},
         has_external_sensor=True,
     )
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[22.0] * 25,
         power_fractions=[0.8] * 24,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
     # 22°C is exactly 21+1.0 → strict > means hard ceiling does NOT fire
     # Falls through to model-based guard which suppresses (outdoor=20 → warm prediction)
-    mode, pf = ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=25.0))
+    mode, pf = ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=25.0))
     assert mode == MODE_IDLE
     assert pf == 0.0
 
 
 # ---------------------------------------------------------------------------
-# _evaluate_mpc without target_resolver
+# _evaluate_rhc without target_resolver
 # ---------------------------------------------------------------------------
 
 
-def test_evaluate_mpc_no_target_resolver():
+def test_evaluate_rhc_no_target_resolver():
     """Without target_resolver, uses flat target_series."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -881,19 +881,19 @@ def test_evaluate_mpc_no_target_resolver():
         has_external_sensor=True,
         target_resolver=None,
     )
-    # Call _evaluate_mpc — room is cold (17 vs target 21) → should heat
-    mode, pf = ctrl._evaluate_mpc(17.0, TargetTemps(heat=21.0, cool=24.0))
+    # Call _evaluate_rhc — room is cold (17 vs target 21) → should heat
+    mode, pf = ctrl._evaluate_rhc(17.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_HEATING
     # Should also store a last_plan
     assert ctrl.last_plan is not None
 
 
-def test_evaluate_mpc_with_target_resolver():
+def test_evaluate_rhc_with_target_resolver():
     """With target_resolver, builds target_series from resolver calls."""
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -903,7 +903,7 @@ def test_evaluate_mpc_with_target_resolver():
         target_resolver=lambda ts: TargetTemps(heat=21.0, cool=24.0),  # constant resolver
     )
     # Room is cold (17 vs target 21) → should heat
-    mode, pf = ctrl._evaluate_mpc(17.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(17.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_HEATING
     assert ctrl.last_plan is not None
 
@@ -918,7 +918,7 @@ def test_build_solar_series_with_cloud():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -940,7 +940,7 @@ def test_build_solar_series_short_cloud_extended():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -956,34 +956,34 @@ def test_build_solar_series_short_cloud_extended():
 
 
 # ---------------------------------------------------------------------------
-# Issue #131: UFH proactive pre-heating — end-to-end via _evaluate_mpc
+# Issue #131: UFH proactive pre-heating — end-to-end via _evaluate_rhc
 # ---------------------------------------------------------------------------
 
 
-def test_evaluate_mpc_ufh_preheats_before_setpoint_drop():
-    """UFH room at target with cold outdoor: _evaluate_mpc picks HEATING proactively."""
+def test_evaluate_rhc_ufh_preheats_before_setpoint_drop():
+    """UFH room at target with cold outdoor: _evaluate_rhc picks HEATING proactively."""
     hass = build_hass()
     room = make_room(heating_system_type="underfloor")
     mgr = RoomModelManager()
-    # Stub a well-trained model and enough data for MPC to activate.
+    # Stub a well-trained model and enough data for RHC to activate.
     mgr.get_mode_counts = MagicMock(return_value=(100, 50, 0))
     mgr.get_prediction_std = MagicMock(return_value=0.3)
     mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
         outdoor_temp=5.0,
-        settings={"comfort_weight": 70, "control_mode": "mpc"},
+        settings={"comfort_weight": 70, "control_mode": "rhc"},
         has_external_sensor=True,
         heating_system_type="underfloor",
     )
-    mode, pf = ctrl._evaluate_mpc(20.0, TargetTemps(heat=20.0, cool=20.0))
+    mode, pf = ctrl._evaluate_rhc(20.0, TargetTemps(heat=20.0, cool=20.0))
     assert mode == MODE_HEATING, f"Expected HEATING, got {mode}"
     assert pf > 0.0
 
 
-def test_mpc_guard_horizon_extended_for_ufh(monkeypatch):
+def test_rhc_guard_horizon_extended_for_ufh(monkeypatch):
     """UFH guard uses the optimizer's extended lookahead for idle-drift prediction.
 
     At outdoor=19°C, room=21°C, target=21°C the 30-min drift stays above the
@@ -996,17 +996,17 @@ def test_mpc_guard_horizon_extended_for_ufh(monkeypatch):
     mgr.get_mode_counts = MagicMock(return_value=(100, 50, 0))
     mgr.get_prediction_std = MagicMock(return_value=0.3)
     mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
         outdoor_temp=19.0,
-        settings={"comfort_weight": 70, "control_mode": "mpc"},
+        settings={"comfort_weight": 70, "control_mode": "rhc"},
         has_external_sensor=True,
         heating_system_type="underfloor",
     )
 
-    fake_plan = MPCPlan(
+    fake_plan = RHCPlan(
         actions=[MODE_HEATING] * 24,
         temperatures=[21.0] * 25,
         power_fractions=[0.8] * 24,
@@ -1014,10 +1014,10 @@ def test_mpc_guard_horizon_extended_for_ufh(monkeypatch):
     )
 
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: fake_plan,
     )
-    mode, _ = ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=25.0))
+    mode, _ = ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=25.0))
     assert mode == MODE_HEATING, "Extended guard horizon for UFH should allow heating at mild outdoor=19°C"
 
 
@@ -1026,11 +1026,11 @@ def test_mpc_guard_horizon_extended_for_ufh(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _occupancy_controller(q_occupancy: float) -> MPCController:
+def _occupancy_controller(q_occupancy: float) -> RHCController:
     """Controller whose model has a strong occupancy gain and a slow room."""
     mgr = RoomModelManager()
     mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.25, Q_heat=1.0, Q_cool=1.0, Q_occupancy=1.46))
-    return MPCController(
+    return RHCController(
         build_hass(),
         make_room(),
         model_manager=mgr,
@@ -1043,10 +1043,10 @@ def _occupancy_controller(q_occupancy: float) -> MPCController:
 
 def test_simulate_plan_reproduces_the_plan_it_replays():
     """Replaying a plan with its own inputs must return the plan's trajectory."""
-    from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
+    from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 
     model = RCModel(C=1.0, U=0.25, Q_heat=1.0, Q_cool=1.0, Q_occupancy=1.46)
-    optimizer = MPCOptimizer(model=model, can_heat=True, can_cool=True)
+    optimizer = RHCOptimizer(model=model, can_heat=True, can_cool=True)
     outdoor = [24.0] * 24
     solar = [0.2] * 24
     residual = [0.3] * 24
@@ -1077,7 +1077,7 @@ def test_simulate_plan_reproduces_the_plan_it_replays():
 def test_predicted_peak_excludes_occupancy_heat():
     """The shading peak must not carry body heat, the control plan still does."""
     ctrl = _occupancy_controller(1.0)
-    ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
 
     assert ctrl.last_plan is not None
     plan_peak = max(ctrl.last_plan.temperatures[1:])
@@ -1089,8 +1089,8 @@ def test_control_plan_still_sees_occupancy():
     """Removing occupancy from the peak must not change the control decision."""
     occupied = _occupancy_controller(1.0)
     empty = _occupancy_controller(0.0)
-    occupied._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
-    empty._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    occupied._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    empty._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
 
     assert occupied.last_plan is not None and empty.last_plan is not None
     # The optimizer's own trajectory diverges because it still gets the gain.
@@ -1101,8 +1101,8 @@ def test_predicted_peak_matches_empty_room_peak():
     """An occupied and an empty room must offer the cover logic the same peak."""
     occupied = _occupancy_controller(1.0)
     empty = _occupancy_controller(0.0)
-    occupied._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
-    empty._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    occupied._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    empty._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
 
     assert occupied.predicted_peak_temp == pytest.approx(empty.predicted_peak_temp, abs=0.05)
 
@@ -1110,7 +1110,7 @@ def test_predicted_peak_matches_empty_room_peak():
 def test_unoccupied_room_uses_the_plan_trajectory_directly():
     """Without occupancy there is nothing to subtract, so no replay happens."""
     ctrl = _occupancy_controller(0.0)
-    ctrl._evaluate_mpc(22.0, TargetTemps(heat=21.0, cool=24.0))
+    ctrl._evaluate_rhc(22.0, TargetTemps(heat=21.0, cool=24.0))
 
     assert ctrl._peak_temps_unoccupied is None
     assert ctrl.last_plan is not None
@@ -1119,11 +1119,11 @@ def test_unoccupied_room_uses_the_plan_trajectory_directly():
 
 def test_simulate_plan_replays_directed_actions():
     """Heating and cooling blocks must replay with their power, not as idle."""
-    from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
+    from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 
     model = RCModel(C=1.0, U=0.25, Q_heat=1.0, Q_cool=2.0, Q_occupancy=1.0)
-    optimizer = MPCOptimizer(model=model, can_heat=False, can_cool=True)
-    plan = MPCPlan(
+    optimizer = RHCOptimizer(model=model, can_heat=False, can_cool=True)
+    plan = RHCPlan(
         actions=[MODE_COOLING] * 4,
         temperatures=[28.0] * 5,
         power_fractions=[1.0] * 4,
@@ -1133,12 +1133,12 @@ def test_simulate_plan_replays_directed_actions():
     assert replayed[0] == 28.0
     assert replayed[-1] < 28.0  # cooling actually removed heat
 
-    heat_plan = MPCPlan(
+    heat_plan = RHCPlan(
         actions=[MODE_HEATING] * 4,
         temperatures=[18.0] * 5,
         power_fractions=[1.0] * 4,
     )
-    idle_plan = MPCPlan(
+    idle_plan = RHCPlan(
         actions=[MODE_IDLE] * 4,
         temperatures=[18.0] * 5,
         power_fractions=[0.0] * 4,
@@ -1157,7 +1157,7 @@ def _cool_only_ctrl(hass, outdoor_temp, outdoor_forecast=None):
     model_mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
     model_mgr.get_prediction_std = MagicMock(return_value=0.1)
     model_mgr.get_mode_counts = MagicMock(return_value=(100, 0, 40))
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=model_mgr,

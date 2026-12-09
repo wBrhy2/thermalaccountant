@@ -35,7 +35,7 @@ export class RsSettingsLearning extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   @property({ type: Array }) public learningDisabledRooms: string[] = [];
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   /** Anchors of boosts started on this page, until the polled room data carries them. */
   @state() private _boosted: Record<string, number> = {};
   /** Room the "learn faster" confirmation is open for. */

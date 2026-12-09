@@ -1,4 +1,4 @@
-"""A setback device with setback_auto_off switches off after an hour of idle when the MPC plan expects no run in its mode (#255)."""
+"""A setback device with setback_auto_off switches off after an hour of idle when the RHC plan expects no run in its mode (#255)."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
     SETBACK_HOLD_MINUTES,
     SETBACK_RELEASE_BLOCKS,
-    MPCController,
+    RHCController,
     _last_commands,
     async_idle_device,
     clear_command_cache,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCPlan
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 
 from .conftest import build_hass, make_room
@@ -74,7 +74,7 @@ def _controller(
     hass.states.get = MagicMock(return_value=_state(hvac, temperature))
     room = make_room(thermostats=[], acs=[EID])
     room["devices"] = _devices(auto_off=auto_off)
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -84,13 +84,13 @@ def _controller(
         previous_mode=previous_mode,
         idle_since=_idle_for(SETBACK_HOLD_MINUTES + 1) if idle_since is None else idle_since,
     )
-    plan = MPCPlan(
+    plan = RHCPlan(
         actions=actions,
         temperatures=[21.0] * (len(actions) + 1),
         power_fractions=[0.0 if a == MODE_IDLE else 0.5 for a in actions],
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: plan,
     )
     return hass, ctrl
@@ -122,7 +122,7 @@ def _clean_cache():
 async def test_heat_setback_turns_off_when_no_heating_is_planned(monkeypatch):
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     assert mode == MODE_IDLE
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
@@ -134,7 +134,7 @@ async def test_heat_setback_turns_off_when_no_heating_is_planned(monkeypatch):
 async def test_setback_without_auto_off_never_turns_off(monkeypatch):
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch, auto_off=False)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert not _turned_off(hass)
@@ -146,7 +146,7 @@ async def test_heat_setback_stays_when_heating_is_planned_within_the_hour(monkey
     actions = _with_run_at(SETBACK_RELEASE_BLOCKS - 1, MODE_HEATING)
     hass, ctrl = _controller("heat", 21.0, actions, monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert not _turned_off(hass)
@@ -158,7 +158,7 @@ async def test_heat_setback_turns_off_when_the_next_run_is_beyond_the_hour(monke
     actions = _with_run_at(SETBACK_RELEASE_BLOCKS, MODE_HEATING)
     hass, ctrl = _controller("heat", 21.0, actions, monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert _turned_off(hass)
@@ -169,7 +169,7 @@ async def test_cool_setback_follows_planned_cooling_not_heating(monkeypatch):
     """A cooling device only cares about cooling runs: planned heating does not keep it on."""
     hass, ctrl = _controller("cool", 24.0, _with_run_at(3, MODE_HEATING), monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(23.5, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(23.5, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=23.5)
 
     assert _turned_off(hass)
@@ -179,7 +179,7 @@ async def test_cool_setback_follows_planned_cooling_not_heating(monkeypatch):
 async def test_cool_setback_stays_when_cooling_is_planned_within_the_hour(monkeypatch):
     hass, ctrl = _controller("cool", 24.0, _with_run_at(3, MODE_COOLING), monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(23.5, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(23.5, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=23.5)
 
     assert not _turned_off(hass)
@@ -190,7 +190,7 @@ async def test_cool_setback_stays_when_cooling_is_planned_within_the_hour(monkey
 async def test_compressor_min_run_hold_outranks_the_release(monkeypatch):
     hass, ctrl = _controller("heat", 23.0, [MODE_IDLE] * 36, monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3, compressor_forced_on={EID})
 
     assert not _turned_off(hass)
@@ -213,7 +213,7 @@ async def test_a_short_plan_keeps_the_setback(monkeypatch):
     """A plan shorter than the release window cannot rule out a run, so nothing is released."""
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * (SETBACK_RELEASE_BLOCKS - 1), monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert not _turned_off(hass)
@@ -224,7 +224,7 @@ async def test_setback_holds_through_a_short_pause_even_if_the_plan_sees_none(mo
     """The plan saw an hour of idle after AC heating runs that restarted after 15-30 min (sim)."""
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch, idle_since=_idle_for(20))
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert not _turned_off(hass)
@@ -236,7 +236,7 @@ async def test_unknown_idle_start_keeps_the_setback(monkeypatch):
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch)
     ctrl._idle_since = None
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert not _turned_off(hass)
@@ -247,7 +247,7 @@ async def test_a_run_that_just_ended_keeps_the_setback(monkeypatch):
     """The room was heating last cycle: its idle time starts now, whatever an old timestamp says."""
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch, previous_mode=MODE_HEATING)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     assert mode == MODE_IDLE
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
@@ -258,11 +258,11 @@ def test_nothing_is_released_when_the_controller_decides_to_run(monkeypatch):
     """The guard can start a run the plan did not have; no device may be switched off then."""
     _, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch)
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.decide_mpc_action",
+        "custom_components.thermalaccountant.control.rhc_controller.decide_rhc_action",
         lambda *a, **kw: (MODE_HEATING, 0.5),
     )
 
-    assert ctrl._evaluate_mpc(20.5, HEAT_TARGETS) == (MODE_HEATING, 0.5)
+    assert ctrl._evaluate_rhc(20.5, HEAT_TARGETS) == (MODE_HEATING, 0.5)
     assert ctrl._setback_release == frozenset()
 
 
@@ -304,7 +304,7 @@ async def test_a_held_setback_is_shown_with_the_earliest_off_time(monkeypatch):
     idle_since = _idle_for(20)
     _, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch, idle_since=idle_since)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert ctrl.setback_display() == {"devices": [EID], "until": pytest.approx(idle_since + SETBACK_HOLD_MINUTES * 60)}
@@ -315,7 +315,7 @@ async def test_a_setback_already_at_its_target_is_still_shown(monkeypatch):
     """Nothing is sent when the unit already sits at the setback target; it is held all the same."""
     hass, ctrl = _controller("heat", 19.0, [MODE_IDLE] * 36, monkeypatch, auto_off=False)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert _calls(hass, "set_temperature") == []
@@ -328,7 +328,7 @@ async def test_a_setback_that_could_not_be_sent_is_not_shown(monkeypatch):
     hass, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch, auto_off=False)
     hass.services.async_call.side_effect = Exception("unit offline")
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert ctrl.setback_display() is None
@@ -339,7 +339,7 @@ async def test_a_setback_that_could_not_be_sent_is_not_shown(monkeypatch):
 async def test_a_setback_the_plan_keeps_past_the_hour_shows_no_time(monkeypatch):
     _, ctrl = _controller("heat", 21.0, _with_run_at(3, MODE_HEATING), monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
 
     assert ctrl.setback_display() == {"devices": [EID], "until": None}
@@ -361,7 +361,7 @@ async def test_a_setback_without_a_plan_shows_no_time(monkeypatch):
 @pytest.mark.asyncio
 async def test_released_forced_off_and_held_devices_are_no_setback(monkeypatch):
     _, ctrl = _controller("heat", 21.0, [MODE_IDLE] * 36, monkeypatch)
-    mode, _ = ctrl._evaluate_mpc(21.3, HEAT_TARGETS)
+    mode, _ = ctrl._evaluate_rhc(21.3, HEAT_TARGETS)
 
     await ctrl.async_apply(mode, HEAT_TARGETS, power_fraction=0.0, current_temp=21.3)
     assert ctrl.setback_display() is None  # released: switched off

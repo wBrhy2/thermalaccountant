@@ -17,7 +17,7 @@ Two things that belong together (owner decision D1 — staged supersession):
    expensive tariff stretches and pre-charges cheap hours ahead of them, so
    the room drifts back onto its floor exactly when the expensive stretch
    ends — bounded by the learned thermal model where confident, and by
-   nothing fancier where not. The MPC's energy term gains per-block tariff
+   nothing fancier where not. The RHC's energy term gains per-block tariff
    multipliers. Manual overrides are never shaved, vacation never spends,
    mold prevention outranks heating relaxation, and "off" stays off.
 2. **The electricity price takeover**: the base Electricity Price feature is
@@ -47,7 +47,7 @@ sources the old feature never had.
 
 - `managers/tou_manager.py`: `make_adjuster` (consent band/swing/gap store),
   `_store_runs` (merge expensive stretches with gap-ratio arbitration),
-  `make_price_series_builder` (MPC per-block multipliers from the tier
+  `make_price_series_builder` (RHC per-block multipliers from the tier
   ladder), `price_signal()` (the `PriceSignal`-shaped view: tier→level map,
   `direction_at` from the future horizon — the no-forecast case keeps the
   base's "cheap charges" semantics).
@@ -55,7 +55,7 @@ sources the old feature never had.
   full schedule resolution, under the mold-prevention delta and the
   climate-mode cap; presence is judged exactly like the resolver's pillar;
   `_tou_decay_params` gates pre-charge on model confidence.
-- `control/mpc_optimizer|controller`: optional `price_series` on the energy
+- `control/rhc_optimizer|controller`: optional `price_series` on the energy
   term (flat when absent ⇒ byte-identical cost function).
 - `utils/schedule_utils`: the horizon resolver composes `tou_adjust` on the
   schedule/presence result.
@@ -72,7 +72,7 @@ Store-layer cases from the fork (relaxation, never-raise, run merge, quiet
 cheap, pre-charge bounds/gates, cooling mirror, override pillar, mold
 pillar) + participation gates; coordinator-cycle cases (peak setback through
 the real chain, TOU-off untouched, opt-out respected, vacation, override
-outranks setback); MPC price-series cases (flat-series byte-identity +
+outranks setback); RHC price-series cases (flat-series byte-identity +
 energy moved out of expensive blocks); resolver composition (TOU under mold
 on top); ws round-trips (room save, `tou_enabled` gate flag). Full suite
 **3821 passed**; ruff/mypy/format clean; frontend tsc/eslint/prettier +

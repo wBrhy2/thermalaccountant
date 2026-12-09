@@ -88,8 +88,9 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "vacation_until": None,
             "hidden_rooms": [],
             "room_order": [],
+            "zones": {},
             "group_by_floor": False,
-            "control_mode": "mpc",
+            "control_mode": "rhc",
             "climate_control_active": True,
             "presence_enabled": False,
             "presence_persons": [],
@@ -1304,6 +1305,17 @@ async def test_save_settings(ws_hass, store, connection):
 
 
 @pytest.mark.asyncio
+async def test_save_settings_legacy_mpc_mode_maps_to_rhc(ws_hass, store, connection):
+    """Panel assets cached before the rename write "mpc": stored as "rhc"."""
+    await store.async_load()
+
+    msg = {"id": 15, "type": "thermalaccountant/settings/save", "control_mode": "mpc"}
+    await _save_settings(ws_hass, connection, msg)
+
+    assert store._settings["control_mode"] == "rhc"
+
+
+@pytest.mark.asyncio
 async def test_save_settings_weather_split_fields(ws_hass, store, connection):
     """Split weather sources persist through the settings save command."""
     await store.async_load()
@@ -1957,20 +1969,20 @@ async def test_analytics_with_estimator(ws_hass, store, connection):
     model = result["model"]
     assert model["confidence"] == 0.85
     assert model["daily_history"] == [
-        {"date": "2026-11-10", "confidence": 0.8, "mpc_active": False, "error": None, "error_steps": 0},
-        {"date": "2026-11-11", "confidence": 0.85, "mpc_active": True, "error": 0.061, "error_steps": 412},
+        {"date": "2026-11-10", "confidence": 0.8, "rhc_active": False, "error": None, "error_steps": 0},
+        {"date": "2026-11-11", "confidence": 0.85, "rhc_active": True, "error": 0.061, "error_steps": 412},
     ]
     assert model["n_samples"] == 200
     assert model["last_update_at"] == 1_762_000_000.0
     assert model["n_heating"] == 60
     assert model["n_cooling"] == 20
-    assert "mpc_active" in model
+    assert "rhc_active" in model
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("control_mode", "expected"), [("bangbang", False), ("mpc", True), (None, True)])
-async def test_analytics_mpc_active_follows_control_mode(ws_hass, store, connection, control_mode, expected):
-    """A trained model only counts as MPC-active when control_mode allows MPC (missing = mpc)."""
+@pytest.mark.parametrize(("control_mode", "expected"), [("bangbang", False), ("rhc", True), (None, True)])
+async def test_analytics_rhc_active_follows_control_mode(ws_hass, store, connection, control_mode, expected):
+    """A trained model only counts as RHC-active when control_mode allows RHC (missing = rhc)."""
     await store.async_load()
     if control_mode is not None:
         await store.async_save_settings({"control_mode": control_mode})
@@ -1983,12 +1995,12 @@ async def test_analytics_mpc_active_follows_control_mode(ws_hass, store, connect
         ws_hass, connection, {"id": 56, "type": "thermalaccountant/analytics/get", "area_id": "room_a"}
     )
 
-    assert connection.send_result.call_args[0][1]["model"]["mpc_active"] is expected
+    assert connection.send_result.call_args[0][1]["model"]["rhc_active"] is expected
 
 
 @pytest.mark.asyncio
-async def test_analytics_no_external_sensor_mpc_false(ws_hass, store, connection):
-    """Without external sensor, mpc_active is always False."""
+async def test_analytics_no_external_sensor_rhc_false(ws_hass, store, connection):
+    """Without external sensor, rhc_active is always False."""
     await store.async_load()
     await store.async_save_room(
         "room_a",
@@ -2007,7 +2019,7 @@ async def test_analytics_no_external_sensor_mpc_false(ws_hass, store, connection
     await _get_analytics(ws_hass, connection, msg)
 
     result = connection.send_result.call_args[0][1]
-    assert result["model"]["mpc_active"] is False
+    assert result["model"]["rhc_active"] is False
 
 
 @pytest.mark.asyncio
@@ -2145,7 +2157,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.thermalaccountant.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 17
+        assert mock_reg.call_count == 20
 
 
 # ---------------------------------------------------------------------------
@@ -4902,3 +4914,119 @@ async def test_model_ladder_without_coordinator(ws_hass, store, connection):
     msg = {"id": 78, "type": "thermalaccountant/model/ladder"}
     await websocket_model_ladder.__wrapped__(ws_hass, connection, msg)
     assert connection.send_result.call_args[0][1] == {"rooms": {}, "default_ceiling": 3}
+
+
+# ---------------------------------------------------------------------------
+# Interior boundaries and virtual zones (M2 zone graph substrate)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_save_room_accepts_interior_boundaries(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("dining", {})
+    msg = {
+        "id": 60,
+        "type": "thermalaccountant/rooms/save",
+        "area_id": "kitchen",
+        "interior_boundaries": [
+            {"id": "b1", "neighbor_area_id": "dining", "kind": "opening", "g_nominal_wk": 75.0},
+        ],
+    }
+    await _save_room(ws_hass, connection, msg)
+    connection.send_result.assert_called_once()
+    room = connection.send_result.call_args[0][1]["room"]
+    assert room["interior_boundaries"][0]["neighbor_area_id"] == "dining"
+
+
+@pytest.mark.asyncio
+async def test_save_room_rejects_unknown_boundary_neighbor(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {})
+    msg = {
+        "id": 61,
+        "type": "thermalaccountant/rooms/save",
+        "area_id": "kitchen",
+        "interior_boundaries": [{"id": "b1", "neighbor_area_id": "nowhere", "kind": "opening"}],
+    }
+    await _save_room(ws_hass, connection, msg)
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args[0][1] == "invalid_format"
+
+
+@pytest.mark.asyncio
+async def test_save_room_rejects_boundary_to_zone_that_is_not_stored(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {})
+    msg = {
+        "id": 62,
+        "type": "thermalaccountant/rooms/save",
+        "area_id": "kitchen",
+        "interior_boundaries": [{"id": "b1", "neighbor_zone_id": "hall", "kind": "opening"}],
+    }
+    await _save_room(ws_hass, connection, msg)
+    connection.send_error.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_save_room_rejects_reciprocal_double_declaration(ws_hass, store, connection):
+    """The dining room already declares the shared edge: kitchen must not duplicate it."""
+    await store.async_load()
+    await store.async_save_room("dining", {"interior_boundaries": [{"id": "d1", "neighbor_area_id": "kitchen"}]})
+    await store.async_save_room("kitchen", {})
+    msg = {
+        "id": 63,
+        "type": "thermalaccountant/rooms/save",
+        "area_id": "kitchen",
+        "interior_boundaries": [{"id": "k1", "neighbor_area_id": "dining", "kind": "opening"}],
+    }
+    await _save_room(ws_hass, connection, msg)
+    connection.send_error.assert_called_once()
+    assert "dining" in connection.send_error.call_args[0][2]
+
+
+@pytest.mark.asyncio
+async def test_save_zone_and_zones_listed_in_rooms_get(ws_hass, store, connection):
+    from custom_components.thermalaccountant.websocket_api import websocket_save_zone
+
+    await store.async_load()
+    await websocket_save_zone.__wrapped__(
+        ws_hass, connection, {"id": 64, "type": "thermalaccountant/zones/save", "zone_id": "hall", "name": "Hallway"}
+    )
+    connection.send_result.assert_called_once()
+    zone = connection.send_result.call_args[0][1]["zone"]
+    assert zone["zone_id"] == "hall"
+
+    connection.send_result.reset_mock()
+    await _list_rooms(ws_hass, connection, {"id": 65, "type": "thermalaccountant/rooms/list"})
+    payload = connection.send_result.call_args[0][1]
+    assert "hall" in payload["zones"]
+
+
+@pytest.mark.asyncio
+async def test_save_zone_rejects_bad_ids(ws_hass, store, connection):
+    from custom_components.thermalaccountant.websocket_api import websocket_save_zone
+
+    await store.async_load()
+    await store.async_save_room("kitchen", {})
+    for bad in ("", "  ", "has space", "9lives", "kitchen"):
+        connection.send_error.reset_mock()
+        await websocket_save_zone.__wrapped__(
+            ws_hass, connection, {"id": 66, "type": "thermalaccountant/zones/save", "zone_id": bad}
+        )
+        connection.send_error.assert_called_once(), bad
+        assert connection.send_error.call_args[0][1] == "invalid_format"
+
+
+@pytest.mark.asyncio
+async def test_delete_zone_removes_references(ws_hass, store, connection):
+    from custom_components.thermalaccountant.websocket_api import websocket_delete_zone
+
+    await store.async_load()
+    await store.async_save_zone("hall", {"name": "Hall"})
+    await store.async_save_room("kitchen", {"interior_boundaries": [{"id": "k1", "neighbor_zone_id": "hall"}]})
+    await websocket_delete_zone.__wrapped__(
+        ws_hass, connection, {"id": 67, "type": "thermalaccountant/zones/delete", "zone_id": "hall"}
+    )
+    connection.send_result.assert_called_once()
+    assert store.get_room("kitchen")["interior_boundaries"] == []

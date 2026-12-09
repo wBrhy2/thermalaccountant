@@ -246,7 +246,7 @@ def test_setpoint_drop_outside_the_hold_is_fine():
 
 
 def _cooling_observer(t: float, temp: float) -> dict:
-    return {"t": t, "rooms": {"r": {"mpc_active": True, "current_temp": temp, "cool_target": 24.5}}}
+    return {"t": t, "rooms": {"r": {"rhc_active": True, "current_temp": temp, "cool_target": 24.5}}}
 
 
 def test_lowest_cool_setpoint_at_the_target_450():

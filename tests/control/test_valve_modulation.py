@@ -7,13 +7,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MIN_POWER_FRACTION, VALVE_PROPORTIONAL_BAND_K
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     HARD_OVERSHOOT_CEILING,
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
-    decide_mpc_action,
+    RHCController,
+    decide_rhc_action,
     is_valve_modulating,
     valve_demand,
 )
@@ -42,7 +42,7 @@ def test_is_valve_modulating():
 
 def _decide(action, pf, temp, *, previous=MODE_HEATING, demand=0.3, heat=None, slow=False, in_min_run=False):
     heat = heat or [21.0] * 12
-    return decide_mpc_action(
+    return decide_rhc_action(
         action,
         pf,
         temp,
@@ -113,7 +113,7 @@ def _controller(devices, *, has_external_sensor=True, settings=None):
     room["thermostats"] = [d["entity_id"] for d in devices if d["type"] == "trv"]
     hass = build_hass()
     hass.states.get = MagicMock(return_value=None)
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -146,12 +146,12 @@ async def test_controller_passes_the_valve_demand(monkeypatch):
         seen["valve_demand"] = kwargs.get("valve_demand")
         return MODE_IDLE, 0.0
 
-    monkeypatch.setattr("custom_components.thermalaccountant.control.mpc_controller.decide_mpc_action", fake_decide)
+    monkeypatch.setattr("custom_components.thermalaccountant.control.rhc_controller.decide_rhc_action", fake_decide)
     from custom_components.thermalaccountant.const import TargetTemps
 
     for devices, expected in (([TRV], True), ([PLAIN_TRV], False)):
         ctrl = _controller(devices)
-        ctrl._evaluate_mpc(20.5, TargetTemps(heat=21.0, cool=24.0))
+        ctrl._evaluate_rhc(20.5, TargetTemps(heat=21.0, cool=24.0))
         assert (seen["valve_demand"] is not None) is expected
         if expected:
             assert 0.0 <= seen["valve_demand"](21.0) <= 1.0

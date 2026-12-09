@@ -94,6 +94,7 @@ export class RsSettingsModel extends RsSettingsBase {
               icon: "mdi:speedometer-medium",
             },
             { value: "3", label: localize("settings.model_level_3", l), icon: "mdi:speedometer" },
+            { value: "4", label: localize("settings.model_level_4", l), icon: "mdi:wall" },
           ]}
           .value=${String(this.modelComplexity)}
           @value-changed=${(e: CustomEvent<{ value: string }>) =>
@@ -120,20 +121,24 @@ export class RsSettingsModel extends RsSettingsBase {
                 ${Object.entries(this._ladders).map(([areaId, ladder]) => {
                   const room = this.rooms[areaId];
                   const shown = ladder.levels.filter((e) => e.status !== "not built");
+                  const codeLabel = (code: string): TranslationKey => {
+                    const entry = ladder.levels.find((e) => e.id === code);
+                    // An aggregate model lit with interior channels is level 4.
+                    if (entry && entry.level === 4) return "settings.model_level_4";
+                    return (LEVEL_KEYS[code] ?? "settings.model_level_3") as TranslationKey;
+                  };
                   return html`
                     <div class="ladder-room">
                       <div class="ladder-room-head">
                         <span class="ladder-name">${roomName(areaId)}</span>
                         <span class="ladder-served">
                           ${localize("settings.model_serving", l)}:
-                          <strong
-                            >${localize(LEVEL_KEYS[ladder.served] ?? "settings.model_level_3", l)}</strong
-                          >
+                          <strong>${localize(codeLabel(ladder.served), l)}</strong>
                           ${
                             ladder.best_fit && ladder.best_fit !== ladder.served
                               ? html`<span class="ladder-best"
                                   >· ${localize("settings.model_best", l)}:
-                                  ${localize(LEVEL_KEYS[ladder.best_fit] ?? "settings.model_level_3", l)}</span
+                                  ${localize(codeLabel(ladder.best_fit), l)}</span
                                 >`
                               : nothing
                           }
@@ -146,7 +151,7 @@ export class RsSettingsModel extends RsSettingsBase {
                           <option value="" ?selected=${room?.model_complexity_max == null}>
                             ${localize("settings.model_override_auto", l)}
                           </option>
-                          ${[1, 2, 3].map(
+                          ${[1, 2, 3, 4].map(
                             (v) =>
                               html`<option
                                 value=${String(v)}

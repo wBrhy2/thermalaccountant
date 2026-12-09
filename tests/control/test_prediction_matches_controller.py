@@ -1,9 +1,9 @@
 """The analytics prediction must follow the controller's decisions step by step.
 
-Before, ``_simulate_mpc`` had its own run rules (heat on until the target at full
+Before, ``_simulate_rhc`` had its own run rules (heat on until the target at full
 power, min run at full power, no start hysteresis, drift pre-heat for every
 system), so the prediction line showed runs ThermalAccountant never makes. Both now share
-``decide_mpc_action``; these tests drive the real controller in a closed loop and
+``decide_rhc_action``; these tests drive the real controller in a closed loop and
 compare it with the prediction on identical inputs.
 """
 
@@ -15,10 +15,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MODE_COOLING, MODE_HEATING, MODE_IDLE, TargetTemps
-from custom_components.thermalaccountant.control import mpc_controller as mc
-from custom_components.thermalaccountant.control.analytics_simulator import _simulate_mpc
-from custom_components.thermalaccountant.control.mpc_controller import MPCController
+from custom_components.thermalaccountant.control import rhc_controller as mc
+from custom_components.thermalaccountant.control.analytics_simulator import _simulate_rhc
 from custom_components.thermalaccountant.control.residual_heat import compute_residual_heat
+from custom_components.thermalaccountant.control.rhc_controller import RHCController
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
 from .conftest import build_hass, make_room
@@ -65,7 +65,7 @@ def _closed_loop(
     heating_blocks = round(elapsed_minutes / 5.0) if was_heating and elapsed_minutes is not None else 0
     since_stop = 0.0
     for _ in range(STEPS):
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=manager,
@@ -80,7 +80,7 @@ def _closed_loop(
             heat_run=((clock["now"] - on_since) / 60.0, 1.0) if prev == MODE_HEATING and on_since is not None else None,
         )
         monkeypatch.setattr(ctrl, "_build_solar_series", lambda n: [0.0] * n)
-        mode, pf = ctrl._evaluate_mpc(T, targets)
+        mode, pf = ctrl._evaluate_rhc(T, targets)
         Q = pf * model.Q_heat if mode == MODE_HEATING else -(pf * model.Q_cool) if mode == MODE_COOLING else 0.0
         T = max(5.0, min(40.0, model.predict(T, outdoor, Q, 5.0, q_residual=q_residual if Q == 0.0 else 0.0)))
         temps.append(round(T, 2))
@@ -118,7 +118,7 @@ def _prediction(
     # Long enough that the controller's horizon never runs past the forecast
     n = STEPS + 400
     forecast = [{"target_temp": targets.heat, "heat_target": targets.heat, "cool_target": targets.cool}] * n
-    return _simulate_mpc(
+    return _simulate_rhc(
         model,
         forecast,
         [outdoor] * n,
@@ -261,7 +261,7 @@ def test_prediction_without_the_controller_rules_would_differ(monkeypatch):
     room = make_room(climate_mode="heat_only")
     real = _closed_loop(monkeypatch, TRV, room, T0=20.95, targets=TargetTemps(heat=21.0, cool=24.0), outdoor=5.0)
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.analytics_simulator.decide_mpc_action",
+        "custom_components.thermalaccountant.control.analytics_simulator.decide_rhc_action",
         lambda action, pf, *a, **kw: (action, pf),
     )
     bare = _prediction(TRV, room, T0=20.95, targets=TargetTemps(heat=21.0, cool=24.0), outdoor=5.0)

@@ -30,7 +30,7 @@ this codebase.
   per-room schedule enable; consent band, swing, min price gap with the
   shipped defaults (comfort 21, swing 3, band 17–28 → relax 18 / store
   24); priority invariants (override, vacation, mold, windows).
-- **Price-weighted planning** (MPC energy-term weighting, toggle in
+- **Price-weighted planning** (RHC energy-term weighting, toggle in
   Fine-tune).
 - **Tariff rules**: full grammar walk-through, in-progress anchor
   semantics ("Peak · starts" fires while peak holds), shared rules

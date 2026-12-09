@@ -1,4 +1,4 @@
-"""Proportional setpoint dwell: a recomputed setpoint waits one MPC block (#317)."""
+"""Proportional setpoint dwell: a recomputed setpoint waits one RHC block (#317)."""
 
 from __future__ import annotations
 
@@ -12,14 +12,14 @@ from custom_components.thermalaccountant.const import (
     PROPORTIONAL_SETPOINT_DWELL_SECONDS,
     TargetTemps,
 )
-from custom_components.thermalaccountant.control import mpc_controller
-from custom_components.thermalaccountant.control.mpc_controller import MPCController
+from custom_components.thermalaccountant.control import rhc_controller
+from custom_components.thermalaccountant.control.rhc_controller import RHCController
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 
 from .conftest import build_hass, make_room
 
 TRV = "climate.living_trv"
-_NOW = "custom_components.thermalaccountant.control.mpc_controller._now"
+_NOW = "custom_components.thermalaccountant.control.rhc_controller._now"
 
 
 def _device(hass, state="heat", setpoint=None):
@@ -46,7 +46,7 @@ def _device(hass, state="heat", setpoint=None):
 
 
 def _ctrl(hass, **settings):
-    return MPCController(
+    return RHCController(
         hass,
         make_room(),
         model_manager=RoomModelManager(),
@@ -151,7 +151,7 @@ async def test_idle_low_setpoint_in_between_drops_the_record():
     _device(hass, state="off")
     room = make_room()
     room["devices"][0]["idle_action"] = "low"
-    ctrl = MPCController(hass, room, model_manager=RoomModelManager(), outdoor_temp=0.0, has_external_sensor=True)
+    ctrl = RHCController(hass, room, model_manager=RoomModelManager(), outdoor_temp=0.0, has_external_sensor=True)
     clock = {"t": 1000.0}
     with patch(_NOW, side_effect=lambda: clock["t"]):
         await _heat(hass, ctrl, 0.25)
@@ -202,7 +202,7 @@ async def test_non_proportional_sends_are_not_delayed():
         await _heat(hass, ctrl, 0.25)
         clock["t"] += 30
         result = await ctrl._call("set_temperature", {"entity_id": TRV, "temperature": 25.0, "hvac_mode": "heat"})
-    assert result == mpc_controller._CALL_SENT
+    assert result == rhc_controller._CALL_SENT
     assert _setpoints(hass) == [22.0, 25.0]
 
 
@@ -214,8 +214,8 @@ async def test_dwell_skip_leaves_the_hold_reference_alone():
     clock = {"t": 1000.0}
     with patch(_NOW, side_effect=lambda: clock["t"]):
         await _heat(hass, ctrl, 0.25)
-        assert mpc_controller._active_targets[TRV] == (19.5, None)
-        mpc_controller._active_targets[TRV] = (18.0, None)
+        assert rhc_controller._active_targets[TRV] == (19.5, None)
+        rhc_controller._active_targets[TRV] = (18.0, None)
         clock["t"] += 30
         result = await ctrl._call(
             "set_temperature",
@@ -223,8 +223,8 @@ async def test_dwell_skip_leaves_the_hold_reference_alone():
             temp_intent="heat",
             deadband=0.0,
         )
-    assert result == mpc_controller._CALL_SKIPPED
-    assert mpc_controller._active_targets[TRV] == (18.0, None)
+    assert result == rhc_controller._CALL_SKIPPED
+    assert rhc_controller._active_targets[TRV] == (18.0, None)
 
 
 @pytest.mark.asyncio
@@ -499,9 +499,9 @@ async def test_a_failed_reassert_is_not_repeated_every_cycle():
 
 def test_a_range_send_records_only_the_side_thermalaccountant_computed():
     data = {"target_temp_low": 30.0, "target_temp_high": 31.5}
-    assert mpc_controller._controlled_setpoints(data, "heat") == {"target_temp_low": 30.0}
-    assert mpc_controller._controlled_setpoints(data, "cool") == {"target_temp_high": 31.5}
-    assert mpc_controller._controlled_setpoints({"temperature": 22.0}, "heat") == {"temperature": 22.0}
+    assert rhc_controller._controlled_setpoints(data, "heat") == {"target_temp_low": 30.0}
+    assert rhc_controller._controlled_setpoints(data, "cool") == {"target_temp_high": 31.5}
+    assert rhc_controller._controlled_setpoints({"temperature": 22.0}, "heat") == {"temperature": 22.0}
 
 
 @pytest.mark.asyncio
@@ -530,7 +530,7 @@ async def test_a_value_shown_at_once_is_not_checked_before_the_report_time():
     clock = {"t": 1000.0}
     with patch(_NOW, side_effect=lambda: clock["t"]):
         await _heat(hass, ctrl, 1.0)
-        clock["t"] += mpc_controller.PROPORTIONAL_SETPOINT_REPORT_SECONDS - 1
+        clock["t"] += rhc_controller.PROPORTIONAL_SETPOINT_REPORT_SECONDS - 1
         await _heat(hass, ctrl, 1.0)
         assert len(_setpoints(hass)) == 1
         clock["t"] += 1

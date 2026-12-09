@@ -8,7 +8,7 @@ the integration: HACS ships only `custom_components/thermalaccountant`.
   ThermalAccountant code of the checkout you call `sim` from. A virtual clock is installed before
   HA is imported, so the same instance can run in **turbo** (jump to the next timer
   whenever the event loop is idle), **scaled** (time-lapse, 1 = real time) or **paused**.
-  14 simulated days of a 4-room flat with MPC take about 3 minutes.
+  14 simulated days of a 4-room flat with RHC take about 3 minutes.
 - **A house, not mocks.** `simhome` (a custom integration) exposes climate devices,
   sensors, windows, covers, weather with forecasts and people's phones. Behind it runs a
   two-node thermal model per room (air + building mass, radiator water / screed slab as

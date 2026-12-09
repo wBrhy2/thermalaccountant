@@ -6,7 +6,7 @@ to activate based on temperature gap (delta-T) and outdoor temperature.
 
 Roles are fixed: thermostats are always primary, ACs are always secondary.
 
-The orchestrator sits between the MPC optimizer output (abstract mode + power_fraction)
+The orchestrator sits between the RHC optimizer output (abstract mode + power_fraction)
 and the device command layer (async_apply). It does NOT modify the thermal model or
 optimizer. It only filters and distributes the power decision across devices.
 """
@@ -171,7 +171,7 @@ def evaluate_heat_sources(
     # continuation and holding power keep a run's single source (parking it switched the
     # AC every cycle around the target), and a run starting there (UFH drift bypass on a
     # predicted dip) gets the preferred source, whose rules the controller applied
-    # (MPCController._resolve_run_system); `none` showed heating while nothing ran.
+    # (RHCController._resolve_run_system); `none` showed heating while nothing ran.
     if delta_t <= 0 and previous_active_sources in ("primary", "secondary"):
         active = previous_active_sources
     elif delta_t <= 0 and previous_active_sources != "both":

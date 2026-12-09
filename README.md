@@ -5,7 +5,7 @@
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wBrhy2&repository=thermalaccountant&category=integration)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.5%2B-blue.svg)](https://www.home-assistant.io/)
 
-Current work in progress: MPC renameand sophisitcation with internal heat transfers, time of use + quadratic gains and losses, more flexible dynamic power pricing accounting. Exploring possibility of changing to a joule model that tracks energy in and out rather than simple temp tracking.
+Current work in progress: RHC rename and sophistication with internal heat transfers, time of use + quadratic gains and losses, more flexible dynamic power pricing accounting. Exploring possibility of changing to a joule model that tracks energy in and out rather than simple temp tracking.
 
 This fork is maintained separately from the original RoomMind project. My focus is multiple energy sources and energy cost optimization. The fork occurred at v2.0. Integrating my energy management entities created too many changes in the original program, and the pull to bring them in was far too sweeping and broke his progress. Without knowing the original creator's plans, I can't account for them, so I maintain my own version here.
 
@@ -19,6 +19,7 @@ Below: what this fork added and changed, then a trimmed summary of the core engi
 
 ### Temperature sources
 
+- **Improved temperature modelling** - The thermal prediction model is being rebuilt as a hierarchical multizone model with within and between variance accounting. This lets it account for the polynomial nature of energy distribution, as well as the spread of hot air between rooms, which is faster than heat loss to the outside. External terms are taken into account with more granularity too, such as the heat pump capacity falloff at low outdoor temperatures.
 - **Multi-source temperature, no special cases** - Rooms rank temperature sources in trust order (sensors, `input_number` helpers and the devices' own sensors alike). The first that reported within the staleness window is the room's truth. A quiet-but-agreeing higher-priority source stays in charge, because a change-only sensor in a stable room is silent, not dead.
 - **Unit sensors are full citizens** - The original project treats an AC's own thermistor as a last-resort reading that must never steer. That premise is stripped: rank a climate device like any sensor. Its `current_temperature` is corrected by the learned head offset (per run mode) and can be the truth. Until the offset is learned it still steers comfort, but it does not teach the thermal model, and the offset learner never calibrates a unit against itself. A room with no extra hardware is fully controllable.
 - **Device-real freshness** - A `last_seen` attribute (Zigbee2MQTT, epoch or ISO) outranks Home Assistant's bus stamps: a retained replay re-dates an old measurement, but it is still the device's clock that decides staleness. Every ranked source shows "reported X ago" in the room's sensor settings.
@@ -37,7 +38,7 @@ Below: what this fork added and changed, then a trimmed summary of the core engi
 - **Timing from observed transitions and announced prices** - Tariff periods are never assumed: rules open when a tier sensor reports a period, survive flips until their own clock, and the optimizer trades only against the prices the source actually provides (the current rate plus the announced next one).
 - **TOU replaces the simple price shift** - When Time-of-Use is enabled, the per-room electricity price shift is cleared and no longer applied. Only the TOU store layer moves the target. Without that rule the two mechanisms stack.
 - **Sensor-driven energy tiers** - Treats generator, solar production, or export credit sensors as tariff tiers. Includes an energy tier editor in settings.
-- **MPC price weighting** - Weights the MPC's energy cost in cost-weighted kWh: every block is priced by its real cost when a forecast or a rate window supplies one, so a price that moves hour to hour inside a single tier moves the plan too, not only tier changes.
+- **RHC price weighting** - Weights the RHC's energy cost in cost-weighted kWh: every block is priced by its real cost when a forecast or a rate window supplies one, so a price that moves hour to hour inside a single tier moves the plan too, not only tier changes.
 - **Missing costs inherit an average** - A tier without an observed price borrows the average of the other electricity tiers. A source without a typed cost borrows the average of all known costs. Until any cost is entered or mapped, the tariff tiers carry the weighting. A typed `0` or a negative feed-in credit is a real price, never a missing one.
 - **Free energy stays bounded** - A free or credited source maps to a clamped floor and cap: strongly favored for pre-conditioning, but never a zero cost the optimizer chases without limit, and never a yardstick that makes every paid tier look like an expensive arbitrage run.
 - **Tariff sensors and dashboard controls** - Exposes tariff status as sensors. Shows tariff level and price controls in room cards and the dashboard.
@@ -47,10 +48,13 @@ Details: [Time-of-Use Guide](docs/tou-preconditioning.md).
 
 ### Control while learning, overrides and modes
 
-- **Prior MPC while learning** - Rooms with a compressor plan on conservative stand-in values (clamped power, setpoints kept near the target, an assumed heater size when the room sets none) from the first cycle, instead of the on/off fallback other uncalibrated rooms get.
+- **Self-Learning RHC** - The per-room thermal model (Extended Kalman Filter) RoomMind built, renamed from MPC to RHC (receding-horizon control) in v3.1: it learns heat loss, heating/cooling power and solar response, then plans ahead. Being extended into a hierarchical multizone model with interior boundaries. See [How It Works](#how-it-works).
+- **Interior boundaries** - Per room, optional: declare an opening (a doorless connection, kitchen to dining, a hallway) or a door (tracked with its open/closed sensor) toward another room or toward a hallway zone (no devices, no sensors, estimated from its boundaries). Heat leaking indoors then counts separately from the loss to outdoors: at `Settings -> Model complexity` level **Structure** the model learns a conductance adjustment per connection (each starts at your declared W/K), below it behavior is unchanged. The zone graph tracks the declarations, door states and hallway temperatures (room page -> Interior boundaries; hallways are created there).
+- **Prior RHC while learning** - Rooms with a compressor plan on conservative stand-in values (clamped power, setpoints kept near the target, an assumed heater size when the room sets none) from the first cycle, instead of the on/off fallback other uncalibrated rooms get.
 - **Override until the next schedule change** - A temporary temperature (comfort, eco or custom) can hold until the next schedule block instead of a fixed time, from the panel and the dashboard card alike.
 - **Parked room modes** - A room can sit in Fan only, Dry or Device auto through ThermalAccountant: the ACs hold that mode, heating and cooling pause, and the mode stays chosen while `Off` parks the same way. `climate.turn_on` or setting a temperature later resumes the mode held before.
-- **Model complexity levels** - Settings choose how many channels the thermal model learns: Core (losses and heater rates), Standard (plus sun, occupancy, AC air lag), Full (plus ancillary heat). Every level trains on every observation, so switching keeps all learned data and flips back without a relearn. The simplest model that predicts within tolerance of the best fit serves. The settings page shows each room's ladder with structure, one-step error, explained share (R²) and sample counts per level, and rooms can set their own ceiling.
+- **Ancillary Heat Sources** - Per room, optional: devices that warm a room without being its heating (oven, water heater, dryer), read from a power sensor, an on/off state, or a kWh counter as a live duty fraction of declared wattage. The model learns what a full load adds. The valve, the pre-heating and the RHC plan subtract it while the device runs, and idle sources count for nothing. Rooms with two to four sources train a per-device model alongside the aggregate one, and the better fit controls.
+- **Model complexity levels** - Settings choose how many channels the thermal model learns: Core (losses and heater rates), Standard (plus sun, occupancy, AC air lag), Full (plus ancillary heat), Structure (plus interior boundary conductances). Every level trains on every observation, so switching keeps all learned data and flips back without a relearn. The simplest model that predicts within tolerance of the best fit serves. The settings page shows each room's ladder with structure, one-step error, explained share (R²) and sample counts per level, and rooms can set their own ceiling.
 
 ## Features inherited from the original RoomMind
 
@@ -58,7 +62,6 @@ The core climate engine this fork builds on, from RoomMind by SnazzyBean. The be
 
 Control engine:
 
-- **Self-Learning MPC** - Per-room thermal model (Extended Kalman Filter) learns heat loss, heating/cooling power and solar response, then plans ahead. See [How It Works](#how-it-works).
 - **Proportional Valve Control** - TRVs receive calculated setpoints instead of on/off, so temperature curves land with less overshoot.
 - **Heat Source Orchestration** - Rooms with both TRVs and ACs route heating demand to the most efficient device, by temperature gap and outdoor conditions.
 - **Separate Heat/Cool Targets** - Independent comfort and eco temperatures for heating and cooling in auto mode.
@@ -68,7 +71,6 @@ Control engine:
 - **Fan-only & Setback Idle Modes** - ACs and heat pumps idle in fan-only or setback instead of off. Setback can switch the device off after a long pause with no demand ahead.
 - **Coil Drying** - After cooling the fan keeps blowing so the evaporator dries. A global setting with per-device overrides, for AC and heat-pump devices only.
 - **Valve Protection** - Idle TRV valves cycle periodically against seizing and calcification.
-- **Ancillary Heat Sources** - Per room, optional: devices that warm a room without being its heating (oven, water heater, dryer), read from a power sensor, an on/off state, or a kWh counter as a live duty fraction of declared wattage. The model learns what a full load adds. The valve, the pre-heating and the MPC plan subtract it while the device runs, and idle sources count for nothing. Rooms with two to four sources train a per-device model alongside the aggregate one, and the better fit controls.
 
 Schedules, presence, and overrides:
 
@@ -156,15 +158,15 @@ Full control needs at least one ranked temperature source.
 | **When** | A ranked temperature source exists (sensor or unit's own) | No source ranked at all |
 | **How** | ThermalAccountant decides heating/cooling/idle | Device self-regulates |
 | **Setpoints** | Proportional boost (e.g. 28°C to force heating at 80% power) | Exact target sent to device |
-| **Thermal model** | EKF learns room behavior, MPC optimizes | No learning, no optimization |
+| **Thermal model** | EKF learns room behavior, RHC optimizes | No learning, no optimization |
 
-In **Full Control**, setpoints come from the MPC power plan: instead of sending 22°C to a TRV or AC it may send 28°C so the device heats at full capacity. This covers devices whose internal sensors or built-in deadbands keep them from turning on. Each room shows its current mode ("Full Control" or "Managed") in the detail view.
+In **Full Control**, setpoints come from the RHC power plan: instead of sending 22°C to a TRV or AC it may send 28°C so the device heats at full capacity. This covers devices whose internal sensors or built-in deadbands keep them from turning on. Each room shows its current mode ("Full Control" or "Managed") in the detail view.
 
-### MPC Climate Control
+### RHC Climate Control
 
-The Extended Kalman Filter observes temperature changes and learns each room's heat loss rate, heating/cooling power, and solar responsiveness. Once calibrated (prediction accuracy < 0.5 C), the MPC optimizer plans ahead and calculates proportional power for smoother control. Until calibrated, control falls back to on/off with hysteresis.
+The Extended Kalman Filter observes temperature changes and learns each room's heat loss rate, heating/cooling power, and solar responsiveness. Once calibrated (prediction accuracy < 0.5 C), the RHC optimizer plans ahead and calculates proportional power for smoother control. Until calibrated, control falls back to on/off with hysteresis.
 
-`Settings -> Control -> Control Mode` decides whether MPC is used at all. **Intelligent (MPC)** is the default. **Simple** keeps every room on the on/off control with hysteresis. The thermal model still learns in the background and feeds the analytics prediction, but it never makes heating or cooling decisions. Automatic blinds then shade from a simpler solar estimate instead of the MPC forecast.
+`Settings -> Control -> Control Mode` decides whether RHC is used at all. **Intelligent (RHC)** is the default. **Simple** keeps every room on the on/off control with hysteresis. The thermal model still learns in the background and feeds the analytics prediction, but it never makes heating or cooling decisions. Automatic blinds then shade from a simpler solar estimate instead of the RHC forecast.
 
 For a more detailed explanation of the price participation switches and limits, device types, setpoint modes, idle behavior, and smart source selection, see the [Control and Device Guide](docs/control-and-devices.md).
 
@@ -208,7 +210,7 @@ A wall display or a thermostat ThermalAccountant does not control can be linked 
 
 ## Troubleshooting
 
-**MPC shows "learning" for a long time** - Calibration needs ~60 idle and ~20 active observations, which can take a few days for rooms that heat rarely. Check progress in the Analytics tab.
+**RHC shows "learning" for a long time** - Calibration needs ~60 idle and ~20 active observations, which can take a few days for rooms that heat rarely. Check progress in the Analytics tab.
 
 **Room not heating/cooling when expected** - Check outdoor gating thresholds in Settings > Control. Default: no cooling below 16 C, no heating above 22 C. An active manual override ignores these limits.
 

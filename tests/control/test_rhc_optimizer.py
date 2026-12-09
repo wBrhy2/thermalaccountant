@@ -1,4 +1,4 @@
-"""Tests for the MPC optimizer: MPCOptimizer, MPCPlan."""
+"""Tests for the RHC optimizer: RHCOptimizer, RHCPlan."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ import math
 import pytest
 
 from custom_components.thermalaccountant.const import MIN_POWER_FRACTION, MODE_COOLING, MODE_HEATING
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer, MPCPlan
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer, RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RCModel
 
 
 def test_optimizer_idle_at_target():
     """When at target with no heat loss, plan should be all idle."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     # Outdoor == room temp → no heat loss → idle is cheapest
     plan = opt.optimize(
         T_room=21.0,
@@ -28,7 +28,7 @@ def test_optimizer_idle_at_target():
 def test_optimizer_heats_when_cold():
     """When below target, plan should start heating."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=17.0,
         T_outdoor_series=[5.0] * 24,
@@ -42,7 +42,7 @@ def test_optimizer_cools_when_hot():
     """When above target, plan should start cooling."""
     # Use moderate Q_cool so one block doesn't overshoot wildly
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=200.0)
-    opt = MPCOptimizer(model, can_heat=False, can_cool=True)
+    opt = RHCOptimizer(model, can_heat=False, can_cool=True)
     plan = opt.optimize(
         T_room=27.0,
         T_outdoor_series=[30.0] * 24,
@@ -56,7 +56,7 @@ def test_optimizer_preheats():
     """Should start heating BEFORE target time to reach temp on time."""
     # Large thermal mass so pre-heating actually raises temperature that persists
     model = RCModel(C=200.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     # Target is eco (17°C) for first 6 blocks, then comfort (21°C)
     targets = [17.0] * 6 + [21.0] * 18
     plan = opt.optimize(
@@ -74,7 +74,7 @@ def test_optimizer_stops_near_target():
     """Should not overshoot far past target; proportional power keeps temp controlled."""
     # Realistic thermal mass: time constant = C/U = 200/50 = 4 hours
     model = RCModel(C=200.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=18.0,
         T_outdoor_series=[5.0] * 72,
@@ -92,7 +92,7 @@ def test_optimizer_stops_near_target():
 def test_optimizer_min_run_time():
     """Should not create runs shorter than min_run_blocks."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model, min_run_blocks=2)
+    opt = RHCOptimizer(model, min_run_blocks=2)
     plan = opt.optimize(
         T_room=20.5,
         T_outdoor_series=[5.0] * 12,
@@ -115,7 +115,7 @@ def test_optimizer_min_run_time():
 def test_optimizer_outdoor_gating():
     """Cooling blocked when outdoor below threshold."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model, can_heat=False, can_cool=True, outdoor_cooling_min=16.0)
+    opt = RHCOptimizer(model, can_heat=False, can_cool=True, outdoor_cooling_min=16.0)
     plan = opt.optimize(
         T_room=25.0,
         T_outdoor_series=[10.0] * 12,  # below 16°C
@@ -128,7 +128,7 @@ def test_optimizer_outdoor_gating():
 def test_optimizer_outdoor_gating_bypassed_by_override():
     """Cooling allowed when outdoor below threshold but override active."""
     model = RCModel(C=1.0, U=0.1, Q_heat=5.0, Q_cool=5.0)
-    opt = MPCOptimizer(model, can_heat=False, can_cool=True, outdoor_cooling_min=16.0, override_active=True)
+    opt = RHCOptimizer(model, can_heat=False, can_cool=True, outdoor_cooling_min=16.0, override_active=True)
     plan = opt.optimize(
         T_room=25.0,
         T_outdoor_series=[10.0] * 12,
@@ -139,8 +139,8 @@ def test_optimizer_outdoor_gating_bypassed_by_override():
 
 
 def test_plan_get_current_action():
-    """MPCPlan returns correct action for current time."""
-    plan = MPCPlan(
+    """RHCPlan returns correct action for current time."""
+    plan = RHCPlan(
         actions=["heating", "heating", "idle", "idle"],
         temperatures=[18.0, 19.0, 20.5, 21.0, 21.0],
         dt_minutes=5,
@@ -150,7 +150,7 @@ def test_plan_get_current_action():
 
 def test_plan_empty():
     """Empty plan returns idle."""
-    plan = MPCPlan(actions=[], temperatures=[20.0], dt_minutes=5)
+    plan = RHCPlan(actions=[], temperatures=[20.0], dt_minutes=5)
     assert plan.get_current_action() == "idle"
 
 
@@ -162,7 +162,7 @@ def test_plan_empty():
 def test_compute_optimal_power_cold_room():
     """Cold room needs high power fraction."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf, mode = opt.compute_optimal_power(
         T_room=15.0,
         T_outdoor=5.0,
@@ -176,7 +176,7 @@ def test_compute_optimal_power_cold_room():
 def test_compute_optimal_power_at_target():
     """At target with matching outdoor → near-zero or idle."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf, mode = opt.compute_optimal_power(
         T_room=21.0,
         T_outdoor=21.0,
@@ -190,7 +190,7 @@ def test_compute_optimal_power_at_target():
 def test_power_fractions_in_plan():
     """Optimize returns power_fractions list matching actions length."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=17.0,
         T_outdoor_series=[5.0] * 12,
@@ -208,13 +208,13 @@ def test_power_fractions_in_plan():
 
 def test_get_current_power_fraction_fallback():
     """Empty power_fractions → backward-compatible defaults."""
-    plan_heat = MPCPlan(actions=["heating", "idle"], temperatures=[18.0, 19.0, 19.5], dt_minutes=5)
+    plan_heat = RHCPlan(actions=["heating", "idle"], temperatures=[18.0, 19.0, 19.5], dt_minutes=5)
     assert plan_heat.get_current_power_fraction() == 1.0  # active → 1.0
 
-    plan_idle = MPCPlan(actions=["idle"], temperatures=[21.0, 21.0], dt_minutes=5)
+    plan_idle = RHCPlan(actions=["idle"], temperatures=[21.0, 21.0], dt_minutes=5)
     assert plan_idle.get_current_power_fraction() == 0.0  # idle → 0.0
 
-    plan_empty = MPCPlan(actions=[], temperatures=[21.0], dt_minutes=5)
+    plan_empty = RHCPlan(actions=[], temperatures=[21.0], dt_minutes=5)
     assert plan_empty.get_current_power_fraction() == 0.0  # no actions → 0.0
 
 
@@ -223,7 +223,7 @@ def test_power_fraction_clamped():
     from custom_components.thermalaccountant.const import MIN_POWER_FRACTION
 
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=17.0,
         T_outdoor_series=[5.0] * 12,
@@ -245,7 +245,7 @@ def test_power_fraction_clamped():
 def test_optimizer_residual_reduces_heating():
     """With residual heat, optimizer should heat less or stop sooner."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     n = 12
     # Without residual
     plan_no_res = opt.optimize(
@@ -272,7 +272,7 @@ def test_optimizer_residual_reduces_heating():
 def test_compute_optimal_power_with_residual():
     """Residual heat in drift should reduce required heating power."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf_no_res, mode_no_res = opt.compute_optimal_power(
         19.5,
         10.0,
@@ -297,7 +297,7 @@ def test_compute_optimal_power_with_residual():
 def test_optimizer_min_run_blocks_from_profile():
     """min_run_blocks is respected in the plan."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model, min_run_blocks=6)  # underfloor-like
+    opt = RHCOptimizer(model, min_run_blocks=6)  # underfloor-like
     plan = opt.optimize(
         T_room=17.0,
         T_outdoor_series=[5.0] * 12,
@@ -323,7 +323,7 @@ def test_optimizer_min_run_blocks_from_profile():
 def test_optimizer_deadband_idle():
     """Inside the dead band (between heat and cool targets) should be idle."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=22.5,
         T_outdoor_series=[22.5] * 12,
@@ -337,7 +337,7 @@ def test_optimizer_deadband_idle():
 def test_optimizer_heats_below_heat_target():
     """Below heat target with dead band should heat."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=19.0,
         T_outdoor_series=[5.0] * 12,
@@ -351,7 +351,7 @@ def test_optimizer_heats_below_heat_target():
 def test_optimizer_cools_above_cool_target():
     """Above cool target with dead band should cool."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=200.0)
-    opt = MPCOptimizer(model, can_heat=False, can_cool=True)
+    opt = RHCOptimizer(model, can_heat=False, can_cool=True)
     plan = opt.optimize(
         T_room=25.0,
         T_outdoor_series=[30.0] * 12,
@@ -365,7 +365,7 @@ def test_optimizer_cools_above_cool_target():
 def test_optimizer_inverted_targets_clamped():
     """Inverted heat > cool targets should be clamped to equal."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     # heat=25 > cool=21 is inverted; after clamping cool becomes 25
     # Room at 23 < 25 → should heat
     plan = opt.optimize(
@@ -385,7 +385,7 @@ def test_optimizer_inverted_targets_clamped():
 
 def test_optimize_empty_series_returns_empty_plan():
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=21.0,
         T_outdoor_series=[],
@@ -398,7 +398,7 @@ def test_optimize_empty_series_returns_empty_plan():
 
 def test_optimize_nan_t_room_returns_empty_plan():
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     plan = opt.optimize(
         T_room=float("nan"),
         T_outdoor_series=[10.0] * 6,
@@ -410,7 +410,7 @@ def test_optimize_nan_t_room_returns_empty_plan():
 
 def test_min_run_forced_idle_when_mode_gated():
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=200.0)
-    opt = MPCOptimizer(model, can_heat=True, can_cool=True, min_run_blocks=4, outdoor_cooling_min=20.0)
+    opt = RHCOptimizer(model, can_heat=True, can_cool=True, min_run_blocks=4, outdoor_cooling_min=20.0)
     outdoor = [25.0] * 2 + [10.0] * 10
     targets_heat = [30.0] * 12
     targets_cool = [18.0] * 12
@@ -432,7 +432,7 @@ def test_min_run_forced_idle_when_mode_gated():
 
 def test_compute_optimal_power_nan_inputs():
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf, mode = opt.compute_optimal_power(float("nan"), 10.0, 21.0, 5.0)
     assert pf == 0.0
     assert mode == "idle"
@@ -443,14 +443,14 @@ def test_compute_optimal_power_nan_inputs():
 
 def test_compute_optimal_power_tiny_alpha():
     model = RCModel(C=2.0, U=0.005, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf, mode = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0)
     assert mode in ("heating", "idle")
 
 
 def test_compute_optimal_power_zero_alpha():
     model = RCModel(C=2.0, U=0.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf, mode = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0)
     assert pf == 0.0
     assert mode == "idle"
@@ -458,14 +458,14 @@ def test_compute_optimal_power_zero_alpha():
 
 def test_compute_optimal_power_solar_with_tiny_alpha():
     model = RCModel(C=2.0, U=0.005, Q_heat=1000.0, Q_cool=1500.0, Q_solar=100.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf, mode = opt.compute_optimal_power(20.0, 10.0, 21.0, 5.0, q_solar=0.8)
     assert mode in ("heating", "idle")
 
 
 def test_compute_optimal_power_residual_with_tiny_alpha():
     model = RCModel(C=2.0, U=0.005, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf_no, _ = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0, q_residual=0.0)
     pf_res, _ = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0, q_residual=0.5)
     assert pf_res <= pf_no or pf_res == pf_no
@@ -473,7 +473,7 @@ def test_compute_optimal_power_residual_with_tiny_alpha():
 
 def test_compute_optimal_power_occupancy_with_tiny_alpha():
     model = RCModel(C=2.0, U=0.005, Q_heat=1000.0, Q_cool=1500.0, Q_occupancy=200.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf_no, _ = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0, q_occupancy=0.0)
     pf_occ, _ = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0, q_occupancy=1.0)
     assert pf_occ <= pf_no or pf_occ == pf_no
@@ -481,14 +481,14 @@ def test_compute_optimal_power_occupancy_with_tiny_alpha():
 
 def test_compute_optimal_power_occupancy_with_normal_alpha():
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0, Q_occupancy=200.0)
-    opt = MPCOptimizer(model)
+    opt = RHCOptimizer(model)
     pf_no, _ = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0, q_occupancy=0.0)
     pf_occ, _ = opt.compute_optimal_power(19.0, 10.0, 21.0, 5.0, q_occupancy=1.0)
     assert pf_occ <= pf_no
 
 
 def test_get_current_power_fraction_with_fractions():
-    plan = MPCPlan(
+    plan = RHCPlan(
         actions=["heating", "idle"],
         temperatures=[18.0, 19.0, 19.5],
         dt_minutes=5,
@@ -499,7 +499,7 @@ def test_get_current_power_fraction_with_fractions():
 
 def test_min_run_forced_idle_outdoor_gate_mid_run():
     model = RCModel(C=200.0, U=50.0, Q_heat=1000.0, Q_cool=200.0)
-    opt = MPCOptimizer(
+    opt = RHCOptimizer(
         model,
         can_heat=False,
         can_cool=True,
@@ -538,7 +538,7 @@ def _ufh_optimizer(**overrides):
         "heating_system_type": "underfloor",
     }
     defaults.update(overrides)
-    return MPCOptimizer(model=model, **defaults)
+    return RHCOptimizer(model=model, **defaults)
 
 
 def test_ufh_proactive_preheat_at_target():
@@ -573,7 +573,7 @@ def test_ufh_afterglow_visible_in_cost():
         "dt_minutes": 5.0,
     }
 
-    opt_ufh = MPCOptimizer(
+    opt_ufh = RHCOptimizer(
         model=model,
         can_cool=False,
         w_comfort=7.0,
@@ -581,7 +581,7 @@ def test_ufh_afterglow_visible_in_cost():
         min_run_blocks=6,
         heating_system_type="underfloor",
     )
-    opt_empty = MPCOptimizer(
+    opt_empty = RHCOptimizer(
         model=model,
         can_cool=False,
         w_comfort=7.0,
@@ -611,8 +611,8 @@ def test_radiator_plan_matches_empty_plan():
         "heat_target_series": [21.0] * 12,
         "dt_minutes": 5,
     }
-    plan_rad = MPCOptimizer(model=model, heating_system_type="radiator").optimize(**kwargs)
-    plan_empty = MPCOptimizer(model=model, heating_system_type="").optimize(**kwargs)
+    plan_rad = RHCOptimizer(model=model, heating_system_type="radiator").optimize(**kwargs)
+    plan_empty = RHCOptimizer(model=model, heating_system_type="").optimize(**kwargs)
     assert plan_rad.actions == plan_empty.actions
     assert plan_rad.temperatures == plan_empty.temperatures
     assert plan_rad.power_fractions == plan_empty.power_fractions
@@ -621,7 +621,7 @@ def test_radiator_plan_matches_empty_plan():
 def test_unknown_system_no_regression():
     """Empty heating_system_type keeps base lookahead and synthesis off."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    opt = MPCOptimizer(model=model, heating_system_type="")
+    opt = RHCOptimizer(model=model, heating_system_type="")
     plan = opt.optimize(
         T_room=19.5,
         T_outdoor_series=[5.0] * 12,
@@ -689,7 +689,7 @@ def test_lookahead_blocks_attribute_exposed():
         ("underfloor", True, 6, 6),  # hybrid UFH+AC keeps base lookahead
     ]
     for hst, can_cool, mrb, exp_blocks in cases:
-        opt = MPCOptimizer(
+        opt = RHCOptimizer(
             model=model,
             can_cool=can_cool,
             min_run_blocks=mrb,
@@ -718,7 +718,7 @@ def test_hybrid_ufh_ac_cooling_balance_preserved():
     }
     # Hybrid: UFH TRV + AC cooling. With the fix gated on not can_cool, the
     # UFH profile must NOT extend the lookahead — cooling stays at base=6.
-    plan_hybrid = MPCOptimizer(
+    plan_hybrid = RHCOptimizer(
         model=model,
         can_heat=True,
         can_cool=True,
@@ -726,7 +726,7 @@ def test_hybrid_ufh_ac_cooling_balance_preserved():
         heating_system_type="underfloor",
     ).optimize(**kwargs)
     # Reference: same room without UFH profile — the baseline cooling plan.
-    plan_baseline = MPCOptimizer(
+    plan_baseline = RHCOptimizer(
         model=model,
         can_heat=True,
         can_cool=True,
@@ -747,7 +747,7 @@ def test_hybrid_ufh_ac_cooling_balance_preserved():
 def test_approach_rate_one_matches_legacy_deadbeat_formula():
     """approach_rate=1.0 must reproduce the original one-block formula exactly."""
     model = RCModel(C=1.0, U=0.3, Q_heat=4.0, Q_cool=6.0)
-    opt = MPCOptimizer(model=model, approach_rate=1.0)
+    opt = RHCOptimizer(model=model, approach_rate=1.0)
     T_room, T_out, target, dt = 19.0, 5.0, 21.0, 5.0
     pf, mode = opt.compute_optimal_power(T_room, T_out, target, dt)
 
@@ -767,8 +767,8 @@ def test_approach_rate_below_one_widens_heating_band():
     """Gentler approach_rate lowers pf for the same gap (less saturation)."""
     model = RCModel(C=1.0, U=0.3, Q_heat=20.0, Q_cool=6.0)
     args = (19.0, 5.0, 21.0, 5.0)
-    pf_full, _ = MPCOptimizer(model=model, approach_rate=1.0).compute_optimal_power(*args)
-    pf_gentle, _ = MPCOptimizer(model=model, approach_rate=0.3).compute_optimal_power(*args)
+    pf_full, _ = RHCOptimizer(model=model, approach_rate=1.0).compute_optimal_power(*args)
+    pf_gentle, _ = RHCOptimizer(model=model, approach_rate=0.3).compute_optimal_power(*args)
     assert pf_full == 1.0
     assert pf_gentle < pf_full
     assert pf_gentle >= MIN_POWER_FRACTION
@@ -778,8 +778,8 @@ def test_holding_power_independent_of_approach_rate():
     """At target, only holding power is needed; approach_rate must not change it."""
     model = RCModel(C=1.0, U=0.3, Q_heat=20.0, Q_cool=6.0)
     args = (21.0, 5.0, 21.0, 5.0)
-    pf_full, _ = MPCOptimizer(model=model, approach_rate=1.0).compute_optimal_power(*args)
-    pf_gentle, _ = MPCOptimizer(model=model, approach_rate=0.2).compute_optimal_power(*args)
+    pf_full, _ = RHCOptimizer(model=model, approach_rate=1.0).compute_optimal_power(*args)
+    pf_gentle, _ = RHCOptimizer(model=model, approach_rate=0.2).compute_optimal_power(*args)
     assert pf_full == pytest.approx(pf_gentle)
 
 
@@ -787,8 +787,8 @@ def test_approach_rate_widens_cooling_band_symmetrically():
     """Cooling path is gentled the same way as heating."""
     model = RCModel(C=1.0, U=0.3, Q_heat=4.0, Q_cool=20.0)
     args = (26.0, 30.0, 23.0, 5.0)
-    pf_full, m1 = MPCOptimizer(model=model, approach_rate=1.0).compute_optimal_power(*args)
-    pf_gentle, m2 = MPCOptimizer(model=model, approach_rate=0.3).compute_optimal_power(*args)
+    pf_full, m1 = RHCOptimizer(model=model, approach_rate=1.0).compute_optimal_power(*args)
+    pf_gentle, m2 = RHCOptimizer(model=model, approach_rate=0.3).compute_optimal_power(*args)
     assert m1 == MODE_COOLING and m2 == MODE_COOLING
     assert pf_gentle < pf_full
     assert pf_gentle >= MIN_POWER_FRACTION
@@ -818,17 +818,17 @@ def test_cooling_runs_use_their_own_min_run():
         "heat_target_series": [21.0] * 24,
         "cool_target_series": [24.0] * 24,
     }
-    ufh_only = MPCOptimizer(model, **kwargs).optimize(T_room=25.5, dt_minutes=5, **series)
-    split = MPCOptimizer(model, cool_min_run_blocks=2, **kwargs).optimize(T_room=25.5, dt_minutes=5, **series)
+    ufh_only = RHCOptimizer(model, **kwargs).optimize(T_room=25.5, dt_minutes=5, **series)
+    split = RHCOptimizer(model, cool_min_run_blocks=2, **kwargs).optimize(T_room=25.5, dt_minutes=5, **series)
     assert _first_run_length(ufh_only.actions, MODE_COOLING) >= 6
     assert 2 <= _first_run_length(split.actions, MODE_COOLING) < 6
 
 
 def test_candidates_are_judged_over_their_own_min_run():
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    split = MPCOptimizer(model, min_run_blocks=6, cool_min_run_blocks=2)
-    ac_only = MPCOptimizer(model, min_run_blocks=2)
-    ufh = MPCOptimizer(model, min_run_blocks=6)
+    split = RHCOptimizer(model, min_run_blocks=6, cool_min_run_blocks=2)
+    ac_only = RHCOptimizer(model, min_run_blocks=2)
+    ufh = RHCOptimizer(model, min_run_blocks=6)
     for opt in (split, ac_only, ufh):
         opt._lookahead_blocks = 6
     cool_args = (MODE_COOLING, 25.0, 30.0, 21.0, 24.0, [30.0] * 12, [21.0] * 12, [24.0] * 12, 5.0)
@@ -839,17 +839,17 @@ def test_candidates_are_judged_over_their_own_min_run():
 
 
 def test_cooling_min_run_defaults_to_the_heating_one():
-    opt = MPCOptimizer(RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0), min_run_blocks=4)
+    opt = RHCOptimizer(RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0), min_run_blocks=4)
     assert opt._min_run_for(MODE_COOLING) == 4
     assert opt._min_run_for(MODE_HEATING) == 4
-    assert MPCOptimizer(opt.model, min_run_blocks=4, cool_min_run_blocks=2)._min_run_for(MODE_COOLING) == 2
+    assert RHCOptimizer(opt.model, min_run_blocks=4, cool_min_run_blocks=2)._min_run_for(MODE_COOLING) == 2
 
 
 def test_forced_min_run_continuation_plans_gentle_power():
     """Past the target inside the min run the plan uses gentle power like the controller,
     not full power: that predicted the room 1-3 K below the cool target (phantom undercooling)."""
     model = RCModel(C=1.0, U=0.5, Q_heat=6.0, Q_cool=6.0)
-    plan = MPCOptimizer(model, can_heat=False, can_cool=True, min_run_blocks=6).optimize(
+    plan = RHCOptimizer(model, can_heat=False, can_cool=True, min_run_blocks=6).optimize(
         T_room=25.5,
         T_outdoor_series=[20.0] * 24,
         heat_target_series=[21.0] * 24,
@@ -882,10 +882,10 @@ def test_ufh_room_with_a_split_learned_rate_still_heats_far_below_target():
         "cool_target_series": [24.0] * 30,
         "dt_minutes": 5,
     }
-    mixed = MPCOptimizer(model, fast_heater_shares_model=True, **kwargs).optimize(**series)
+    mixed = RHCOptimizer(model, fast_heater_shares_model=True, **kwargs).optimize(**series)
     assert mixed.actions[0] == MODE_HEATING
     # a pure UFH room keeps the full-power run judgement (rate learned from the screed)
-    pure = MPCOptimizer(model, **kwargs).optimize(**series)
+    pure = RHCOptimizer(model, **kwargs).optimize(**series)
     assert pure.actions[0] == "idle"
 
 
@@ -894,10 +894,10 @@ def test_ufh_room_with_a_split_learned_rate_still_heats_far_below_target():
 # ---------------------------------------------------------------------------
 
 
-def _near_target_cooling_plan(w_comfort: float, w_energy: float) -> MPCPlan:
+def _near_target_cooling_plan(w_comfort: float, w_energy: float) -> RHCPlan:
     """Plan for a room 0.1 K above a 24 °C cool target, 30 °C outside."""
     model = RCModel(C=1.0, U=0.0139, Q_heat=9.1, Q_cool=3.64)
-    opt = MPCOptimizer(model, can_heat=False, can_cool=True, w_comfort=w_comfort, w_energy=w_energy)
+    opt = RHCOptimizer(model, can_heat=False, can_cool=True, w_comfort=w_comfort, w_energy=w_energy)
     return opt.optimize(
         T_room=24.1,
         T_outdoor_series=[30.0] * 12,
@@ -924,7 +924,7 @@ def test_efficiency_weights_cool_no_harder_than_comfort_weights():
 def test_pre_cooling_below_target_runs_at_min_power():
     """The room is 0.2 K below the cool target on a hot day: the plan starts cooling early, at the minimum fraction."""
     model = RCModel(C=1.0, U=0.15, Q_heat=9.1, Q_cool=3.64)
-    opt = MPCOptimizer(model, can_heat=True, can_cool=True)
+    opt = RHCOptimizer(model, can_heat=True, can_cool=True)
     plan = opt.optimize(
         T_room=23.8,
         T_outdoor_series=[35.0] * 24,
@@ -939,8 +939,8 @@ def test_pre_cooling_below_target_runs_at_min_power():
 def test_heating_block_does_not_use_a_cooling_fraction():
     """Pre-heating ahead of a higher heat target plans the same power whether or not the room can also cool."""
 
-    def plan(can_cool: bool) -> MPCPlan:
-        opt = MPCOptimizer(RCModel(C=1.0, U=0.05, Q_heat=3.0, Q_cool=4.0), can_cool=can_cool, min_run_blocks=2)
+    def plan(can_cool: bool) -> RHCPlan:
+        opt = RHCOptimizer(RCModel(C=1.0, U=0.05, Q_heat=3.0, Q_cool=4.0), can_cool=can_cool, min_run_blocks=2)
         return opt.optimize(
             T_room=21.0,
             T_outdoor_series=[16.0] * 24,
@@ -961,7 +961,7 @@ def test_heating_block_does_not_use_a_cooling_fraction():
 def _hot_room_plan(t_room: float):
     """Weak AC against a strong solar load: it cannot pull the room below 30 °C within the lookahead."""
     model = RCModel(C=1.0, U=0.0234, Q_heat=3.0, Q_cool=0.97, Q_solar=2.64, Q_occupancy=0.32)
-    return MPCOptimizer(model, can_heat=False, can_cool=True, w_comfort=7.0, w_energy=3.0, min_run_blocks=2).optimize(
+    return RHCOptimizer(model, can_heat=False, can_cool=True, w_comfort=7.0, w_energy=3.0, min_run_blocks=2).optimize(
         T_room=t_room,
         T_outdoor_series=[34.0] * 48,
         heat_target_series=[5.0] * 48,
@@ -985,7 +985,7 @@ def test_room_above_temp_max_still_cools(t_room):
 def test_room_below_temp_min_still_heats():
     """Mirror case: a weak heater that cannot lift a cold room above 5 °C within the lookahead."""
     model = RCModel(C=1.0, U=0.15, Q_heat=1.0, Q_cool=4.0)
-    plan = MPCOptimizer(model, can_heat=True, can_cool=False, min_run_blocks=2).optimize(
+    plan = RHCOptimizer(model, can_heat=True, can_cool=False, min_run_blocks=2).optimize(
         T_room=3.0,
         T_outdoor_series=[-15.0] * 48,
         heat_target_series=[21.0] * 48,
@@ -997,5 +997,5 @@ def test_room_below_temp_min_still_heats():
 
 
 def test_clamp_unchanged_for_rooms_inside_the_bounds():
-    opt = MPCOptimizer(RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
+    opt = RHCOptimizer(RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
     assert opt._temp_bounds(21.0) == (opt.temp_min, opt.temp_max)

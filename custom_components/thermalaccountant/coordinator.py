@@ -23,6 +23,7 @@ from .const import (
     AC_HEATING_BOOST_TARGET,
     ACTIVITY_LOG_FILENAME,
     ACTIVITY_LOG_PLAN_BLOCKS,
+    C_REF_WH_PER_K_DEFAULT,
     CLIMATE_MODE_AUTO,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
@@ -60,7 +61,7 @@ from .const import (
     OUTDOOR_UNAVAILABLE_NOTIFY_CYCLES,
     OVERRIDE_CUSTOM,
     OVERRIDE_TURN_ON_REFRESH_DELAY_S,
-    PRIOR_MPC_SETPOINT_DELTA_C,
+    PRIOR_RHC_SETPOINT_DELTA_C,
     SCHEDULE_STATE_ON,
     SENSOR_AGREEMENT_BAND_C,
     SENSOR_FROZEN_MINUTES_DEFAULT,
@@ -80,9 +81,10 @@ from .const import (
     make_thermalaccountant_context,
 )
 from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
-from .control.mpc_controller import (
+from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
+from .control.rhc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
-    MPCController,
+    RHCController,
     ac_heating_excluded,
     async_idle_device,
     boost_cap_ha,
@@ -90,11 +92,11 @@ from .control.mpc_controller import (
     get_can_heat_cool,
     infer_running_mode,
     is_hold_throttled,
-    is_mpc_active,
+    is_rhc_active,
 )
-from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
+from .control.zone_graph import ZoneGraph
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.ancillary_heat_tracker import AncillaryHeatTracker
@@ -124,11 +126,11 @@ from .utils.activity_log import (
     KIND_COMPRESSOR,
     KIND_MODE,
     KIND_MOLD,
-    KIND_MPC,
     KIND_OVERRIDE,
     KIND_PRESENCE,
     KIND_PRICE,
     KIND_REASON,
+    KIND_RHC,
     KIND_SENSOR,
     KIND_SETPOINT,
     KIND_TARGET,
@@ -348,6 +350,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._rebound_tracker = AcReboundTracker()
         # Ancillary heat sources (ovens, water heaters, dryers): duty capture for the thermal model
         self._ancillary_tracker = AncillaryHeatTracker()
+        # Interior boundaries: adjacency over rooms + virtual zones, door states,
+        # hallway temperature estimates (control/zone_graph.py; model terms come
+        # with complexity level 4)
+        self._zone_graph = ZoneGraph()
         # Inputs the model learned from this cycle, recorded for the analytics backtest
         self._model_inputs: dict[str, dict[str, float]] = {}
         # Offset of each AC's own sensor from the room sensor while it runs (setpoints in the device's frame)
@@ -538,6 +544,18 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             if self._activity_enabled:
                 self._activity_observe(area_id, room_state, time.time())
             room_states[area_id] = room_state
+
+        # Zone graph (interior boundaries): refresh at cycle end from this
+        # cycle's resolved temps — edge set with mirror fallback, door states,
+        # and the hallway estimates. Model consumers read it on the next cycle
+        # (at most one cycle stale at 30 s); M2 feeds diagnostics only.
+        try:
+            graph_temps = {a: rs.get("current_temp") for a, rs in room_states.items()}
+            self._zone_graph.rebuild(rooms, store.get_zones(), graph_temps)
+            self._zone_graph.update_door_states(self.hass.states.get, time.time())
+            self._zone_graph.update_temps(graph_temps, self.outdoor_temp_effective, time.time())
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Zone graph update failed", exc_info=True)
 
         await self._async_reconcile_ventilation(settings, room_states)
 
@@ -1165,7 +1183,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         ``self.outdoor_temp`` remains the raw sensor reading for diagnostics;
         the result of this method is stored in ``self.outdoor_temp_effective``
-        and is the canonical value all consumers (EKF, MPC, cover, heat-source,
+        and is the canonical value all consumers (EKF, RHC, cover, heat-source,
         analytics, mold) use. EKF training is gated on a non-None effective
         temperature so the filter never trains with a degenerate fallback
         (e.g. room temp), which would cause the alpha state to drift to the
@@ -1416,8 +1434,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 "override_suppressed": False,
                 "active_schedule_index": -1,
                 "confidence": None,
-                "mpc_active": False,
-                "prior_mpc_active": False,
+                "rhc_active": False,
+                "prior_rhc_active": False,
                 "temp_source": "None:",
                 "presence_away": False,
                 "occupancy_vacant": False,
@@ -1473,7 +1491,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             mold_prevention_temp_delta,
         ) = await self._evaluate_mold_risk(area_id, room, current_temp, current_humidity, settings)
 
-        # Load schedule blocks once — used for both target temp resolution and MPC lookahead.
+        # Load schedule blocks once — used for both target temp resolution and RHC lookahead.
         from .utils.schedule_utils import (
             cap_cool_only_heat,
             find_rejected_block_temps,
@@ -1516,7 +1534,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             )
 
         # Time-of-Use: store-layer shaping composed into the horizon resolver
-        # below and applied to the "now" targets here, so MPC and bang-bang see
+        # below and applied to the "now" targets here, so RHC and bang-bang see
         # one chain. Presence is judged exactly like the resolver's own pillar.
         presence_away = not room.get("ignore_presence", False) and self._is_presence_away(room, settings)
         tou_adjust = self._tou_manager.make_adjuster(
@@ -1723,8 +1741,30 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # The scalar matching the active estimator's RCModel (Q_aux × q = total gain)
         q_aux = self._model_manager.effective_aux_q(area_id, q_aux_mix, aux_duties or None)
 
-        # Determine and apply mode with MPC controller
-        controller = MPCController(
+        # Interior boundaries (zone graph): attach the channel identity, feed the
+        # neighbor temps to learning, and hand the rollout its rows. W/K nominals
+        # bridge to per-hour rates through the room's effective capacitance (O1).
+        interior_temps: dict[str, float] = {}
+        interior_rows: list[tuple[float, float, str, float]] = []
+        if self._zone_graph.edges():
+            c_ref = float(room.get("c_ref_wh_per_k") or C_REF_WH_PER_K_DEFAULT)
+            ntemps = self._zone_graph.neighbor_temps(area_id)
+            sigs: list[tuple[str, float, str]] = []
+            for edge in self._zone_graph.boundaries(area_id):
+                t_j = ntemps.get(edge.edge_id)
+                if t_j is None:
+                    continue
+                sigs.append((edge.edge_id, edge.current_g_wk() / max(c_ref, 1.0), edge.flow_law()))
+                interior_temps[edge.edge_id] = t_j
+            self._model_manager.set_boundaries(area_id, sigs)
+            interior_rows = [
+                (g0, d, law, interior_temps[edge_id])
+                for edge_id, g0, law, d in self._model_manager.interior_view(area_id)
+                if edge_id in interior_temps
+            ]
+
+        # Determine and apply mode with RHC controller
+        controller = RHCController(
             self.hass,
             room,
             model_manager=self._model_manager,
@@ -1750,13 +1790,14 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             shading_factor=shading_factor,
             q_occupancy=q_occupancy,
             q_aux=q_aux,
+            interior=interior_rows,
             q_rebound=q_rebound,
             previous_heat_sources=self._heat_source_states.get(area_id, "none"),
             head_offsets=self._head_offsets if group_switch(room, "temp", "auto_calibrate", settings) else None,
             price_level=self._price_level_for(room),
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
-        prior_mpc = bool(controller.prior_path_used)
+        prior_rhc = bool(controller.prior_path_used)
 
         # Compute effective single target_temp for display/history (mode + climate_mode aware)
         climate_mode = room.get("climate_mode", "auto")
@@ -1777,7 +1818,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             mode = MODE_IDLE
             power_fraction = 0.0
 
-        # Store MPC prediction forecast for analytics
+        # Store RHC prediction forecast for analytics
         if controller.last_plan and len(controller.last_plan.temperatures) > 1:
             plan = controller.last_plan
             now_ts = time.time()
@@ -2172,7 +2213,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             heating_eids = [eid for eid in get_trv_eids(room.get("devices", [])) if eid not in excluded]
             self._valve_manager.record_heating(heating_eids)
 
-        mpc_active = False
+        rhc_active = False
         if has_external_sensor:
             try:
                 _acs_heat = check_acs_can_heat(self.hass, room)
@@ -2189,7 +2230,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                     if self.outdoor_temp_effective is not None
                     else DEFAULT_OUTDOOR_TEMP_FALLBACK
                 )
-                mpc_active = is_mpc_active(
+                rhc_active = is_rhc_active(
                     self._model_manager,
                     area_id,
                     _ch,
@@ -2200,7 +2241,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                     room_sides=get_can_heat_cool(room, acs_can_heat=_acs_heat),
                 )
             except Exception:  # noqa: BLE001
-                mpc_active = False
+                rhc_active = False
 
         display_mode, display_pf = await self._observe_and_train(
             area_id=area_id,
@@ -2216,6 +2257,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             q_occupancy=q_occupancy,
             q_aux=q_aux_mix,
             aux_duties=aux_duties,
+            interior_temps=interior_temps or None,
             q_rebound=q_rebound,
             has_external_sensor=has_external_sensor,
             heat_source_plan=heat_source_plan,
@@ -2278,8 +2320,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             ),
             cover_eids=cover_eids,
             cover_result=cover_result,
-            mpc_active=mpc_active or prior_mpc,
-            prior_mpc_active=prior_mpc,
+            rhc_active=rhc_active or prior_rhc,
+            prior_rhc_active=prior_rhc,
             compressor_protection_reason=compressor_protection_reason,
             compressor_protection_until=compressor_protection_until,
             coil_dry=coil_dry,
@@ -2294,7 +2336,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         room_state["tou_hold"] = park_mode if tou_hold_rule is not None else None
         room_state["tou_hold_rule"] = tou_hold_rule
         if self._activity_enabled:
-            room_state["mpc_plan"] = self._serialize_mpc_plan(controller.last_plan)
+            room_state["rhc_plan"] = self._serialize_rhc_plan(controller.last_plan)
         return room_state
 
     def _note_model_inputs(
@@ -2343,6 +2385,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         q_occupancy: float,
         q_aux: float = 0.0,
         aux_duties: list[float] | None = None,
+        interior_temps: dict[str, float] | None = None,
         has_external_sensor: bool,
         heat_source_plan: Any | None,
         q_rebound: float | None = None,
@@ -2421,7 +2464,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # upper bound via cross-covariance with a negative innovation.
         # We only override to idle when all active devices unambiguously
         # report idle/off — heating/cooling observations keep the commanded
-        # power_fraction so MPC throttling (e.g. pf=0.3) is preserved.
+        # power_fraction so RHC throttling (e.g. pf=0.3) is preserved.
         q_residual_training = q_residual
         # A pinned valve heats whatever its TRV reports; the TRVZB says idle once its own sensor is warm
         valve_held = ekf_mode == MODE_HEATING and any(
@@ -2500,6 +2543,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 q_rebound=q_rebound,
                 q_aux=q_aux,
                 aux_duties=aux_duties,
+                interior_temps=interior_temps,
             )
             q_aux_eff = self._model_manager.effective_aux_q(area_id, q_aux, aux_duties or None)
             self._note_model_inputs(
@@ -2572,7 +2616,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
     def _activity_observe(self, area_id: str, state: dict, now: float) -> None:
         """Record every control decision the room state changed into.
 
-        The comparison snapshot rounds temperatures, so the MPC's per-cycle
+        The comparison snapshot rounds temperatures, so the RHC's per-cycle
         setpoint fine-tuning does not write a new line every 30 seconds. A
         room's first cycle only seeds the snapshot: the log starts with the
         decisions that follow, not with a state nobody watched arrive.
@@ -2585,8 +2629,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             else round(float(state["device_setpoint"]), 1),
             "target_reason": state.get("target_reason") or "",
             "price_level": state.get("price_level"),
-            "mpc_active": bool(state.get("mpc_active")),
-            "prior_mpc_active": bool(state.get("prior_mpc_active")),
+            "rhc_active": bool(state.get("rhc_active")),
+            "prior_rhc_active": bool(state.get("prior_rhc_active")),
             "temp_source": f"{state.get('temp_source')}:{state.get('temp_source_entity') or ''}",
             "window_open": bool(state.get("window_open")),
             "force_off": bool(state.get("force_off")),
@@ -2663,12 +2707,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 KIND_MODE,
                 f"parked: {cur['parked_mode']}" if cur["parked_mode"] else "parked mode released",
             )
-        if cur["mpc_active"] != prev["mpc_active"] or cur["prior_mpc_active"] != prev["prior_mpc_active"]:
-            if cur["prior_mpc_active"]:
-                mpc_label = "MPC (training stand-in values)"
+        if cur["rhc_active"] != prev["rhc_active"] or cur["prior_rhc_active"] != prev["prior_rhc_active"]:
+            if cur["prior_rhc_active"]:
+                rhc_label = "RHC (training stand-in values)"
             else:
-                mpc_label = "MPC" if cur["mpc_active"] else "on/off fallback"
-            log.record(area_id, now, KIND_MPC, mpc_label)
+                rhc_label = "RHC" if cur["rhc_active"] else "on/off fallback"
+            log.record(area_id, now, KIND_RHC, rhc_label)
         if cur["temp_source"] != prev["temp_source"]:
             log.record(area_id, now, KIND_SENSOR, f"{prev['temp_source']} → {cur['temp_source']}")
         if cur["compressor_active"] != prev["compressor_active"] or (
@@ -2720,7 +2764,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             log.record(area_id, now, KIND_OVERRIDE, "paused" if cur["override_suppressed"] else "resumed")
 
     @staticmethod
-    def _serialize_mpc_plan(plan: Any) -> dict | None:
+    def _serialize_rhc_plan(plan: Any) -> dict | None:
         """The optimizer's current plan in the shape the Activity tab draws.
 
         Capped to the blocks the tab shows; ``truncated`` says so. The plan is
@@ -2798,8 +2842,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         cover_eids: list[str],
         q_residual: float = 0.0,
         cover_result: CoverResult,
-        mpc_active: bool,
-        prior_mpc_active: bool = False,
+        rhc_active: bool,
+        prior_rhc_active: bool = False,
         compressor_protection_reason: str | None = None,
         compressor_protection_until: float | None = None,
         coil_dry: CoilDryRoomResult | None = None,
@@ -2812,7 +2856,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # heating can command both. Including mode-irrelevant devices in the
         # check previously made a room with a direct AC + a proportional TRV
         # display the TRV's proportional boost value for the AC too, even
-        # though async_apply() (see mpc_controller) already sends the correct
+        # though async_apply() (see rhc_controller) already sends the correct
         # direct target to the AC. (#device_setpoint mixed-mode display bug)
         _mode_relevant_eids: set[str] = (
             set(get_ac_eids(_room_devices)) if mode == MODE_COOLING else set(get_all_entity_ids(_room_devices))
@@ -2884,7 +2928,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 direct_target=direct_target,
                 head_offset=_head_shift,
                 boost_caps=boost_caps,
-                prior_delta=PRIOR_MPC_SETPOINT_DELTA_C if prior_mpc_active else None,
+                prior_delta=PRIOR_RHC_SETPOINT_DELTA_C if prior_rhc_active else None,
             ),
             "window_open": window_open,
             **build_override_live(
@@ -2894,8 +2938,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             "active_schedule_index": self._get_active_schedule_index(room),
             "confidence": self._model_manager.get_confidence(area_id),
             "complexity": self._model_manager.complexity_summary(area_id),
-            "mpc_active": mpc_active,
-            "prior_mpc_active": prior_mpc_active,
+            "rhc_active": rhc_active,
+            "prior_rhc_active": prior_rhc_active,
             "preheat": preheat,
             "setback": setback,
             "presence_away": presence_away,
@@ -3696,7 +3740,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         known = set(self._model_manager.get_room_ids())
         for area_id, rs in room_states.items():
             if area_id in known:
-                self._model_manager.note_confidence_day(area_id, day, bool(rs.get("mpc_active")))
+                self._model_manager.note_confidence_day(area_id, day, bool(rs.get("rhc_active")))
 
     def _evaluate_air_quality(self, area_id: str, room: dict, groups: dict | None = None) -> dict[str, Any]:
         """CO2/VOC readings and whether the air is bad, with hysteresis (#267).

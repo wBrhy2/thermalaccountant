@@ -391,7 +391,7 @@ async def test_split_sensor_temperature_converts_fahrenheit():
 
 @pytest.mark.asyncio
 async def test_split_wind_lands_in_forecast_entries():
-    """Wind forecast entries carry wind_speed for the future MPC consumer."""
+    """Wind forecast entries carry wind_speed for the future RHC consumer."""
     hass = _make_hass_with_states(
         {
             "weather.home": _make_available_state(),

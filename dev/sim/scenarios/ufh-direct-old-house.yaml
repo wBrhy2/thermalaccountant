@@ -2,12 +2,12 @@ name: ufh-direct-old-house
 extends: ufh-slow-response
 description: >
   Underfloor heating with a direct-mode thermostat in a poorly insulated old building.
-  The slab needs hours to lift the room, so MPC has to pre-heat ahead of the 06:00
+  The slab needs hours to lift the room, so RHC has to pre-heat ahead of the 06:00
   comfort block. A direct device regulates on the value it gets: it must receive the
-  upcoming comfort target while MPC pre-heats, not the eco target in force, otherwise
+  upcoming comfort target while RHC pre-heats, not the eco target in force, otherwise
   the floor only starts heating when the block begins.
 refs: [35, 131]
-tags: [ufh, mpc, direct]
+tags: [ufh, rhc, direct]
 house:
   building: old_unrenovated
   rooms:
@@ -17,7 +17,7 @@ house:
       # missing lead from a slow floor (47 -> 114 Kh with the lead in place).
       devices: [{entity_id: climate.living_room_ufh, profile: ufh_zone, heating_curve: false}]
 expect:
-  - {metric: comfort.undershoot_kh, room: living_room, max: 60, label: direct thermostat gets the comfort target while MPC pre-heats (84 Kh before)}
+  - {metric: comfort.undershoot_kh, room: living_room, max: 60, label: direct thermostat gets the comfort target while RHC pre-heats (84 Kh before)}
   - {metric: comfort.heat_overshoot_kh, room: living_room, max: 15}
   - {metric: room.temp_max, room: living_room, max: 23.5}
   - {invariant: target_never_empty}

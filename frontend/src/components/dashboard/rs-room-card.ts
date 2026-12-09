@@ -4,7 +4,7 @@ import type { HomeAssistant, HassArea, RoomConfig, RoomLiveData } from "../../ty
 import {
   hintText,
   isRoomControlled,
-  mpcStatus,
+  rhcStatus,
   roomHints,
   roomKind,
   roomStateInfo,
@@ -43,7 +43,7 @@ export class RsRoomCard extends LitElement {
   @property({ attribute: false }) public config: RoomConfig | null = null;
   @property({ type: Number }) public climateEntityCount = 0;
   @property({ type: Number }) public tempSensorCount = 0;
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   @property({ type: Boolean }) public climateControlActive = true;
   /** Static look-alike for edit mode: not focusable, no actions. */
   @property({ type: Boolean, reflect: true }) public preview = false;
@@ -616,9 +616,9 @@ export class RsRoomCard extends LitElement {
           >`
         : nothing;
     }
-    if (mpcStatus(this.config, this.controlMode) === "active") {
+    if (rhcStatus(this.config, this.controlMode) === "active") {
       return html`<span class="calm"
-        ><ha-icon icon="mdi:brain"></ha-icon><span>${localize("card.mpc_active", l)}</span></span
+        ><ha-icon icon="mdi:brain"></ha-icon><span>${localize("card.rhc_active", l)}</span></span
       >`;
     }
     return nothing;

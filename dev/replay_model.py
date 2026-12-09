@@ -290,9 +290,9 @@ def compare_lines(est, current: dict | None) -> list[str]:
     )
     ready = est._n_idle >= 60 and est._n_heating >= 20
     lines.append(
-        "MPC gates: "
+        "RHC gates: "
         f"idle {est._n_idle}/60, heating {est._n_heating}/20, cooling {est._n_cooling}/20 -> "
-        + ("sample gates pass; full MPC also needs prediction std under 0.5 K"
+        + ("sample gates pass; full RHC also needs prediction std under 0.5 K"
            if ready else "stand-in clamp stays (sample gates not met)")
     )
     lines.append(f"confidence: {est.confidence:.2f}")

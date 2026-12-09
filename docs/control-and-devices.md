@@ -2,6 +2,12 @@
 
 This page explains ThermalAccountant's control settings and related device options.
 
+RHC means **receding-horizon control**: each cycle, the planner simulates the room
+forward over the forecast horizon with its learned thermal model and picks the
+cheapest schedule that stays comfortable, then re-plans from the new state next
+cycle. Earlier builds called this mode MPC; the name change is automatic, no
+setting to touch.
+
 ## Control balance: switches and limits, not a slider
 
 The comfort-vs-efficiency slider is gone. Preference lives in things the optimizer must obey:
@@ -15,13 +21,13 @@ The comfort-vs-efficiency slider is gone. Preference lives in things the optimiz
 When a schedule block raises the target (for example eco 17 °C until 06:00, then 21 °C), ThermalAccountant works out from the learned room model how long the room needs to heat up and starts early enough for the room to be warm when the block begins. Rooms whose radiators need hours to recover from a night setback start correspondingly early.
 
 - The pre-heat lead is the learned room model's call: a slow radiator room starts early, a quick AC starts late, each just far enough to reach the block warm. No slider bounds it - the model, the plan horizon and the price limits decide.
-- Each room has its own switch `Pre-heat before schedule blocks` in the schedule section. Turned off, that room only heats shortly before a block, for example a bedroom that should not heat up during the night. The same applies to the end of a vacation or an override. The switch is shown for rooms with their own temperature sensor in `Intelligent (MPC)` mode; underfloor heating keeps its own pre-heating unless an orchestrated AC heats the room.
+- Each room has its own switch `Pre-heat before schedule blocks` in the schedule section. Turned off, that room only heats shortly before a block, for example a bedroom that should not heat up during the night. The same applies to the end of a vacation or an override. The switch is shown for rooms with their own temperature sensor in `Intelligent (RHC)` mode; underfloor heating keeps its own pre-heating unless an orchestrated AC heats the room.
 - Underfloor heating uses its own pre-heating that accounts for the heat stored in the screed.
 - Radiator rooms learn how much heat their radiators release after a run stops, and how slowly (from the room sensor in the hour after each undisturbed run). A run whose stored heat carries the room to the target stops early, also during pre-heating. Where a short run is enough, the pre-heat is a short run started as late as it still reaches the block, so less of the stored heat arrives after the block. Diagnostics show the learned values as `residual_scale` and `residual_decay_minutes`.
 - Rooms with an AC that cools pre-cool the same way: when a cooler schedule block (for example comfort 24 °C after eco 27 °C) cannot be reached by starting shortly before it, cooling starts early enough that the room is near the target when the block begins. It counts on the AC pulling the air down quickly at the start of a run, as the learned model does. The room switch applies to pre-cooling too; it is then called `Pre-cool before schedule blocks` (cool only) or `Pre-heat and pre-cool before schedule blocks`.
 - `Simple` control mode does not pre-heat or pre-cool.
 
-This setting does **not** change your schedule targets, overrides, comfort temperature, or eco temperature. It only changes how aggressively MPC tries to reach and hold those targets.
+This setting does **not** change your schedule targets, overrides, comfort temperature, or eco temperature. It only changes how aggressively RHC tries to reach and hold those targets.
 
 ### Timing from observed transitions and announced prices
 
@@ -36,15 +42,15 @@ The per-room `Pre-heat before schedule blocks` switch beats all of it: switched 
 
 ### While the model learns (stand-in values)
 
-A room's thermal model needs roughly 60 idle and 20 heating observations before the MPC is trusted. What happens until then depends on the room:
+A room's thermal model needs roughly 60 idle and 20 heating observations before the RHC is trusted. What happens until then depends on the room:
 
-- **Rooms with a compressor** - an AC-type device, or a device listed in a compressor-protection group - run the MPC on the model's **stand-in priors** instead of on/off control. The room is assumed to have a 2.5 kW heater until the filter learns the truth, so a cold room is pushed with gentle mid-band power rather than slammed to the device's boost ceiling every cycle - the worst-COP corner for a variable-speed compressor.
+- **Rooms with a compressor** - an AC-type device, or a device listed in a compressor-protection group - run the RHC on the model's **stand-in priors** instead of on/off control. The room is assumed to have a 2.5 kW heater until the filter learns the truth, so a cold room is pushed with gentle mid-band power rather than slammed to the device's boost ceiling every cycle - the worst-COP corner for a variable-speed compressor.
 - **Clamps during this phase**: the power fraction stays at or below 50 % (rising toward 100 % as calibration progresses), and proportional setpoints stay within 2 °C of the target (above it for heating, below for cooling).
-- **Other rooms** keep the classic behavior: plain on/off control with hysteresis until the model calibrates, then MPC.
+- **Other rooms** keep the classic behavior: plain on/off control with hysteresis until the model calibrates, then RHC.
 
-Two per-room fields tune this (set them through the room API, `thermalaccountant/rooms/save`, until a UI control lands): `prior_mpc_enabled` - blank = auto per the rules above, on/off forces either - and `prior_mpc_q_heat` in watts, the heater size assumed while learning; blank = 2500 W.
+Two per-room fields tune this (set them through the room API, `thermalaccountant/rooms/save`, until a UI control lands): `prior_rhc_enabled` - blank = auto per the rules above, on/off forces either - and `prior_rhc_q_heat` in watts, the heater size assumed while learning; blank = 2500 W.
 
-The Activity tab labels this phase **"MPC (training stand-in values)"** and drops to plain **"MPC"** once calibrated, so a new room's first days explain themselves.
+The Activity tab labels this phase **"RHC (training stand-in values)"** and drops to plain **"RHC"** once calibrated, so a new room's first days explain themselves.
 
 ## Temperature sources in priority order
 
@@ -287,7 +293,7 @@ into its real duty instead of aliasing to 0 or 1.
 
 The thermal model learns one gain (°C/h at full duty) like it learns solar and
 occupancy gains. While a source runs, the valve opening, the pre-heating
-deadline and the MPC plan account for its heat, so the heating backs off
+deadline and the RHC plan account for its heat, so the heating backs off
 instead of fighting it. Usage is never forecast: the measured duty is held
 over the plan horizon, and a stopped source stops counting.
 
@@ -302,9 +308,10 @@ Known limits:
 
 - The learned split between an oven's heat and body heat is soft while both
   follow the same presence pattern (they are correlated in a kitchen).
-- Heat that flows toward a corridor or another room is still absorbed into the
-  room's learned loss rate toward the outdoors, not modeled as a zone link.
-  True multi-zone boundaries are a separate step.
+- Heat that flows toward a corridor or another room is absorbed into the
+  room's learned loss rate toward the outdoors, unless the room declares
+  interior boundaries and the model serves at the Structure level (see Model
+  Complexity): then each connection is its own learned conductance.
 
 ## Model Complexity
 
@@ -338,5 +345,8 @@ below the global setting; use it when a room's sensor set does not support a
 level's channels, or to keep a difficult room simple.
 
 Interior boundaries (rooms losing heat toward hallways and other rooms as
-their own channels) are the reserved next level; until then those losses stay
-inside the learned loss rate, as described under Ancillary Heat Sources.
+their own channels) are the Structure level. Declare them on the room page;
+below that level those losses stay inside the learned loss rate, as described
+under Ancillary Heat Sources. A doorway conducts at its declared W/K plus a
+learned adjustment, and the adjustment only trains while the neighbor's
+temperature actually differs from the outdoor one.

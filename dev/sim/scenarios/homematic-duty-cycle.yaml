@@ -1,6 +1,6 @@
 name: homematic-duty-cycle
 description: >
-  Homematic IP TRV (radio duty cycle) on a boiler, MPC with proportional setpoints.
+  Homematic IP TRV (radio duty cycle) on a boiler, RHC with proportional setpoints.
   Counts commands per hour. Before the proportional setpoint dwell the setpoint jittered every
   30-60 s and bursts exhausted the duty cycle (#317).
 refs: [317]
@@ -29,7 +29,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - {id: boiler, name: Boiler, members: [climate.bedroom_trv], master_entity: climate.boiler, min_run_minutes: 5, min_off_minutes: 5}
   rooms:

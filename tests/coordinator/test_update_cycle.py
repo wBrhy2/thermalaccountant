@@ -321,7 +321,7 @@ class TestThermalAccountantCoordinator:
         assert room_state["mode"] == MODE_IDLE
         assert room_state["target_temp"] is None
         assert room_state["mold_risk_level"] == "ok"
-        assert room_state["mpc_active"] is False
+        assert room_state["rhc_active"] is False
 
         # No climate service calls should have been made
         climate_calls = [c for c in hass.services.async_call.call_args_list if c[0][0] == "climate"]
@@ -606,13 +606,13 @@ class TestCoverageGaps:
         assert result is not None
 
     @pytest.mark.asyncio
-    async def test_mpc_active_check(self, hass, mock_config_entry):
-        """MPC active flag is computed when control_mode is 'mpc'."""
+    async def test_rhc_active_check(self, hass, mock_config_entry):
+        """RHC active flag is computed when control_mode is 'rhc'."""
 
-        room = {**SAMPLE_ROOM, "area_id": "mpc_room"}
-        store = _make_store_mock({"mpc_room": room})
+        room = {**SAMPLE_ROOM, "area_id": "rhc_room"}
+        store = _make_store_mock({"rhc_room": room})
         store.get_settings.return_value = {
-            "control_mode": "mpc",
+            "control_mode": "rhc",
             "outdoor_temp_sensor": "sensor.outdoor_temp",
         }
         hass.data = {"thermalaccountant": {"store": store}}
@@ -625,24 +625,24 @@ class TestCoverageGaps:
         hass.services.async_call = AsyncMock()
 
         coordinator = _create_coordinator(hass, mock_config_entry)
-        # Pre-train model with low std for MPC activation
+        # Pre-train model with low std for RHC activation
         mgr = coordinator._model_manager
-        mgr.update("mpc_room", 18.0, 5.0, "heating", 5.0)
-        mgr.update("mpc_room", 18.5, 5.0, "heating", 5.0)
+        mgr.update("rhc_room", 18.0, 5.0, "heating", 5.0)
+        mgr.update("rhc_room", 18.5, 5.0, "heating", 5.0)
 
         data = await coordinator._async_update_data()
 
-        room_state = data["rooms"]["mpc_room"]
-        # Only 2 EKF updates, well below MIN_SAMPLES → MPC cannot activate
-        assert room_state["mpc_active"] is False
+        room_state = data["rooms"]["rhc_room"]
+        # Only 2 EKF updates, well below MIN_SAMPLES → RHC cannot activate
+        assert room_state["rhc_active"] is False
 
     @pytest.mark.asyncio
-    async def test_mpc_active_independent_of_covers_auto(self, hass, mock_config_entry):
-        """mpc_active is True when model is trained, regardless of covers_auto_enabled (#189)."""
-        room = {**SAMPLE_ROOM, "area_id": "mpc_room", "covers_auto_enabled": False}
-        store = _make_store_mock({"mpc_room": room})
+    async def test_rhc_active_independent_of_covers_auto(self, hass, mock_config_entry):
+        """rhc_active is True when model is trained, regardless of covers_auto_enabled (#189)."""
+        room = {**SAMPLE_ROOM, "area_id": "rhc_room", "covers_auto_enabled": False}
+        store = _make_store_mock({"rhc_room": room})
         store.get_settings.return_value = {
-            "control_mode": "mpc",
+            "control_mode": "rhc",
             "outdoor_temp_sensor": "sensor.outdoor_temp",
         }
         hass.data = {"thermalaccountant": {"store": store}}
@@ -657,20 +657,20 @@ class TestCoverageGaps:
         coordinator = _create_coordinator(hass, mock_config_entry)
 
         with patch(
-            "custom_components.thermalaccountant.coordinator.is_mpc_active",
+            "custom_components.thermalaccountant.coordinator.is_rhc_active",
             return_value=True,
         ):
             data = await coordinator._async_update_data()
 
-        room_state = data["rooms"]["mpc_room"]
-        assert room_state["mpc_active"] is True
+        room_state = data["rooms"]["rhc_room"]
+        assert room_state["rhc_active"] is True
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("control_mode", "expected"), [("bangbang", False), ("mpc", True), (None, True)])
-    async def test_mpc_active_follows_control_mode(self, hass, mock_config_entry, control_mode, expected):
-        """A trained room only reports mpc_active when control_mode allows MPC (missing = mpc)."""
-        room = {**SAMPLE_ROOM, "area_id": "mpc_room"}
-        store = _make_store_mock({"mpc_room": room})
+    @pytest.mark.parametrize(("control_mode", "expected"), [("bangbang", False), ("rhc", True), (None, True)])
+    async def test_rhc_active_follows_control_mode(self, hass, mock_config_entry, control_mode, expected):
+        """A trained room only reports rhc_active when control_mode allows RHC (missing = rhc)."""
+        room = {**SAMPLE_ROOM, "area_id": "rhc_room"}
+        store = _make_store_mock({"rhc_room": room})
         settings = {"outdoor_temp_sensor": "sensor.outdoor_temp"}
         if control_mode is not None:
             settings["control_mode"] = control_mode
@@ -686,7 +686,7 @@ class TestCoverageGaps:
 
         data = await coordinator._async_update_data()
 
-        assert data["rooms"]["mpc_room"]["mpc_active"] is expected
+        assert data["rooms"]["rhc_room"]["rhc_active"] is expected
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -701,7 +701,7 @@ class TestCoverageGaps:
             ("auto", (100, 30, 0), "18.0", {"outdoor_cooling_min": 20}, True),
         ],
     )
-    async def test_mpc_active_needs_samples_of_the_rooms_own_sides(
+    async def test_rhc_active_needs_samples_of_the_rooms_own_sides(
         self, hass, mock_config_entry, climate_mode, counts, outdoor, settings, expected
     ):
         room = {
@@ -712,9 +712,9 @@ class TestCoverageGaps:
             "acs": ["climate.office_ac"],
             "devices": ([] if climate_mode == "cool_only" else SAMPLE_ROOM["devices"])
             + [{"entity_id": "climate.office_ac", "type": "ac", "role": "auto", "heating_system_type": ""}],
-            # Pins the strict MPC gate: stand-in prior control would keep this
+            # Pins the strict RHC gate: stand-in prior control would keep this
             # room planning gently while the cooling side is still unlearned.
-            "prior_mpc_enabled": False,
+            "prior_rhc_enabled": False,
         }
         store = _make_store_mock({"office": room})
         store.get_settings.return_value = {"outdoor_temp_sensor": "sensor.outdoor_temp", **settings}
@@ -729,7 +729,7 @@ class TestCoverageGaps:
 
         data = await coordinator._async_update_data()
 
-        assert data["rooms"]["office"]["mpc_active"] is expected
+        assert data["rooms"]["office"]["rhc_active"] is expected
 
     @pytest.mark.asyncio
     async def test_history_write_computes_prediction(self, hass, mock_config_entry):

@@ -12,8 +12,8 @@ from custom_components.thermalaccountant.const import (
     MODE_COOLING,
     MODE_IDLE,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer, MPCPlan
 from custom_components.thermalaccountant.control.residual_heat import advance_rebound, mean_rebound
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer, RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RCModel, ThermalEKF
 
 # ---------------------------------------------------------------------------
@@ -199,8 +199,8 @@ def test_recovery_reset_restores_beta_f_default():
 # ---------------------------------------------------------------------------
 
 
-def _optimizer(q_fast: float = 20.0) -> MPCOptimizer:
-    return MPCOptimizer(model=_model(q_fast), can_heat=False, can_cool=True, outdoor_cooling_min=10.0)
+def _optimizer(q_fast: float = 20.0) -> RHCOptimizer:
+    return RHCOptimizer(model=_model(q_fast), can_heat=False, can_cool=True, outdoor_cooling_min=10.0)
 
 
 def test_optimizer_without_charge_is_unchanged():
@@ -219,7 +219,7 @@ def test_optimizer_without_charge_is_unchanged():
 def test_plan_rebound_decays_and_only_warms_idle_blocks():
     """Like residual heat: the charge decays over the plan, cooling blocks neither recharge nor pull down."""
     opt = _optimizer()
-    plan = MPCPlan(actions=[MODE_COOLING] + [MODE_IDLE] * 5, temperatures=[], power_fractions=[1.0] + [0.0] * 5)
+    plan = RHCPlan(actions=[MODE_COOLING] + [MODE_IDLE] * 5, temperatures=[], power_fractions=[1.0] + [0.0] * 5)
     charged = opt.simulate_plan(plan, 24.0, [30.0] * 6, 5.0, rebound_charge=0.8)
     plain = opt.simulate_plan(plan, 24.0, [30.0] * 6, 5.0)
     assert charged[1] == plain[1]
@@ -267,7 +267,7 @@ def test_closed_form_cooling_counters_the_rebound():
 
 
 def _controller(q_rebound: float | None):
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
     from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 
     from .conftest import build_hass, make_room
@@ -275,7 +275,7 @@ def _controller(q_rebound: float | None):
     mgr = RoomModelManager()
     est = mgr.get_estimator("living_room")
     est._x[1], est._x[3], est._x[6] = 0.02, 2.0, 20.0
-    return MPCController(
+    return RHCController(
         build_hass(),
         make_room(thermostats=[], acs=["climate.ac"], climate_mode="cool_only"),
         model_manager=mgr,
@@ -293,14 +293,14 @@ def test_controller_idle_drift_includes_rebound():
 def test_controller_hands_charge_to_optimizer_and_closed_form():
     from unittest.mock import patch
 
-    from custom_components.thermalaccountant.control.mpc_controller import TargetTemps
+    from custom_components.thermalaccountant.control.rhc_controller import TargetTemps
 
     ctrl = _controller(0.4)
-    with patch.object(MPCOptimizer, "optimize", autospec=True, side_effect=MPCOptimizer.optimize) as opt:
-        ctrl._evaluate_mpc(25.0, TargetTemps(heat=None, cool=24.0))
+    with patch.object(RHCOptimizer, "optimize", autospec=True, side_effect=RHCOptimizer.optimize) as opt:
+        ctrl._evaluate_rhc(25.0, TargetTemps(heat=None, cool=24.0))
     assert opt.call_args.kwargs["rebound_charge"] == 0.4
-    optimizer = MPCOptimizer(model=ctrl._model_manager.get_model("living_room"), can_heat=False, can_cool=True)
-    with patch.object(MPCOptimizer, "compute_optimal_power", return_value=(0.5, MODE_COOLING)) as cop:
+    optimizer = RHCOptimizer(model=ctrl._model_manager.get_model("living_room"), can_heat=False, can_cool=True)
+    with patch.object(RHCOptimizer, "compute_optimal_power", return_value=(0.5, MODE_COOLING)) as cop:
         ctrl._gentle_power(optimizer, 25.0, 30.0, MODE_COOLING, 24.0)
     assert cop.call_args.kwargs["rebound_charge"] == 0.4
 

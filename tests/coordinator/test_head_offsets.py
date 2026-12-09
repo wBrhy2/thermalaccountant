@@ -59,7 +59,7 @@ async def test_cycles_feed_the_tracker_and_the_controller_gets_it(hass, mock_con
     store, coordinator = _setup(hass, mock_config_entry, room, _states())
     now = [1000.0]
     seen: dict = {}
-    real_controller = coordinator_module.MPCController
+    real_controller = coordinator_module.RHCController
 
     def _capture(*args, **kwargs):
         seen.update(kwargs)
@@ -67,7 +67,7 @@ async def test_cycles_feed_the_tracker_and_the_controller_gets_it(hass, mock_con
 
     with (
         patch.object(coordinator_module.time, "time", lambda: now[0]),
-        patch("custom_components.thermalaccountant.coordinator.MPCController", side_effect=_capture),
+        patch("custom_components.thermalaccountant.coordinator.RHCController", side_effect=_capture),
     ):
         for _ in range(15):
             await coordinator._async_update_data()

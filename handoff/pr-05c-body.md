@@ -16,7 +16,7 @@ and the weakest-first chain behave exactly as shipped in 04b/05a/05b.
   never-below / never-above — edited in the household unit, stored in °C,
   bounded by the ws schema ranges (5–35 / 5–40 °C equivalents).
 - Max deviation (swing) as a Δ, and the min price gap as a plain ×-ratio.
-- The price-weighted planning toggle (the MPC's energy-cost term).
+- The price-weighted planning toggle (the RHC's energy-cost term).
 All seven keys were already accepted by `settings/save` and read by the
 engine (since PR-04b) — this section is their first way in from the UI.
 

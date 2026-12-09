@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from homeassistant.core import HomeAssistant
 
 from ..const import MODE_COOLING, MODE_HEATING, TargetTemps, make_thermalaccountant_context
-from ..control.mpc_controller import async_idle_device, match_fan_mode
+from ..control.rhc_controller import async_idle_device, match_fan_mode
 from ..utils.device_utils import (
     COIL_DRY_MODE_DRY,
     COIL_DRY_PHASE_BLOW,

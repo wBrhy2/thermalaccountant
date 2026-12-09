@@ -88,11 +88,15 @@ CLIMATE_PARK_MODE_TO_LIVE = {
     CLIMATE_MODE_DEVICE_AUTO: MODE_DEVICE_AUTO,
 }
 
-# Global control strategy (settings["control_mode"]). Missing value = MPC, which
+# Global control strategy (settings["control_mode"]). Missing value = RHC, which
 # is what every install ran before the setting was read by the controller.
-CONTROL_MODE_MPC = "mpc"
+# RHC (receding-horizon control) replaced the name "mpc" in 3.1; the legacy
+# stored value is normalized to RHC on load (store.async_load) and accepted
+# once on settings writes from stale panel assets.
+CONTROL_MODE_RHC = "rhc"
 CONTROL_MODE_BANGBANG = "bangbang"
-DEFAULT_CONTROL_MODE = CONTROL_MODE_MPC
+LEGACY_CONTROL_MODE_MPC = "mpc"
+DEFAULT_CONTROL_MODE = CONTROL_MODE_RHC
 
 # Schedule states
 SCHEDULE_STATE_ON = "on"
@@ -117,7 +121,7 @@ MAX_PRICE_SHIFT_K = 2.0
 DEFAULT_ECO_COOL = 27.0
 
 # Activity log: the opt-in 24h rolling buffer of control decisions (mode,
-# target, setpoint and gate changes) plus the current MPC plan, shown on the
+# target, setpoint and gate changes) plus the current RHC plan, shown on the
 # panel's Activity tab. The JSON file is a disposable cache of the buffer, not
 # an analytics source; switching the feature off deletes it.
 DEFAULT_ACTIVITY_LOG_ENABLED = False
@@ -125,7 +129,7 @@ ACTIVITY_LOG_WINDOW_S = 24 * 3600
 ACTIVITY_LOG_MAX_EVENTS = 4000
 ACTIVITY_LOG_SAVE_INTERVAL_S = 60.0
 ACTIVITY_LOG_FILENAME = "thermalaccountant_activity.json"
-# MPC plan horizon cap: a 16 h / 5 min plan is 192 blocks; the tab shows the
+# RHC plan horizon cap: a 16 h / 5 min plan is 192 blocks; the tab shows the
 # first 8 h, which is what a decision review reads anyway.
 ACTIVITY_LOG_PLAN_BLOCKS = 96
 
@@ -191,21 +195,21 @@ DEFAULT_COMFORT_WEIGHT = 70
 APPROACH_RATE = 1.0  # Gap fraction closed per block (full approach); the deadbeat plan
 AC_BOOST_DELTA_MAX = 50.0  # AC setpoint lead ceiling: finite but above any real device range, so the cap never binds
 
-# MPC with stand-in priors during the learning phase.
+# RHC with stand-in priors during the learning phase.
 # Rooms with variable-speed compressors should not ride the bang-bang fallback:
 # full-power setpoints are their worst-COP corner. While the thermal model is
-# uncalibrated, the MPC plans from the seed model with a clamped output instead.
-PRIOR_MPC_SETPOINT_DELTA_C = 2.0  # Proportional setpoints stay within ±2 °C of the target while learning
-PRIOR_MPC_PF_FLOOR = 0.5  # Power-fraction ceiling at confidence 0, rising to 1.0 as the model calibrates
-PRIOR_MPC_ASSUMED_CAPACITY_W = (
+# uncalibrated, the RHC plans from the seed model with a clamped output instead.
+PRIOR_RHC_SETPOINT_DELTA_C = 2.0  # Proportional setpoints stay within ±2 °C of the target while learning
+PRIOR_RHC_PF_FLOOR = 0.5  # Power-fraction ceiling at confidence 0, rising to 1.0 as the model calibrates
+PRIOR_RHC_ASSUMED_CAPACITY_W = (
     2500.0  # Heater size assumed for an uncalibrated compressor room (W), when the room sets none
 )
-PRIOR_MPC_LEGACY_HEATER_W = 800.0  # The size the EKF default prior already implies (beta_h 3.0 °C/h ↔ 800 W), so the W→β map keeps legacy rooms unchanged
-PRIOR_MPC_Q_MIN_W = 100.0
-PRIOR_MPC_Q_MAX_W = 20000.0
+PRIOR_RHC_LEGACY_HEATER_W = 800.0  # The size the EKF default prior already implies (beta_h 3.0 °C/h ↔ 800 W), so the W→β map keeps legacy rooms unchanged
+PRIOR_RHC_Q_MIN_W = 100.0
+PRIOR_RHC_Q_MAX_W = 20000.0
 PROPORTIONAL_DEADBAND_C = 0.5  # Minimum proportional setpoint change (°C) to resend, in the gentle regime
 PROPORTIONAL_DEADBAND_NEAR_TARGET_C = 0.2  # Finer proportional deadband (°C) within 1°C of target
-PROPORTIONAL_SETPOINT_DWELL_SECONDS = 300  # Minimum time a proportional setpoint stays on the device before a recomputed one replaces it (one MPC block, #317)
+PROPORTIONAL_SETPOINT_DWELL_SECONDS = 300  # Minimum time a proportional setpoint stays on the device before a recomputed one replaces it (one RHC block, #317)
 PROPORTIONAL_SETPOINT_REPORT_SECONDS = (
     60  # A device still showing another setpoint this long after a send dropped it; sent again once within the dwell
 )
@@ -245,6 +249,39 @@ ANCILLARY_INNOV_EMA_ALPHA = 0.02  # |innovation| EMA weight per update (~35-upda
 # Ladder selection uses the shared MODEL_COMPLEXITY / LADDER_* constants below.
 
 # ---------------------------------------------------------------------------
+# Interior boundaries and the zone graph (control/zone_graph.py). A boundary is
+# an opening (doorless connection) or a door (binary sensor state) between two
+# zones; conductance is a user nominal in W/K plus a learned adjustment from
+# level 4 onward. The M2 substrate builds the graph, tracks door states and
+# estimates virtual zone temps; the model terms land in M3.
+# ---------------------------------------------------------------------------
+INTERIOR_BOUNDARIES_MAX = 8  # Declared boundaries per room (panel validation)
+INTERIOR_BOUNDARY_KINDS = ("opening", "door")
+INTERIOR_BOUNDARY_FLOWS = ("auto", "linear", "power_law")  # auto: openings and open doors use the power law
+INTERIOR_G_OPENING_WK_DEFAULT = 60.0  # Wide doorless connection (kitchen-dining, hallway)
+INTERIOR_G_DOOR_WK_DEFAULT = 80.0  # Open door
+INTERIOR_G_WK_MAX = 2000.0  # Panel range ceiling for a declared conductance
+INTERIOR_CLOSED_FACTOR_DEFAULT = 0.12  # Closed door conductance as a fraction of its open value
+INTERIOR_DOOR_DEFAULT_STATE = "closed"  # A door with no usable sensor reading starts assumed closed
+# Per-room effective capacitance bridging W/K nominals to the model's per-hour
+# rates and the joules ledger. Air alone would be ~25 Wh/K; wall and furniture
+# mass dominates, so the default sits mid-range of typical rooms.
+C_REF_WH_PER_K_DEFAULT = 200.0
+C_REF_WH_PER_K_MIN = 20.0
+C_REF_WH_PER_K_MAX = 20000.0
+# Virtual zones (hallways): no sensors, no devices, never controlled; temperature
+# estimated from the heat balance of their boundaries.
+ZONE_C_WH_PER_K_DEFAULT = 400.0  # Blend lag reference when a zone declares none
+# Exchange regressor: openings and open doors move heat ~ΔT^1.5 (two-zone
+# exchange flow); ΔT_ref normalizes so a learned g stays in the linear range.
+INT_DT_REF_K = 5.0
+# A boundary channel only learns while its temperature gap differs from the
+# outdoor one (an unheated hallway tracking outdoors is collinear with alpha).
+# EMA of |T_neighbor - T_outdoor| below this freezes the channel at zero.
+INT_EXCITATION_MIN_K = 1.0
+INT_EXCITATION_EMA_ALPHA = 0.05  # Per-update weight (~20-update half life)
+
+# ---------------------------------------------------------------------------
 # Thermal model complexity ladder (Settings → Model complexity).
 # Levels are cumulative: each adds channels to the one below, so a room's
 # learned state collapses to a lower level by dropping the top channels, and
@@ -252,13 +289,13 @@ ANCILLARY_INNOV_EMA_ALPHA = 0.02  # |innovation| EMA weight per update (~35-upda
 #   1 Core        - [T, alpha, beta_h, beta_c]: envelope loss + heating/cooling rates
 #   2 Standard    - + beta_s (sun), beta_o (occupancy), beta_f (AC air lag)
 #   3 Ancillary   - + beta_a ancillary heat channels (aggregate + per-source shadow)
-#   4 Structure   - reserved: interior boundary conductances toward hallways/rooms
+#   4 Structure   - + delta_g interior boundary channels (control/zone_graph.py)
 # Every level trains on every observation regardless of the ceiling; the
 # ceiling only gates which one may serve. Selection is by accuracy (innovation
 # EMA) with a parsimony rule: the simplest level within tolerance of the best
 # fit serves, so complexity is only ever used when it earns its keep.
 # ---------------------------------------------------------------------------
-MODEL_COMPLEXITY_LEVELS = (1, 2, 3)  # 4 is reserved for interior boundaries
+MODEL_COMPLEXITY_LEVELS = (1, 2, 3, 4)  # 4: interior boundary channels, opt-in per room ceiling
 MODEL_COMPLEXITY_DEFAULT = 3  # Today's model: every channel trains and serves
 LADDER_MIN_UPDATES = 40  # Shadow-level samples before it may serve
 LADDER_TOLERANCE_REL = 0.10  # A better model must also beat the serving one by 10 % relative
@@ -382,7 +419,7 @@ DEFAULT_MOLD_F_RSI = 0.80  # DIN 4108-2 temperature factor; realistic for standa
 # tau_minutes: exponential decay time constant of residual heat after heating stops
 # initial_fraction: fraction of beta_h at t=0 (fully charged thermal mass)
 # tau_charge_minutes: time constant for thermal mass to charge (how long heating must run)
-# min_run_minutes: minimum heating run time for the MPC optimizer
+# min_run_minutes: minimum heating run time for the RHC optimizer
 HEATING_SYSTEM_PROFILES: dict[str, dict[str, float]] = {
     "radiator": {
         "tau_minutes": 10.0,
@@ -399,7 +436,7 @@ HEATING_SYSTEM_PROFILES: dict[str, dict[str, float]] = {
 }
 RESIDUAL_HEAT_CUTOFF = 0.02  # below this q_residual is treated as zero
 # Only radiator rooms learn their residual heat and stop a run early on it; underfloor
-# keeps its own pre-heat synthesis (mpc_optimizer) with the fixed profile.
+# keeps its own pre-heat synthesis (rhc_optimizer) with the fixed profile.
 HEATING_SYSTEM_RADIATOR = "radiator"
 
 # Learned residual heat: after each heating run the room is watched for
@@ -602,7 +639,7 @@ TOU_PRICE_HISTORY_WINDOW_S = 14 * 24 * 3600.0
 # cycle; the write only matters on values, not ticks).
 TOU_PRICE_HISTORY_SAVE_MIN_INTERVAL_S = 60.0
 
-# How far ahead the tariff timeline is built (minutes). Covers the MPC's
+# How far ahead the tariff timeline is built (minutes). Covers the RHC's
 # longest pre-heat lead (12 h) plus margin.
 TOU_TIMELINE_HORIZON_MINUTES = 960
 
@@ -733,7 +770,7 @@ def tou_cost_for_tier(tier: str, settings: dict[str, Any] | None, rate: float | 
 
 
 def tou_price_multiplier(tier: str, settings: dict[str, Any] | None = None, rate: float | None = None) -> float:
-    """Bounded cost weight the MPC applies to a block.
+    """Bounded cost weight the RHC applies to a block.
 
     The unit is cost-weighted kWh: cost per kWh divided by the average known
     cost. A free or credit-priced source maps to the floor, never zero, never
@@ -767,7 +804,7 @@ TOU_SOURCE_EXTRA = "extra_tiers"
 TOU_EXTRA_TIER_KINDS = ["binary_on", "numeric_above", "numeric_below", "state"]
 TOU_EXTRA_TIER_ID_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_")
 
-#: Bounds for the MPC's cost weight. A zero or negative cost (free solar,
+#: Bounds for the RHC's cost weight. A zero or negative cost (free solar,
 #: export credit) reads as "as cheap as it gets" but never as zero: a free
 #: source is highly favored, not an unbounded request for infinite energy.
 #: The spread also stops a cheap source from making every paid tier look like

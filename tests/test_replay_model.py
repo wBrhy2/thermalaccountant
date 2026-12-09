@@ -119,11 +119,10 @@ def test_replay_trains_then_resyncs_across_gaps():
 
 def test_override_export_interpolation(tmp_path: Path):
     p = tmp_path / "export.csv"
-    t0 = 1_700_000_000.0
     p.write_text(
         "Last Seen,State\n"
-        f"2023-11-14T22:13:20Z,10.0\n"
-        f"2023-11-14T22:23:20Z,20.0\n"
+        "2023-11-14T22:13:20Z,10.0\n"
+        "2023-11-14T22:23:20Z,20.0\n"
     )
     series = replay_model.parse_override_export(p)
     assert len(series) == 2

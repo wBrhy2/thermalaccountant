@@ -28,7 +28,7 @@ export const MAX_CO2_THRESHOLD = 5000;
 /** Air counts as good again below this share of the threshold; mirrors AIR_QUALITY_CLEAR_FACTOR. */
 export const AIR_QUALITY_CLEAR_FACTOR = 0.8;
 
-/** MPC data gate; mirror MIN_IDLE_UPDATES, MIN_ACTIVE_UPDATES and MPC_MAX_PREDICTION_STD (mpc_controller). */
-export const MPC_MIN_IDLE_SAMPLES = 60;
-export const MPC_MIN_ACTIVE_SAMPLES = 20;
-export const MPC_MAX_PREDICTION_STD = 0.5;
+/** RHC data gate; mirror MIN_IDLE_UPDATES, MIN_ACTIVE_UPDATES and RHC_MAX_PREDICTION_STD (rhc_controller). */
+export const RHC_MIN_IDLE_SAMPLES = 60;
+export const RHC_MIN_ACTIVE_SAMPLES = 20;
+export const RHC_MAX_PREDICTION_STD = 0.5;

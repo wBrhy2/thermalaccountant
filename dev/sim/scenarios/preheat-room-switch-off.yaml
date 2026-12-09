@@ -5,7 +5,7 @@ description: >
   through the eco night from 22:00; switched off it must stay idle until shortly before the
   block (#478).
 refs: [478]
-tags: [trv, mpc, preheat]
+tags: [trv, rhc, preheat]
 start: 2026-01-12T00:00
 duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -32,7 +32,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - {id: boiler, name: Boiler, members: [climate.bedroom_trv], master_entity: climate.heating_boiler, min_run_minutes: 5, min_off_minutes: 5}
   rooms:

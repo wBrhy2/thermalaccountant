@@ -24,7 +24,7 @@ helpers:
 thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
-    control_mode: mpc
+    control_mode: rhc
   rooms:
     living_room:
       devices: [{entity_id: climate.lr_ir_ac, type: ac}]

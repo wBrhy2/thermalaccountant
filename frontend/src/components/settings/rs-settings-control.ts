@@ -17,7 +17,7 @@ import "../shared/rs-segmented";
 @customElement("rs-settings-control")
 export class RsSettingsControl extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   @property({ type: Number }) public outdoorCoolingMin = 16;
   @property({ type: Number }) public outdoorHeatingMax = 22;
   @property({ type: Boolean }) public predictionEnabled = true;
@@ -33,7 +33,7 @@ export class RsSettingsControl extends RsSettingsBase {
         <rs-segmented
           .label=${localize("settings.control_mode", l)}
           .options=${[
-            { value: "mpc", label: localize("settings.control_mode_mpc", l), icon: "mdi:brain" },
+            { value: "rhc", label: localize("settings.control_mode_rhc", l), icon: "mdi:brain" },
             {
               value: "bangbang",
               label: localize("settings.control_mode_simple", l),
@@ -42,7 +42,7 @@ export class RsSettingsControl extends RsSettingsBase {
           ]}
           .value=${this.controlMode}
           @value-changed=${(e: CustomEvent<{ value: string }>) =>
-            this._setControlMode(e.detail.value as "mpc" | "bangbang")}
+            this._setControlMode(e.detail.value as "rhc" | "bangbang")}
         ></rs-segmented>
         <p class="hint">${localize("settings.control_mode_hint", l)}</p>
       </div>
@@ -115,7 +115,7 @@ export class RsSettingsControl extends RsSettingsBase {
     `;
   }
 
-  private _setControlMode(mode: "mpc" | "bangbang") {
+  private _setControlMode(mode: "rhc" | "bangbang") {
     if (this.controlMode === mode) return;
     this._fire("controlMode", mode);
   }

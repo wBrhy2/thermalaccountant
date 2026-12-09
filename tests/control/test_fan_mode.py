@@ -7,8 +7,8 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MODE_IDLE, TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
-    MPCController,
+from custom_components.thermalaccountant.control.rhc_controller import (
+    RHCController,
     _last_commands,
     async_idle_device,
     clear_command_cache,
@@ -297,7 +297,7 @@ async def test_failed_fan_mode_send_is_retried_without_state_feedback():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_idle_respects_fan_only():
+async def test_rhc_apply_idle_respects_fan_only():
     """async_apply(MODE_IDLE) with AC device that has idle_action='fan_only' uses fan_only."""
     _last_commands.clear()
     hass = build_hass()
@@ -323,7 +323,7 @@ async def test_mpc_apply_idle_respects_fan_only():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -344,7 +344,7 @@ async def test_mpc_apply_idle_respects_fan_only():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_idle_forced_on_overrides_fan_only():
+async def test_rhc_apply_idle_forced_on_overrides_fan_only():
     """Device in compressor_forced_on during IDLE is left running, NOT switched to fan_only."""
     _last_commands.clear()
     hass = build_hass()
@@ -369,7 +369,7 @@ async def test_mpc_apply_idle_forced_on_overrides_fan_only():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -386,7 +386,7 @@ async def test_mpc_apply_idle_forced_on_overrides_fan_only():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_heating_forced_off_fan_only():
+async def test_rhc_apply_heating_forced_off_fan_only():
     """AC with idle_action='fan_only' in compressor_forced_off during HEATING uses fan_only."""
     _last_commands.clear()
     hass = build_hass()
@@ -411,7 +411,7 @@ async def test_mpc_apply_heating_forced_off_fan_only():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -430,7 +430,7 @@ async def test_mpc_apply_heating_forced_off_fan_only():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_call_hvac_off_uses_idle_action():
+async def test_rhc_apply_call_hvac_off_uses_idle_action():
     """Verify _call('set_hvac_mode', hvac_mode='off') delegates to async_idle_device."""
     _last_commands.clear()
     hass = build_hass()
@@ -465,7 +465,7 @@ async def test_mpc_apply_call_hvac_off_uses_idle_action():
         },
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -642,12 +642,12 @@ async def test_async_idle_device_low_no_min_temp_and_no_targets_is_noop():
 
 
 # ---------------------------------------------------------------------------
-# MPCController integration — "low" idle_action
+# RHCController integration — "low" idle_action
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_heating_forced_off_trv_low():
+async def test_rhc_apply_heating_forced_off_trv_low():
     """TRV with idle_action='low' in compressor_forced_off during HEATING lowers to min_temp."""
     _last_commands.clear()
     hass = build_hass()
@@ -673,7 +673,7 @@ async def test_mpc_apply_heating_forced_off_trv_low():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -700,7 +700,7 @@ async def test_mpc_apply_heating_forced_off_trv_low():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_call_hvac_off_delegates_low():
+async def test_rhc_apply_call_hvac_off_delegates_low():
     """_call('set_hvac_mode', hvac_mode='off') delegates to LOW branch for idle_action='low'."""
     _last_commands.clear()
     hass = build_hass()
@@ -736,7 +736,7 @@ async def test_mpc_apply_call_hvac_off_delegates_low():
         },
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -762,7 +762,7 @@ async def test_mpc_apply_call_hvac_off_delegates_low():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_heat_source_inactive_trv_low():
+async def test_rhc_apply_heat_source_inactive_trv_low():
     """Heat Source Orchestration: inactive TRV with idle_action='low' lowers to min_temp."""
     _last_commands.clear()
     hass = build_hass()
@@ -843,7 +843,7 @@ async def test_mpc_apply_heat_source_inactive_trv_low():
     )
 
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -1100,7 +1100,7 @@ async def test_async_idle_device_setback_redundancy():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_idle_respects_setback():
+async def test_rhc_apply_idle_respects_setback():
     """async_apply(MODE_IDLE) with AC device that has idle_action='setback' uses setback temp."""
     clear_command_cache()
     hass = build_hass()
@@ -1126,7 +1126,7 @@ async def test_mpc_apply_idle_respects_setback():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -1148,7 +1148,7 @@ async def test_mpc_apply_idle_respects_setback():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_idle_forced_on_overrides_setback():
+async def test_rhc_apply_idle_forced_on_overrides_setback():
     """Device in compressor_forced_on during IDLE keeps its setpoint, NOT the setback offset."""
     clear_command_cache()
     hass = build_hass()
@@ -1174,7 +1174,7 @@ async def test_mpc_apply_idle_forced_on_overrides_setback():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -1190,7 +1190,7 @@ async def test_mpc_apply_idle_forced_on_overrides_setback():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_call_hvac_off_delegates_setback():
+async def test_rhc_apply_call_hvac_off_delegates_setback():
     """_call('set_hvac_mode', 'off') delegates to async_idle_device which applies setback.
 
     Uses a TRV with setback to test the _call delegation path. In practice,
@@ -1230,7 +1230,7 @@ async def test_mpc_apply_call_hvac_off_delegates_setback():
         },
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -1373,7 +1373,7 @@ async def test_async_idle_device_without_force_off_keeps_fan_only():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_idle_force_off_overrides_fan_only():
+async def test_rhc_apply_idle_force_off_overrides_fan_only():
     """async_apply(MODE_IDLE, force_off=True) turns a fan_only AC off."""
     clear_command_cache()
     hass = build_hass()
@@ -1398,7 +1398,7 @@ async def test_mpc_apply_idle_force_off_overrides_fan_only():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -1415,7 +1415,7 @@ async def test_mpc_apply_idle_force_off_overrides_fan_only():
 
 
 @pytest.mark.asyncio
-async def test_mpc_apply_idle_force_off_keeps_low_exempt():
+async def test_rhc_apply_idle_force_off_keeps_low_exempt():
     """async_apply(MODE_IDLE, force_off=True) leaves an idle_action='low' TRV out of off-mode."""
     clear_command_cache()
     hass = build_hass()
@@ -1441,7 +1441,7 @@ async def test_mpc_apply_idle_force_off_keeps_low_exempt():
         }
     ]
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -1461,7 +1461,7 @@ async def test_mpc_apply_idle_force_off_keeps_low_exempt():
 @pytest.mark.asyncio
 async def test_speed_from_an_earlier_fan_only_period_does_not_count():
     """Back in fan_only after cooling: a speed that failed to go out now is retried, not taken from before."""
-    from custom_components.thermalaccountant.control.mpc_controller import _remember_command
+    from custom_components.thermalaccountant.control.rhc_controller import _remember_command
 
     clear_command_cache()
     hass = build_hass()
@@ -1495,7 +1495,7 @@ async def test_speed_from_an_earlier_fan_only_period_does_not_count():
     ],
 )
 def test_match_fan_mode(fan_modes, desired, expected):
-    from custom_components.thermalaccountant.control.mpc_controller import match_fan_mode
+    from custom_components.thermalaccountant.control.rhc_controller import match_fan_mode
 
     state = MagicMock()
     state.attributes = {"fan_modes": fan_modes}

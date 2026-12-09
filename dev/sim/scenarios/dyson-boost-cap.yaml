@@ -21,7 +21,7 @@ house:
 thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
-    control_mode: mpc
+    control_mode: rhc
   rooms:
     study:
       devices: [{entity_id: climate.dyson, type: ac}]

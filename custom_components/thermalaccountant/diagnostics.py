@@ -11,13 +11,13 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant
 
 from .const import DEFAULT_CONTROL_MODE, DOMAIN, HEATING_SYSTEM_RADIATOR, VERSION
-from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at
 from .control.residual_heat import residual_tau
+from .control.rhc_controller import _active_targets, _last_commands, _now, _sent_at
 from .utils.history_store import DETAIL_FIELDS
 
 # v2 adds what a simulation needs to rebuild a setup (device capabilities, referenced
 # entity states, full EKF state, schedule blocks, 48 h history).
-DIAGNOSTICS_SCHEMA_VERSION = 2
+DIAGNOSTICS_SCHEMA_VERSION = 3  # v3 added the zone_graph block (interior boundaries)
 HISTORY_48H_MAX_ROWS = 1000
 _ROOM_ENTITY_KEYS = (
     "temperature_sensor",
@@ -129,6 +129,8 @@ def _build_entity_states(hass: HomeAssistant, config: dict) -> dict[str, dict[st
         ids.extend(config.get(key) or [])
     for key in ("schedules", "cover_schedules", "ancillary_sources"):
         ids.extend(str(s.get("entity_id", "")) if isinstance(s, dict) else "" for s in config.get(key) or [])
+    for b in config.get("interior_boundaries") or []:
+        ids.append(str(b.get("sensor_entity", "")) if isinstance(b, dict) else "")
     now = time.time()
     result: dict[str, dict[str, Any]] = {}
     for eid in ids:
@@ -261,7 +263,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             "device_setpoint": None,
             "window_open": False,
             "override_active": False,
-            "mpc_active": False,
+            "rhc_active": False,
             "confidence": None,
             "presence_away": False,
             "force_off": False,
@@ -425,6 +427,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
     if coordinator:
         valve = _build_valve_state(coordinator)
 
+    # Interior boundary zone graph: rooms + hallways, door states, estimated temps
+    zone_graph: dict[str, Any] = {}
+    if coordinator:
+        zone_graph = coordinator._zone_graph.for_diagnostics()
+
     return {
         "schema_version": DIAGNOSTICS_SCHEMA_VERSION,
         "integration": {
@@ -445,6 +452,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "history_48h": history_48h,
         "compressor_groups": compressor,
         "valve_protection": valve,
+        "zone_graph": zone_graph,
         "coil_dry_state": (coordinator._coil_dry_manager.get_state() if coordinator is not None else {}),
         # Live AC sensor offsets {entity: {"heat"|"cool"|"idle": [offset K, readings]}}; settings hold the last save
         "ac_head_offsets": (coordinator._head_offsets.get_state() if coordinator is not None else {}),

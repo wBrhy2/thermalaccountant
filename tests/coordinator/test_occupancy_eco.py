@@ -97,8 +97,8 @@ async def test_schedule_off_action_off_is_not_raised_to_eco(hass, mock_config_en
 
 
 @pytest.mark.asyncio
-async def test_mpc_horizon_sees_the_empty_room(hass, mock_config_entry):
-    """The resolver for the MPC horizon gets the vacancy too, else it pre-heats an empty room."""
+async def test_rhc_horizon_sees_the_empty_room(hass, mock_config_entry):
+    """The resolver for the RHC horizon gets the vacancy too, else it pre-heats an empty room."""
     with patch.object(schedule_utils, "make_target_resolver", wraps=schedule_utils.make_target_resolver) as resolver:
         await _run(hass, mock_config_entry, OCCUPANCY_ROOM)
     assert resolver.call_args.kwargs["room_vacant"] is True

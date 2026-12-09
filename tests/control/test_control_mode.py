@@ -1,4 +1,4 @@
-"""Global control_mode setting: "bangbang" disables MPC decisions, "mpc" (default) keeps them."""
+"""Global control_mode setting: "bangbang" disables RHC decisions, "rhc" (default) keeps them."""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ import pytest
 
 from custom_components.thermalaccountant.const import (
     CONTROL_MODE_BANGBANG,
-    CONTROL_MODE_MPC,
+    CONTROL_MODE_RHC,
     DEFAULT_CONTROL_MODE,
     MODE_HEATING,
     MODE_IDLE,
     TargetTemps,
 )
-from custom_components.thermalaccountant.control.mpc_controller import (
-    MPCController,
-    is_mpc_active,
-    is_mpc_enabled,
+from custom_components.thermalaccountant.control.rhc_controller import (
+    RHCController,
+    is_rhc_active,
+    is_rhc_enabled,
 )
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
@@ -33,8 +33,8 @@ def _trained_manager() -> RoomModelManager:
     return mgr
 
 
-def _controller(settings: dict | None, **kwargs) -> MPCController:
-    return MPCController(
+def _controller(settings: dict | None, **kwargs) -> RHCController:
+    return RHCController(
         build_hass(),
         make_room(),
         model_manager=kwargs.pop("model_manager", _trained_manager()),
@@ -45,8 +45,8 @@ def _controller(settings: dict | None, **kwargs) -> MPCController:
     )
 
 
-def test_default_is_mpc():
-    assert DEFAULT_CONTROL_MODE == CONTROL_MODE_MPC
+def test_default_is_rhc():
+    assert DEFAULT_CONTROL_MODE == CONTROL_MODE_RHC
 
 
 @pytest.mark.parametrize(
@@ -54,25 +54,25 @@ def test_default_is_mpc():
     [
         (None, True),
         ({}, True),
-        ({"control_mode": CONTROL_MODE_MPC}, True),
+        ({"control_mode": CONTROL_MODE_RHC}, True),
         ({"control_mode": CONTROL_MODE_BANGBANG}, False),
     ],
 )
-def test_is_mpc_enabled(settings, expected):
-    assert is_mpc_enabled(settings) is expected
+def test_is_rhc_enabled(settings, expected):
+    assert is_rhc_enabled(settings) is expected
 
 
-def test_is_mpc_active_false_in_bangbang_even_when_trained():
+def test_is_rhc_active_false_in_bangbang_even_when_trained():
     mgr = _trained_manager()
-    assert is_mpc_active(mgr, "living_room", True, False, 20.0, 5.0) is True
-    assert is_mpc_active(mgr, "living_room", True, False, 20.0, 5.0, settings={"control_mode": "mpc"}) is True
-    assert is_mpc_active(mgr, "living_room", True, False, 20.0, 5.0, settings={"control_mode": "bangbang"}) is False
+    assert is_rhc_active(mgr, "living_room", True, False, 20.0, 5.0) is True
+    assert is_rhc_active(mgr, "living_room", True, False, 20.0, 5.0, settings={"control_mode": "rhc"}) is True
+    assert is_rhc_active(mgr, "living_room", True, False, 20.0, 5.0, settings={"control_mode": "bangbang"}) is False
 
 
 @pytest.mark.asyncio
 async def test_bangbang_never_runs_the_optimizer():
     ctrl = _controller({"control_mode": CONTROL_MODE_BANGBANG})
-    ctrl._evaluate_mpc = MagicMock(side_effect=AssertionError("MPC must not run in bangbang mode"))
+    ctrl._evaluate_rhc = MagicMock(side_effect=AssertionError("RHC must not run in bangbang mode"))
 
     mode, pf = await ctrl.async_evaluate(17.0, TargetTemps(heat=21.0, cool=24.0))
 
@@ -85,7 +85,7 @@ async def test_bangbang_never_runs_the_optimizer():
 async def test_bangbang_idle_inside_hysteresis():
     """From idle, bang-bang waits for the hysteresis; it reports zero power."""
     ctrl = _controller({"control_mode": CONTROL_MODE_BANGBANG})
-    ctrl._evaluate_mpc = MagicMock(side_effect=AssertionError("MPC must not run in bangbang mode"))
+    ctrl._evaluate_rhc = MagicMock(side_effect=AssertionError("RHC must not run in bangbang mode"))
 
     mode, pf = await ctrl.async_evaluate(20.95, TargetTemps(heat=21.0, cool=24.0))
 
@@ -93,23 +93,23 @@ async def test_bangbang_idle_inside_hysteresis():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("settings", [None, {}, {"control_mode": CONTROL_MODE_MPC}])
-async def test_mpc_mode_and_default_use_the_optimizer(settings):
+@pytest.mark.parametrize("settings", [None, {}, {"control_mode": CONTROL_MODE_RHC}])
+async def test_rhc_mode_and_default_use_the_optimizer(settings):
     ctrl = _controller(settings)
-    ctrl._evaluate_mpc = MagicMock(return_value=(MODE_HEATING, 0.4))
+    ctrl._evaluate_rhc = MagicMock(return_value=(MODE_HEATING, 0.4))
 
     mode, pf = await ctrl.async_evaluate(20.0, TargetTemps(heat=21.0, cool=24.0))
 
     assert (mode, pf) == (MODE_HEATING, 0.4)
-    ctrl._evaluate_mpc.assert_called_once()
+    ctrl._evaluate_rhc.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_mpc_mode_still_falls_back_to_bangbang_while_learning():
+async def test_rhc_mode_still_falls_back_to_bangbang_while_learning():
     mgr = _trained_manager()
     mgr.get_prediction_std = MagicMock(return_value=0.9)
-    ctrl = _controller({"control_mode": CONTROL_MODE_MPC}, model_manager=mgr)
-    ctrl._evaluate_mpc = MagicMock(side_effect=AssertionError("model not confident"))
+    ctrl = _controller({"control_mode": CONTROL_MODE_RHC}, model_manager=mgr)
+    ctrl._evaluate_rhc = MagicMock(side_effect=AssertionError("model not confident"))
 
     mode, pf = await ctrl.async_evaluate(17.0, TargetTemps(heat=21.0, cool=24.0))
 

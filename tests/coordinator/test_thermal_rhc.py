@@ -1,4 +1,4 @@
-"""Tests for EKF training, device observation, MPC path in coordinator, residual heat tracking."""
+"""Tests for EKF training, device observation, RHC path in coordinator, residual heat tracking."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.thermalaccountant.control.mpc_controller import MPCController
+from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
 from .conftest import (
     SAMPLE_ROOM,
@@ -17,17 +17,17 @@ from .conftest import (
 )
 
 
-class TestCoordinatorMPCIntegration:
-    """Integration tests for the coordinator -> MPCController -> optimizer chain."""
+class TestCoordinatorRHCIntegration:
+    """Integration tests for the coordinator -> RHCController -> optimizer chain."""
 
     @pytest.mark.asyncio
-    async def test_trained_model_processes_through_mpc_path(self, hass, mock_config_entry):
-        """A room with a trained thermal model goes through the full MPC path."""
+    async def test_trained_model_processes_through_rhc_path(self, hass, mock_config_entry):
+        """A room with a trained thermal model goes through the full RHC path."""
         room = {
             **SAMPLE_ROOM,
-            "area_id": "mpc_room",
+            "area_id": "rhc_room",
         }
-        store = _make_store_mock({"mpc_room": room})
+        store = _make_store_mock({"rhc_room": room})
         hass.data = {"thermalaccountant": {"store": store}}
 
         hass.states.get = MagicMock(side_effect=make_mock_states_get(temp="17.0", humidity="50.0"))
@@ -37,21 +37,21 @@ class TestCoordinatorMPCIntegration:
 
         # Pre-train the model so it has valid parameters
         mgr = coordinator._model_manager
-        mgr.update("mpc_room", 17.5, 5.0, "heating", 5.0)
-        mgr.update("mpc_room", 18.0, 5.0, "heating", 5.0)
-        # Force low prediction std so the MPC path is taken (not bang-bang)
+        mgr.update("rhc_room", 17.5, 5.0, "heating", 5.0)
+        mgr.update("rhc_room", 18.0, 5.0, "heating", 5.0)
+        # Force low prediction std so the RHC path is taken (not bang-bang)
         mgr.get_prediction_std = MagicMock(return_value=0.1)
 
         data = await coordinator._async_update_data()
 
-        room_state = data["rooms"]["mpc_room"]
+        room_state = data["rooms"]["rhc_room"]
         assert room_state["current_temp"] == 17.0
         assert room_state["target_temp"] == 21.0
         assert room_state["mode"] == "heating"
         assert room_state["confidence"] is not None
-        # Verify climate service was called (MPC decided to heat)
+        # Verify climate service was called (RHC decided to heat)
         assert hass.services.async_call.called
-        # Verify prediction_std was checked (MPC path selection)
+        # Verify prediction_std was checked (RHC path selection)
         mgr.get_prediction_std.assert_called()
 
     @pytest.mark.asyncio
@@ -78,8 +78,8 @@ class TestCoordinatorMPCIntegration:
         assert room_state["target_temp"] == 21.0
 
     @pytest.mark.asyncio
-    async def test_mpc_with_weather_forecast(self, hass, mock_config_entry):
-        """Coordinator passes weather forecast to MPCController for horizon planning."""
+    async def test_rhc_with_weather_forecast(self, hass, mock_config_entry):
+        """Coordinator passes weather forecast to RHCController for horizon planning."""
         room = {
             **SAMPLE_ROOM,
             "area_id": "forecast_room",
@@ -110,7 +110,7 @@ class TestCoordinatorMPCIntegration:
 
         coordinator = _create_coordinator(hass, mock_config_entry)
 
-        # Pre-train and force MPC path
+        # Pre-train and force RHC path
         mgr = coordinator._model_manager
         mgr.update("forecast_room", 17.5, 3.0, "heating", 5.0)
         mgr.update("forecast_room", 18.0, 3.0, "heating", 5.0)
@@ -125,7 +125,7 @@ class TestCoordinatorMPCIntegration:
         assert len(weather_calls) >= 1
 
     @pytest.mark.asyncio
-    async def test_mpc_updates_thermal_model_after_processing(self, hass, mock_config_entry):
+    async def test_rhc_updates_thermal_model_after_processing(self, hass, mock_config_entry):
         """Coordinator updates the thermal model with observations after room processing."""
         room = {
             **SAMPLE_ROOM,
@@ -149,8 +149,8 @@ class TestCoordinatorMPCIntegration:
         assert coordinator._ekf_training.last_temps["learning_room"] == 18.5
 
     @pytest.mark.asyncio
-    async def test_coordinator_mpc_idle_at_target(self, hass, mock_config_entry):
-        """Full chain: MPC should produce idle when room is at target temperature."""
+    async def test_coordinator_rhc_idle_at_target(self, hass, mock_config_entry):
+        """Full chain: RHC should produce idle when room is at target temperature."""
         room = {
             **SAMPLE_ROOM,
             "area_id": "idle_room",
@@ -435,7 +435,7 @@ class TestResidualHeatLearning:
         assert coordinator._previous_modes.get(aid) == "heating"
         # A long run: the radiators are fully charged
         coordinator._residual_tracker._on_since[aid] = time.time() - 3600
-        with patch("custom_components.thermalaccountant.coordinator.MPCController", wraps=MPCController) as ctrl:
+        with patch("custom_components.thermalaccountant.coordinator.RHCController", wraps=RHCController) as ctrl:
             result = await coordinator._async_update_data()
         heat_run = ctrl.call_args.kwargs["heat_run"]
         assert heat_run is not None and heat_run[0] == pytest.approx(60.0, abs=0.5)
@@ -453,7 +453,7 @@ class TestResidualHeatLearning:
         coordinator._residual_tracker._on_since[aid] = time.time() - 3600
         with (
             patch.object(coordinator._residual_learner, "step", return_value=None) as step,
-            patch("custom_components.thermalaccountant.coordinator.MPCController", wraps=MPCController) as ctrl,
+            patch("custom_components.thermalaccountant.coordinator.RHCController", wraps=RHCController) as ctrl,
         ):
             result = await coordinator._async_update_data()
         assert step.call_args.kwargs["system_type"] == ""
@@ -477,7 +477,7 @@ class TestResidualHeatLearning:
         coordinator._model_manager.update_residual_scale(aid, 3.0)
         await coordinator._async_update_data()
         coordinator._residual_tracker._on_since[aid] = time.time() - 3600
-        with patch("custom_components.thermalaccountant.coordinator.MPCController", wraps=MPCController) as ctrl:
+        with patch("custom_components.thermalaccountant.coordinator.RHCController", wraps=RHCController) as ctrl:
             await coordinator._async_update_data()
         assert ctrl.call_args.kwargs["residual_scale"] == pytest.approx(
             coordinator._model_manager.get_residual_scale(aid)
@@ -501,7 +501,7 @@ class TestResidualHeatLearning:
         assert coordinator._model_manager.get_residual_scale(aid) * tau == pytest.approx(2.0 * 10.0)
         with (
             patch.object(coordinator._residual_learner, "step", return_value=None) as step,
-            patch("custom_components.thermalaccountant.coordinator.MPCController", wraps=MPCController) as ctrl,
+            patch("custom_components.thermalaccountant.coordinator.RHCController", wraps=RHCController) as ctrl,
         ):
             await coordinator._async_update_data()
         assert step.call_args.kwargs["tau_minutes"] == pytest.approx(tau)
@@ -535,8 +535,8 @@ AC_STANDIN_CLIMATE = {
 }
 
 
-class TestPriorMpcStandIn:
-    """Compressor rooms run stand-in-prior MPC instead of bang-bang while calibrating."""
+class TestPriorRhcStandIn:
+    """Compressor rooms run stand-in-prior RHC instead of bang-bang while calibrating."""
 
     def _ac_room(self, **extra_cfg):
         return {
@@ -564,19 +564,19 @@ class TestPriorMpcStandIn:
         assert mgr.get_model("seed_room").Q_heat == pytest.approx(learned, rel=1e-9)
 
     def test_auto_enable_rules(self):
-        from custom_components.thermalaccountant.control.mpc_controller import is_prior_mpc_enabled
+        from custom_components.thermalaccountant.control.rhc_controller import is_prior_rhc_enabled
 
         ac_room = {"devices": [{"entity_id": "climate.split", "type": "ac"}]}
         trv_room = {"devices": [{"entity_id": "climate.trv", "type": "trv"}]}
-        assert is_prior_mpc_enabled(ac_room, {})
-        assert not is_prior_mpc_enabled(trv_room, {})
-        assert is_prior_mpc_enabled(trv_room, {"compressor_groups": [{"members": ["climate.trv"]}]})
-        assert is_prior_mpc_enabled({"devices": [], "acs": ["climate.old"]}, {})
-        assert not is_prior_mpc_enabled({**ac_room, "prior_mpc_enabled": False}, {})
-        assert is_prior_mpc_enabled({**trv_room, "prior_mpc_enabled": True}, {})
+        assert is_prior_rhc_enabled(ac_room, {})
+        assert not is_prior_rhc_enabled(trv_room, {})
+        assert is_prior_rhc_enabled(trv_room, {"compressor_groups": [{"members": ["climate.trv"]}]})
+        assert is_prior_rhc_enabled({"devices": [], "acs": ["climate.old"]}, {})
+        assert not is_prior_rhc_enabled({**ac_room, "prior_rhc_enabled": False}, {})
+        assert is_prior_rhc_enabled({**trv_room, "prior_rhc_enabled": True}, {})
 
     @pytest.mark.asyncio
-    async def test_uncalibrated_ac_room_runs_capped_mpc(self, hass, mock_config_entry):
+    async def test_uncalibrated_ac_room_runs_capped_rhc(self, hass, mock_config_entry):
         room = self._ac_room()
         store = _make_store_mock({"standin_room": room})
         hass.data = {"thermalaccountant": {"store": store}}
@@ -591,8 +591,8 @@ class TestPriorMpcStandIn:
 
         # A fresh model would have made bang-bang report a flat 100 % power.
         assert state["mode"] == "heating"
-        assert state["prior_mpc_active"] is True
-        assert state["mpc_active"] is True
+        assert state["prior_rhc_active"] is True
+        assert state["rhc_active"] is True
         assert 0 < state["heating_power"] <= 50
         # The stand-in heater size (2.5 kW) replaced the legacy 800 W default prior.
         assert coordinator._model_manager.get_model("standin_room").Q_heat > 5.0
@@ -608,7 +608,7 @@ class TestPriorMpcStandIn:
 
     @pytest.mark.asyncio
     async def test_prior_off_keeps_bangbang(self, hass, mock_config_entry):
-        room = self._ac_room(prior_mpc_enabled=False)
+        room = self._ac_room(prior_rhc_enabled=False)
         store = _make_store_mock({"standin_room": room})
         hass.data = {"thermalaccountant": {"store": store}}
         hass.states.get = MagicMock(
@@ -621,7 +621,7 @@ class TestPriorMpcStandIn:
         state = data["rooms"]["standin_room"]
 
         assert state["mode"] == "heating"
-        assert state["prior_mpc_active"] is False
+        assert state["prior_rhc_active"] is False
         assert state["heating_power"] == 100
 
     @pytest.mark.asyncio
@@ -637,5 +637,5 @@ class TestPriorMpcStandIn:
         state = data["rooms"]["trv_room"]
 
         assert state["mode"] == "heating"
-        assert state["prior_mpc_active"] is False
+        assert state["prior_rhc_active"] is False
         assert state["heating_power"] == 100

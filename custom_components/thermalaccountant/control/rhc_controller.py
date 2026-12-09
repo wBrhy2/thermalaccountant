@@ -1,4 +1,4 @@
-"""MPC-based climate controller for ThermalAccountant."""
+"""RHC-based climate controller for ThermalAccountant."""
 
 from __future__ import annotations
 
@@ -37,9 +37,9 @@ from ..const import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    PRIOR_MPC_ASSUMED_CAPACITY_W,
-    PRIOR_MPC_PF_FLOOR,
-    PRIOR_MPC_SETPOINT_DELTA_C,
+    PRIOR_RHC_ASSUMED_CAPACITY_W,
+    PRIOR_RHC_PF_FLOOR,
+    PRIOR_RHC_SETPOINT_DELTA_C,
     PROPORTIONAL_DEADBAND_C,
     PROPORTIONAL_DEADBAND_NEAR_TARGET_C,
     PROPORTIONAL_SETPOINT_DWELL_SECONDS,
@@ -73,8 +73,8 @@ from ..utils.device_utils import (
 )
 from ..utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp
 from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache
-from .mpc_optimizer import MPCOptimizer, MPCPlan, slow_start_penalty
 from .residual_heat import get_min_run_blocks, heat_min_run_blocks, mean_rebound
+from .rhc_optimizer import RHCOptimizer, RHCPlan, slow_start_penalty
 from .thermal_model import RoomModelManager
 
 if TYPE_CHECKING:
@@ -87,7 +87,7 @@ _SENTINEL: object = object()  # default marker for backward-compat keyword detec
 
 # Cache of last successfully sent command per climate entity.
 # Fallback for IR devices that don't report temperature attributes.
-# Persists across MPCController instances (created fresh each 30s cycle),
+# Persists across RHCController instances (created fresh each 30s cycle),
 # resets on integration reload (module reimport).
 _last_commands: dict[str, dict[str, Any]] = {}
 # Last successful command per (entity, service).  _last_commands keeps only the
@@ -111,7 +111,7 @@ _proportional_sent: dict[str, _ProportionalSend] = {}
 # Switch-on time of a dropped setpoint sent again this cycle: the dwell still ends from there
 _dwell_reasserting: dict[str, float] = {}
 # hvac states in which a lower setpoint means more cooling, not less output
-# Outcome of MPCController._call
+# Outcome of RHCController._call
 _CALL_SENT = "sent"  # a command went to the device
 _CALL_CONFIRMED = "confirmed"  # nothing sent: the device state or the sent-command cache already holds the value
 _CALL_SKIPPED = "skipped"  # nothing sent: deadband, unsupported mode or handled elsewhere
@@ -630,7 +630,7 @@ async def async_idle_device(
     ``use_setpoint_offset`` lets the setback keep a direct device's sensor
     offset (#369); the controller turns it off in Managed mode.
 
-    ``release_setback`` lists the hvac modes (``"heat"``/``"cool"``) the MPC plan
+    ``release_setback`` lists the hvac modes (``"heat"``/``"cool"``) the RHC plan
     expects no run of for ``SETBACK_RELEASE_BLOCKS``; a setback device in one of
     them is turned off instead of being held at the setback target (#255).
 
@@ -928,9 +928,9 @@ def _effective_ac_modes(state: Any) -> list[str]:
     return _ASSUMED_FULL_MODES
 
 
-# Maximum prediction uncertainty (degC) for MPC to be used.
-# Physical meaning: "use MPC when the 5-min prediction is accurate to ±0.5°C."
-MPC_MAX_PREDICTION_STD = 0.5
+# Maximum prediction uncertainty (degC) for RHC to be used.
+# Physical meaning: "use RHC when the 5-min prediction is accurate to ±0.5°C."
+RHC_MAX_PREDICTION_STD = 0.5
 
 # Planning parameters
 PLAN_DT_MINUTES = 5
@@ -953,12 +953,12 @@ HARD_OVERSHOOT_CEILING = 1.0  # °C — model-independent max overshoot before f
 # stop, so heating that an AC takes part in (also TRV + heat pump rooms, orchestrated
 # or not) uses the bang-bang hysteresis. Cooling with 0.2 K let a sunny room sit above
 # the cool target almost three times as long for ~7 % fewer starts (sim ekf-summer-ac).
-MPC_START_HYSTERESIS = 0.1
+RHC_START_HYSTERESIS = 0.1
 # A direct AC's own run continues at most this far past the target (a typical unit deadband)
 DIRECT_RUN_STOP_K = 0.5
 _TEMP_EPSILON = 1e-6  # sensor floats like 20.899999999999 still read 20.9
 
-# Minimum sample counts before MPC is allowed.
+# Minimum sample counts before RHC is allowed.
 # Each EKF update covers ~3 min (EKF_UPDATE_MIN_DT), so these correspond
 # to real-time requirements of ~3 h idle + ~1 h active-mode data.
 MIN_IDLE_UPDATES = 60  # ~3 h of idle data at 3-min EKF intervals
@@ -1065,8 +1065,8 @@ def fill_missing_targets(heat: float | None, cool: float | None, fallback: float
 
 
 def heat_start_hysteresis(ac_heats: bool, has_trvs: bool) -> float:
-    """Distance below the heat target a fast heating run starts at (see MPC_START_HYSTERESIS)."""
-    return BANGBANG_HEAT_HYSTERESIS if ac_heats or not has_trvs else MPC_START_HYSTERESIS
+    """Distance below the heat target a fast heating run starts at (see RHC_START_HYSTERESIS)."""
+    return BANGBANG_HEAT_HYSTERESIS if ac_heats or not has_trvs else RHC_START_HYSTERESIS
 
 
 def is_valve_modulating(devices: list[dict], acs_can_heat: bool, has_external_sensor: bool) -> bool:
@@ -1115,7 +1115,7 @@ def is_slow_heat(min_run_blocks: int) -> bool:
 
 
 def compute_horizon_blocks(model: Any, current_temp: float, target_temp: float | None) -> int:
-    """Adaptive MPC horizon in blocks: long enough to reach the target, at least MIN_HORIZON_HOURS."""
+    """Adaptive RHC horizon in blocks: long enough to reach the target, at least MIN_HORIZON_HOURS."""
     if target_temp is None:
         return int(MIN_HORIZON_HOURS * 60 / PLAN_DT_MINUTES)
     delta = abs(current_temp - target_temp) + 3.0  # extra margin
@@ -1133,7 +1133,7 @@ def compute_horizon_blocks(model: Any, current_temp: float, target_temp: float |
 
 
 def gentle_power(
-    optimizer: MPCOptimizer,
+    optimizer: RHCOptimizer,
     mode: str,
     current_temp: float,
     outdoor_temp: float,
@@ -1160,7 +1160,7 @@ def gentle_power(
     return max(pf, MIN_POWER_FRACTION) if pf_mode == mode else MIN_POWER_FRACTION
 
 
-def decide_mpc_action(
+def decide_rhc_action(
     action: str,
     power_fraction: float,
     current_temp: float,
@@ -1182,7 +1182,7 @@ def decide_mpc_action(
 ) -> tuple[str, float]:
     """Apply the controller's rules to the optimizer's first block.
 
-    Shared by ``MPCController._evaluate_mpc`` and the analytics prediction, so the
+    Shared by ``RHCController._evaluate_rhc`` and the analytics prediction, so the
     prediction line follows what ThermalAccountant actually does. Pure apart from the two
     callbacks: ``idle_drift(minutes)`` predicts the room without HVAC,
     ``continuation_power(mode, target)`` gives the power of a min-run continuation.
@@ -1262,7 +1262,7 @@ def decide_mpc_action(
                 return MODE_IDLE, 0.0
     elif action == MODE_COOLING:
         if previous_mode != MODE_COOLING and not cool_falling:
-            if current_temp < cool_now + MPC_START_HYSTERESIS + _TEMP_EPSILON:
+            if current_temp < cool_now + RHC_START_HYSTERESIS + _TEMP_EPSILON:
                 return MODE_IDLE, 0.0
     elif (
         not slow_heat
@@ -1353,12 +1353,12 @@ def infer_running_mode(hass: HomeAssistant, room_config: dict, before: float | N
     return MODE_IDLE
 
 
-def is_mpc_enabled(settings: dict | None) -> bool:
+def is_rhc_enabled(settings: dict | None) -> bool:
     """Return False when the user picked simple on/off control (``control_mode``)."""
     return bool((settings or {}).get("control_mode", DEFAULT_CONTROL_MODE) != CONTROL_MODE_BANGBANG)
 
 
-def is_mpc_active(
+def is_rhc_active(
     model_manager: RoomModelManager,
     area_id: str,
     can_heat: bool,
@@ -1369,20 +1369,20 @@ def is_mpc_active(
     settings: dict | None = None,
     room_sides: tuple[bool, bool] | None = None,
 ) -> bool:
-    """Check if MPC control is active for a room (the controller's gate).
+    """Check if RHC control is active for a room (the controller's gate).
 
     Used by coordinator and analytics. ``room_sides`` = (can_heat, can_cool) without the
     outdoor limits: when those limits close both sides, the sample gates judge the sides
     the room has. Without it a cool-only room in winter that never cooled read as ready
     (only the idle gate was left). The controller itself picks its path without it:
-    nothing may run then, its MPC path idles too.
+    nothing may run then, its RHC path idles too.
     """
-    if not is_mpc_enabled(settings):
+    if not is_rhc_enabled(settings):
         return False
     model = model_manager.get_model(area_id)
     Q_check = model.Q_heat if can_heat else (-model.Q_cool if can_cool else 0.0)
     pred_std = model_manager.get_prediction_std(area_id, Q_check, current_temp, outdoor_temp, PLAN_DT_MINUTES)
-    if pred_std >= MPC_MAX_PREDICTION_STD:
+    if pred_std >= RHC_MAX_PREDICTION_STD:
         return False
 
     if not can_heat and not can_cool and room_sides is not None:
@@ -1397,17 +1397,17 @@ def is_mpc_active(
     return True
 
 
-def is_prior_mpc_enabled(room_config: dict, settings: dict | None) -> bool:
-    """Whether an uncalibrated room runs MPC on stand-in priors instead of bang-bang.
+def is_prior_rhc_enabled(room_config: dict, settings: dict | None) -> bool:
+    """Whether an uncalibrated room runs RHC on stand-in priors instead of bang-bang.
 
     Bang-bang is binary and rides the full boost cap — the worst-COP corner for a
-    variable-speed compressor. The stand-in path keeps the MPC running off the seed
+    variable-speed compressor. The stand-in path keeps the RHC running off the seed
     model with a clamped output. A per-room switch wins; otherwise it auto-enables
     for rooms with a compressor: an AC-type device, or a device listed in the
     compressor-protection groups (whose min-run gating is exactly what gentle power
     commands want to steer).
     """
-    explicit = room_config.get("prior_mpc_enabled")
+    explicit = room_config.get("prior_rhc_enabled")
     if explicit is not None:
         return bool(explicit)
     devices = room_config.get("devices") or []
@@ -1427,8 +1427,8 @@ def is_prior_mpc_enabled(room_config: dict, settings: dict | None) -> bool:
     return False
 
 
-class MPCController:
-    """MPC-based climate controller for a single room.
+class RHCController:
+    """RHC-based climate controller for a single room.
 
     Falls back to bang-bang with hysteresis when model confidence is low.
     """
@@ -1460,6 +1460,7 @@ class MPCController:
         shading_factor: float = 1.0,
         q_occupancy: float = 0.0,
         q_aux: float = 0.0,
+        interior: list[tuple[float, float, str, float]] | None = None,
         q_rebound: float | None = None,
         previous_heat_sources: str = "none",
         head_offsets: HeadOffsetTracker | None = None,
@@ -1489,7 +1490,7 @@ class MPCController:
         self._target_resolver = target_resolver
         # Targets without the electricity price shift (only for rooms following the price)
         self._schedule_target_resolver = schedule_target_resolver
-        self.last_plan: MPCPlan | None = None
+        self.last_plan: RHCPlan | None = None
         self._peak_temps_unoccupied: list[float] | None = None
         self.q_solar = q_solar
         self._latitude = latitude
@@ -1513,26 +1514,28 @@ class MPCController:
         self.q_occupancy = q_occupancy
         # Ancillary heat duty matching the active estimator (coordinator-computed)
         self.q_aux = q_aux
+        # Interior boundary rows (g0, delta, law, t_other) of the zone graph; [] = none
+        self.interior = interior or []
         # AC rebound charge now (residual_heat); None leaves the air/mass term out
         self.q_rebound = q_rebound
         # Learned AC sensor offsets (device reading - room sensor); None leaves setpoints in the room frame
         self._head_offsets = head_offsets
         self._idle_targets: TargetTemps | None = None
         self._force_off = False
-        # Strictest heat / cool target within the MPC guard window (set by _evaluate_mpc)
+        # Strictest heat / cool target within the RHC guard window (set by _evaluate_rhc)
         self._lead_heat: float | None = None
         self._lead_cool: float | None = None
-        # What a running pre-heat/pre-cool aims at, for the live display (set by _evaluate_mpc)
+        # What a running pre-heat/pre-cool aims at, for the live display (set by _evaluate_rhc)
         self.preheat: dict[str, Any] | None = None
-        # hvac modes whose setback devices may switch off (set by _evaluate_mpc)
+        # hvac modes whose setback devices may switch off (set by _evaluate_rhc)
         self._setback_release: frozenset[str] = frozenset()
-        # Only the MPC path can end a setback in off (set by _evaluate_mpc)
+        # Only the RHC path can end a setback in off (set by _evaluate_rhc)
         self._planned = False
         # Devices the idle branch of async_apply holds at their setback target (#509)
         self.setback_eids: list[str] = []
 
         s = settings or {}
-        self._mpc_enabled = is_mpc_enabled(s)
+        self._rhc_enabled = is_rhc_enabled(s)
         self.outdoor_cooling_min = s.get("outdoor_cooling_min", DEFAULT_OUTDOOR_COOLING_MIN)
         self.outdoor_heating_max = s.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX)
 
@@ -1551,13 +1554,13 @@ class MPCController:
             self._devices, check_acs_can_heat(hass, room_config), self.has_external_sensor
         )
         self._ac_boost_delta = AC_BOOST_DELTA_MAX
-        # Stand-in-prior MPC for compressor rooms while the thermal model calibrates.
-        self._prior_mpc_allowed = is_prior_mpc_enabled(room_config, s)
+        # Stand-in-prior RHC for compressor rooms while the thermal model calibrates.
+        self._prior_rhc_allowed = is_prior_rhc_enabled(room_config, s)
         self.prior_path_used = False
         self._prior_path = False
-        if self._prior_mpc_allowed:
-            q_w = room_config.get("prior_mpc_q_heat")
-            q_w = float(q_w) if q_w is not None else PRIOR_MPC_ASSUMED_CAPACITY_W
+        if self._prior_rhc_allowed:
+            q_w = room_config.get("prior_rhc_q_heat")
+            q_w = float(q_w) if q_w is not None else PRIOR_RHC_ASSUMED_CAPACITY_W
             model_manager.ensure_priors(self._area_id, q_w, q_w)
 
     async def async_evaluate(
@@ -1590,11 +1593,11 @@ class MPCController:
             mode = self._evaluate_managed_mode(targets)
             return mode, 1.0  # managed mode: device self-regulates
 
-        if not self._mpc_enabled:
+        if not self._rhc_enabled:
             mode = self._evaluate_bangbang(current_temp, targets)
             return mode, 1.0 if mode != MODE_IDLE else 0.0
 
-        # Use the model's prediction uncertainty to decide MPC vs bang-bang.
+        # Use the model's prediction uncertainty to decide RHC vs bang-bang.
         # Compute std for the actual operating conditions (heating power as proxy).
         model = self._model_manager.get_model(self._area_id)
         can_heat, can_cool = self._get_can_heat_cool()
@@ -1611,17 +1614,17 @@ class MPCController:
             q_occupancy=self.q_occupancy,
             q_aux=self.q_aux,
         )
-        if pred_std < MPC_MAX_PREDICTION_STD and self._has_enough_data(can_heat, can_cool):
+        if pred_std < RHC_MAX_PREDICTION_STD and self._has_enough_data(can_heat, can_cool):
             self._prior_path = False
             self.prior_path_used = False
-            return self._evaluate_mpc(current_temp, targets)
-        if self._prior_mpc_allowed:
-            # Learning phase for a compressor room: MPC on the seed model with a
+            return self._evaluate_rhc(current_temp, targets)
+        if self._prior_rhc_allowed:
+            # Learning phase for a compressor room: RHC on the seed model with a
             # clamped output, not bang-bang. The cap lifts with model confidence,
-            # so the path meets calibrated MPC without a mode cliff.
-            mode, pf = self._evaluate_mpc(current_temp, targets)
+            # so the path meets calibrated RHC without a mode cliff.
+            mode, pf = self._evaluate_rhc(current_temp, targets)
             conf = max(0.0, min(1.0, self._model_manager.get_confidence(self._area_id)))
-            cap = PRIOR_MPC_PF_FLOOR + (1.0 - PRIOR_MPC_PF_FLOOR) * conf
+            cap = PRIOR_RHC_PF_FLOOR + (1.0 - PRIOR_RHC_PF_FLOOR) * conf
             self._prior_path = mode != MODE_IDLE
             self.prior_path_used = mode != MODE_IDLE
             return mode, min(pf, cap) if mode != MODE_IDLE else 0.0
@@ -1632,7 +1635,7 @@ class MPCController:
         return mode, 1.0 if mode != MODE_IDLE else 0.0
 
     def _has_enough_data(self, can_heat: bool, can_cool: bool) -> bool:
-        """Check if the model has enough samples for reliable MPC."""
+        """Check if the model has enough samples for reliable RHC."""
         n_idle, n_heating, n_cooling = self._model_manager.get_mode_counts(self._area_id)
         if n_idle < MIN_IDLE_UPDATES:
             return False
@@ -1660,7 +1663,7 @@ class MPCController:
 
     def _heat_min_run(self, system: str) -> int:
         """Heating min run in blocks; one block for radiators whose learned stored heat is large."""
-        if not self._mpc_enabled:
+        if not self._rhc_enabled:
             return get_min_run_blocks(system, PLAN_DT_MINUTES)
         return heat_min_run_blocks(
             system,
@@ -1778,12 +1781,12 @@ class MPCController:
             q_rebound=None if self.q_rebound is None else mean_rebound(self.q_rebound, False, dt_minutes),
         )
 
-    def _evaluate_mpc(
+    def _evaluate_rhc(
         self,
         current_temp: float | None,
         targets: TargetTemps,
     ) -> tuple[str, float]:
-        """MPC evaluation — use optimizer to determine action and power fraction."""
+        """RHC evaluation — use optimizer to determine action and power fraction."""
         if current_temp is None or (targets.heat is None and targets.cool is None):
             return MODE_IDLE, 0.0
 
@@ -1869,7 +1872,7 @@ class MPCController:
                 self.outdoor_heating_max,
             )
 
-            optimizer = MPCOptimizer(
+            optimizer = RHCOptimizer(
                 model=model,
                 can_heat=can_heat,
                 can_cool=can_cool,
@@ -1911,6 +1914,7 @@ class MPCController:
                 heat_run=self._heat_run,
                 schedule_heat_series=schedule_heat_series,
                 schedule_cool_series=schedule_cool_series,
+                interior=self.interior,
             )
             self.last_plan = plan
             # Shading can attenuate solar gain, never the body heat of whoever just
@@ -1944,7 +1948,7 @@ class MPCController:
             self._lead_heat = max(lead_heat) if lead_heat else None
             self._lead_cool = min(lead_cool) if lead_cool else None
             outdoor_now = outdoor_series[0]
-            action = decide_mpc_action(
+            action = decide_rhc_action(
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
                 current_temp,
@@ -2038,7 +2042,7 @@ class MPCController:
         return {"mode": mode, "target": lead, "at": math.ceil(hi)}
 
     def _gentle_power(
-        self, optimizer: MPCOptimizer, current_temp: float, outdoor_temp: float, mode: str, target: float
+        self, optimizer: RHCOptimizer, current_temp: float, outdoor_temp: float, mode: str, target: float
     ) -> float:
         """Closed-form power for *mode*, at least MIN_POWER_FRACTION."""
         return gentle_power(
@@ -2085,7 +2089,7 @@ class MPCController:
         # deliver a throttled fraction, the EKF learned a 3x heating rate from one). Simple
         # mode and slow heating systems keep the plain rule (UFH + split: the shorter
         # learning runs left the screed idle for hours on one seed).
-        capped = self._mpc_enabled and not is_slow_heat(get_min_run_blocks(self._run_system, PLAN_DT_MINUTES))
+        capped = self._rhc_enabled and not is_slow_heat(get_min_run_blocks(self._run_system, PLAN_DT_MINUTES))
         ceiling = HARD_OVERSHOOT_CEILING if capped else math.inf
         if self.previous_mode == MODE_HEATING and can_heat and heat_target is not None:
             if (
@@ -2190,7 +2194,7 @@ class MPCController:
         return compute_horizon_blocks(model, current_temp, target_temp)
 
     def _build_outdoor_series(self, n_blocks: int) -> list[float]:
-        """Build outdoor temperature series for the MPC horizon.
+        """Build outdoor temperature series for the RHC horizon.
 
         Block 0 uses the real-time outdoor sensor reading (most accurate for
         "now"). Subsequent blocks expand each hourly forecast entry to
@@ -2220,7 +2224,7 @@ class MPCController:
         return series[:n_blocks]
 
     def _build_solar_series(self, n_blocks: int) -> list[float]:
-        """Build solar irradiance series for MPC horizon from forecast cloud data."""
+        """Build solar irradiance series for RHC horizon from forecast cloud data."""
         from .solar import build_solar_series
 
         # Expand hourly cloud coverage to 5-min blocks (×12 per hour)
@@ -2240,19 +2244,19 @@ class MPCController:
             dt_minutes=PLAN_DT_MINUTES,
             cloud_series=cloud_per_block,
         )
-        # MPC uses unshaded solar to avoid oscillation feedback loop:
+        # RHC uses unshaded solar to avoid oscillation feedback loop:
         # covers deployed → low solar prediction → retract → high solar → deploy
         return series
 
     @property
     def predicted_peak_temp(self) -> float | None:
-        """Return the maximum predicted temperature over the MPC lookahead horizon.
+        """Return the maximum predicted temperature over the RHC lookahead horizon.
 
         Excludes occupancy heat: this value drives shading decisions, and covers
         cannot counteract metabolic gain (#418).
 
         Available after async_evaluate() has been called.
-        Returns None if no MPC plan was computed (bang-bang mode or insufficient data).
+        Returns None if no RHC plan was computed (bang-bang mode or insufficient data).
         """
         plan = self.last_plan
         if plan is None or not plan.temperatures or len(plan.temperatures) < 2:
@@ -2261,7 +2265,7 @@ class MPCController:
         return max(temperatures[1:])  # Skip index 0 (current T)
 
     def _build_residual_series(self, n_blocks: int) -> list[float] | None:
-        """Build decaying residual heat series for MPC horizon."""
+        """Build decaying residual heat series for RHC horizon."""
         if self.q_residual <= 0 or not self._heating_system_type:
             return None
         from ..const import HEATING_SYSTEM_PROFILES, RESIDUAL_HEAT_CUTOFF
@@ -2528,7 +2532,7 @@ class MPCController:
                             t = max(effective_target, t)
                             t = min(trv_heat_boost, t)
                             if self._prior_path:
-                                t = min(t, effective_target + PRIOR_MPC_SETPOINT_DELTA_C)
+                                t = min(t, effective_target + PRIOR_RHC_SETPOINT_DELTA_C)
                         else:
                             t = trv_heat_boost if self.has_external_sensor else effective_target
                         ha_t = self._heating_setpoint_ha(cmd.entity_id, t, effective_target, direct_target)
@@ -2549,7 +2553,7 @@ class MPCController:
                             t = max(effective_target, t)
                             t = min(ac_heat_boost, effective_target + self._ac_boost_delta, t)
                             if self._prior_path:
-                                t = min(t, effective_target + PRIOR_MPC_SETPOINT_DELTA_C)
+                                t = min(t, effective_target + PRIOR_RHC_SETPOINT_DELTA_C)
                         else:
                             t = effective_target
                         shift = self._head_offset(cmd.entity_id, "heat")
@@ -2613,7 +2617,7 @@ class MPCController:
                 trv_target = min(trv_heat_boost, trv_target)
                 if self._prior_path:
                     # Stand-in phase: a proportional push beyond this is a guess, not a plan.
-                    trv_target = min(trv_target, effective_target + PRIOR_MPC_SETPOINT_DELTA_C)
+                    trv_target = min(trv_target, effective_target + PRIOR_RHC_SETPOINT_DELTA_C)
             else:
                 trv_target = trv_heat_boost if self.has_external_sensor else effective_target
             for eid in thermostats:
@@ -2647,7 +2651,7 @@ class MPCController:
                 ac_heat_target = max(effective_target, ac_heat_target)
                 ac_heat_target = min(ac_heat_boost, effective_target + self._ac_boost_delta, ac_heat_target)
                 if self._prior_path:
-                    ac_heat_target = min(ac_heat_target, effective_target + PRIOR_MPC_SETPOINT_DELTA_C)
+                    ac_heat_target = min(ac_heat_target, effective_target + PRIOR_RHC_SETPOINT_DELTA_C)
             else:
                 ac_heat_target = effective_target
             for eid in acs:
@@ -2698,7 +2702,7 @@ class MPCController:
                 )
                 ac_cool_target = max(ac_cool_boost, effective_target - self._ac_boost_delta, ac_cool_target)
                 if self._prior_path:
-                    ac_cool_target = max(ac_cool_target, effective_target - PRIOR_MPC_SETPOINT_DELTA_C)
+                    ac_cool_target = max(ac_cool_target, effective_target - PRIOR_RHC_SETPOINT_DELTA_C)
                 ac_cool_target = min(effective_target, ac_cool_target)
             else:
                 ac_cool_target = effective_target
@@ -2772,7 +2776,7 @@ class MPCController:
         """Devices held at their setback target, and the earliest time they switch off (#509).
 
         ``until`` only while every held device has setback_auto_off and the room runs on
-        the MPC plan; from then on the plan decides each cycle, so no time is shown.
+        the RHC plan; from then on the plan decides each cycle, so no time is shown.
         """
         if not self.setback_eids:
             return None
@@ -3060,11 +3064,11 @@ class MPCController:
     def direct_target(self, mode: str, target: float) -> float:
         """Room target (°C, without offset) a direct-mode device gets while *mode* is active.
 
-        A direct device regulates on the value it gets, so while MPC heats ahead of a
+        A direct device regulates on the value it gets, so while RHC heats ahead of a
         stricter upcoming target it needs that target, not the current one; otherwise
         pre-heating only starts when the block begins. Heat source orchestration picks its
         sources against the same target, else a pre-heat above the eco target parked them
-        all. Pre-cooling mirrored. Outside MPC (bang-bang, managed mode) there is no lead
+        all. Pre-cooling mirrored. Outside RHC (bang-bang, managed mode) there is no lead
         and the target is returned as is.
         """
         if mode == MODE_HEATING and self._lead_heat is not None:
@@ -3162,7 +3166,7 @@ class MPCController:
         The proportional power follows a 5-min deadbeat law, so one 0.1 K sensor
         step moves the setpoint by 2 K or more. Resent every 30 s cycle that
         exhausts radio duty cycles (#317) while a radiator cannot follow anyway.
-        The dwell keeps the last value for one MPC block. Never delayed: the
+        The dwell keeps the last value for one RHC block. Never delayed: the
         first setpoint after any other command that was actually sent (mode
         change, idle), a changed room target, a device that is not running in
         the commanded mode, and devices without usable state, whose

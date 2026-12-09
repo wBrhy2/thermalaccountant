@@ -12,6 +12,7 @@ from .const import (
     CLIMATE_CONTROL_MODES,
     CLIMATE_MODE_OFF,
     CLIMATE_PARK_MODES,
+    CONTROL_MODE_RHC,
     DEFAULT_CO2_THRESHOLD,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
@@ -23,6 +24,7 @@ from .const import (
     DEFAULT_HEAT_SOURCE_PRIMARY_DELTA,
     DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES,
     DOMAIN,
+    LEGACY_CONTROL_MODE_MPC,
 )
 from .utils.device_utils import (
     devices_to_legacy,
@@ -140,6 +142,11 @@ def _migrate_room(room: dict) -> dict:
     # participation switches and the price limits now.
     room.pop("comfort_weight", None)
     room.pop("preheat_lead_mode", None)
+    # "mpc" became "rhc" (receding-horizon control): carry the stand-in priors
+    # over to the renamed room keys.
+    for legacy, new in (("prior_mpc_enabled", "prior_rhc_enabled"), ("prior_mpc_q_heat", "prior_rhc_q_heat")):
+        if legacy in room:
+            room.setdefault(new, room.pop(legacy))
     return room
 
 
@@ -161,6 +168,10 @@ class ThermalAccountantStore:
         self._data: dict[str, dict] = {}
         self._settings: dict = {}
         self._thermal_data: dict = {}
+        # Virtual zones (hallways): storage-only nodes for the zone graph, kept
+        # beside rooms and explicitly NOT rooms (no sensors, no devices, never
+        # controlled).
+        self._zones: dict[str, dict] = {}
         # Set by async_load when a legacy price_entity was carried over to the
         # Time-of-Use settings; startup surfaces a one-time notice when set.
         self.migrated_price_source: str = ""
@@ -175,12 +186,14 @@ class ThermalAccountantStore:
 
         self._settings = stored.get("settings", {}) if stored else {}
         self._thermal_data = stored.get("thermal_data", {}) if stored else {}
+        self._zones = stored.get("zones", {}) if stored else {}
 
         # One-time migrations (combined into single pass + single save)
         device_migrated = 0
         hp_migrated = 0
         override_migrated = 0
         ancillary_migrated = 0
+        rhc_key_migrated = 0
         for room in self._data.values():
             if "devices" not in room:
                 ensure_room_has_devices(room)
@@ -199,10 +212,26 @@ class ThermalAccountantStore:
             if "aux_sources" in room:
                 room.setdefault("ancillary_sources", room.pop("aux_sources"))
                 ancillary_migrated += 1
+            # "prior_mpc_*" room keys became "prior_rhc_*" with the rename.
+            if any(k in room for k in ("prior_mpc_enabled", "prior_mpc_q_heat")):
+                for legacy, new in (
+                    ("prior_mpc_enabled", "prior_rhc_enabled"),
+                    ("prior_mpc_q_heat", "prior_rhc_q_heat"),
+                ):
+                    if legacy in room:
+                        room.setdefault(new, room.pop(legacy))
+                rhc_key_migrated += 1
         legacy_aux_state = self._settings.pop("aux_heat_state", None)
         if legacy_aux_state is not None and "ancillary_heat_state" not in self._settings:
             self._settings["ancillary_heat_state"] = legacy_aux_state
             ancillary_migrated += 1
+        # The "mpc" control strategy was renamed to RHC (receding-horizon
+        # control): normalize the stored setting value once, so every reader
+        # of settings["control_mode"] sees the new one.
+        rhc_mode_migrated = False
+        if self._settings.get("control_mode") == LEGACY_CONTROL_MODE_MPC:
+            self._settings["control_mode"] = CONTROL_MODE_RHC
+            rhc_mode_migrated = True
         # D1 supersession: the electricity price feature is served by the TOU
         # engine now. Carry a bound legacy price source over to the tariff
         # settings — and switch the engine on, that is what the old feature
@@ -216,7 +245,7 @@ class ThermalAccountantStore:
             if not self._settings.get("tou_enabled"):
                 self._settings["tou_enabled"] = True
         orphan_settings_removed = [k for k in _ORPHAN_SETTINGS_KEYS if self._settings.pop(k, None) is not None]
-        if device_migrated or hp_migrated or override_migrated or ancillary_migrated or orphan_settings_removed:
+        if device_migrated or hp_migrated or override_migrated or ancillary_migrated or rhc_mode_migrated or rhc_key_migrated or orphan_settings_removed:
             await self._async_save()
         if device_migrated:
             _LOGGER.info("Migrated %d room(s) to unified device model", device_migrated)
@@ -226,13 +255,15 @@ class ThermalAccountantStore:
             _LOGGER.info("Migrated %d room(s) to split override heat/cool", override_migrated)
         if ancillary_migrated:
             _LOGGER.info("Renamed %d legacy aux heat item(s) to ancillary", ancillary_migrated)
+        if rhc_mode_migrated or rhc_key_migrated:
+            _LOGGER.info("Migrated legacy mpc control-mode setting/keys to rhc")
         if orphan_settings_removed:
             _LOGGER.info("Removed orphan setting(s): %s", ", ".join(orphan_settings_removed))
 
     async def _async_save(self) -> None:
         """Persist current room data to the HA store."""
         await self._store.async_save(
-            {"rooms": self._data, "settings": self._settings, "thermal_data": self._thermal_data}
+            {"rooms": self._data, "settings": self._settings, "thermal_data": self._thermal_data, "zones": self._zones}
         )
 
     def get_rooms(self) -> dict[str, dict]:
@@ -373,13 +404,17 @@ class ThermalAccountantStore:
             "occupancy_sensors": config.get("occupancy_sensors", []),
             # Ancillary heat sources: [{entity_id, kind, nominal_w, label}] feeding the beta_a channel
             "ancillary_sources": config.get("ancillary_sources", []),
+            # Interior boundaries toward rooms/virtual zones (control/zone_graph.py)
+            "interior_boundaries": config.get("interior_boundaries", []),
+            # Effective capacitance bridging W/K nominals to per-hour rates (Wh/K); None = default
+            "c_ref_wh_per_k": config.get("c_ref_wh_per_k", None),
             "occupancy_eco_enabled": config.get("occupancy_eco_enabled", False),
             "occupancy_eco_delay": config.get("occupancy_eco_delay", DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES),
             "preheat_enabled": config.get("preheat_enabled", True),
-            # MPC on stand-in priors while the thermal model learns (None = auto:
+            # RHC on stand-in priors while the thermal model learns (None = auto:
             # on for compressor rooms) and the heater size (W) it assumes.
-            "prior_mpc_enabled": config.get("prior_mpc_enabled", None),
-            "prior_mpc_q_heat": config.get("prior_mpc_q_heat", None),
+            "prior_rhc_enabled": config.get("prior_rhc_enabled", None),
+            "prior_rhc_q_heat": config.get("prior_rhc_q_heat", None),
             # Model complexity ceiling for this room; None = follow the global setting.
             "model_complexity_max": config.get("model_complexity_max", None),
             "price_shift": config.get("price_shift", 0.0),
@@ -504,4 +539,50 @@ class ThermalAccountantStore:
             raise KeyError(f"Room '{area_id}' not found")
 
         del self._data[area_id]
+        self._purge_reference(area_id)
+        await self._async_save()
+
+    @staticmethod
+    def _drop_room_reference(room: dict, area_id: str) -> None:
+        """Remove boundaries pointing at a deleted room/zone from one room config."""
+        boundaries = room.get("interior_boundaries")
+        if not boundaries:
+            return
+        kept = [
+            b
+            for b in boundaries
+            if isinstance(b, dict)
+            and b.get("neighbor_area_id") != area_id
+            and b.get("neighbor_zone_id") != area_id
+        ]
+        if len(kept) != len(boundaries):
+            room["interior_boundaries"] = kept
+
+    def _purge_reference(self, ref_id: str) -> None:
+        for room in self._data.values():
+            self._drop_room_reference(room, ref_id)
+
+    # ----------------------------------------------------------- virtual zones
+
+    def get_zones(self) -> dict[str, dict]:
+        """Deep copy of the stored virtual zones (hallways)."""
+        return copy.deepcopy(dict(self._zones))
+
+    def get_zone(self, zone_id: str) -> dict | None:
+        zone = self._zones.get(zone_id)
+        return copy.deepcopy(zone) if zone is not None else None
+
+    async def async_save_zone(self, zone_id: str, config: dict) -> dict:
+        """Create or update a virtual zone."""
+        zone = self._zones.get(zone_id, {})
+        zone.update({k: v for k, v in config.items() if k != "zone_id"})
+        zone["zone_id"] = zone_id
+        self._zones[zone_id] = zone
+        await self._async_save()
+        return copy.deepcopy(zone)
+
+    async def async_delete_zone(self, zone_id: str) -> None:
+        """Delete a virtual zone and every boundary pointing at it."""
+        self._zones.pop(zone_id, None)
+        self._purge_reference(zone_id)
         await self._async_save()

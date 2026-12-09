@@ -5,7 +5,7 @@ description: >
   setpoint. A running room holds the valve at the opening it needs instead of switching
   a boosted setpoint on and off: longer runs, fewer boiler starts, less valve travel.
 refs: [413]
-tags: [trv, mpc, direct-valve]
+tags: [trv, rhc, direct-valve]
 start: 2026-01-12T00:00
 duration: 7d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -38,7 +38,7 @@ thermalaccountant:
     outdoor_temp_sensor: sensor.outdoor_temp
     outdoor_humidity_sensor: sensor.outdoor_humidity
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - id: boiler
         name: Boiler

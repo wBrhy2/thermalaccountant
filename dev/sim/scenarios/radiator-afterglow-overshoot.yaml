@@ -6,7 +6,7 @@ description: >
   (real rooms: 0.6-1.4 K, 20-75 min). Short comfort blocks with deep eco setbacks, so most
   runs are pre-heats. The fixed radiator profile (30 % residual, tau 10 min) expected
   ~0.1 K after a stop; ThermalAccountant heated to the target and the room overshot by about 1 K.
-tags: [trv, mpc, radiator, residual-heat]
+tags: [trv, rhc, radiator, residual-heat]
 refs: [493, 495]
 start: 2026-11-02T00:00
 duration: 10d
@@ -63,7 +63,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - id: boiler
         name: Boiler

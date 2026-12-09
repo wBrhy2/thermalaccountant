@@ -4,8 +4,8 @@ description: >
   gets a radiator twice the size, the bedroom new windows and insulation (heat loss
   halved, radiator unchanged). Five minutes later "learn faster" is pressed for the
   kitchen and, by mistake, for the unchanged living room; the bedroom relearns on its
-  own. The model must follow both changes and control must stay on MPC.
-tags: [trv, mpc, model]
+  own. The model must follow both changes and control must stay on RHC.
+tags: [trv, rhc, model]
 extends: baseline-radiator-house
 duration: 9d
 house:
@@ -25,10 +25,10 @@ expect:
   - {invariant: no_rejected_commands}
   - {invariant: setpoints_within_device_range}
   # The old boost (P x 2.5, diagonal floored at 0.3 x the initial variance) made a 0.05 K
-  # reading move alpha by its whole value: confidence 0.98 -> 0.33-0.52, MPC off for
+  # reading move alpha by its whole value: confidence 0.98 -> 0.33-0.52, RHC off for
   # 12 min, beta_h once on its 0.1 bound (seed 2). Scaling P as S P S keeps 0.93-0.97.
-  - {check: "room.kitchen.mpc_active == true", at: "+4d00h10m", label: MPC stays on after the boost}
-  - {check: "room.living_room.mpc_active == true", at: "+4d00h10m", label: MPC stays on after a boost without a change}
+  - {check: "room.kitchen.rhc_active == true", at: "+4d00h10m", label: RHC stays on after the boost}
+  - {check: "room.living_room.rhc_active == true", at: "+4d00h10m", label: RHC stays on after a boost without a change}
   - {check: "room.kitchen.confidence > 0.9", at: "+4d00h30m", label: confidence barely moves after the boost}
   - {check: "room.living_room.confidence > 0.9", at: "+4d00h30m", label: confidence barely moves after the boost}
   # Without any boost the filter follows on its own: kitchen beta_h 0.79 -> 1.6 after the first

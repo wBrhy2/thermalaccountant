@@ -118,7 +118,7 @@ prevention is active the heating side is not relaxed.
 
 ## Price-weighted planning
 
-With a tariff timeline, the MPC weights its energy term by the cost of every
+With a tariff timeline, the RHC weights its energy term by the cost of every
 future block — its real price when a forecast or rate window supplies one, else
 its tier's cost — so a price that moves hour to hour inside one tier moves the
 plan too. The unit is cost-weighted kWh: cost per kWh divided by the average of
@@ -163,7 +163,7 @@ overlap, the row listed **lower** on the card wins for the overlap; the
 other resumes where the overlap ends. Use the arrows to reorder — the order
 lives per room, so reordering never touches the shared rule or another room.
 
-Because the window is part of the MPC horizon, the optimizer decides *when*
+Because the window is part of the RHC horizon, the optimizer decides *when*
 to start charging so the room arrives at the hold target by the boundary and
 how much of the expensive window it can coast through — the boost hours you
 once hard-coded ("02:00 in the loft") become a consequence of the tariff
@@ -216,7 +216,7 @@ arrive comfortable at the door" case, in two modes:
 
   A room losing a degree every ten hours against a −2 °C morning needs
   roughly 21.4 °C at 07:00 to coast to exactly 20 °C by 09:00. That derived
-  value is the *indirect* 07:00 target — you never schedule it. The MPC
+  value is the *indirect* 07:00 target — you never schedule it. The RHC
   replans every cycle against the forecast, so the pre-charge lands in the
   cheap window and the schedule series stays continuous at the arrival
   instant.
@@ -287,7 +287,7 @@ pre-conditioning, coasting, price weighting) applies to it unchanged:
   boundaries anchor `· starts` / `· ends` rules, and "until the next period
   change" means exactly that: the window closes when the flag drops.
 - **Cost per kWh** is typed by you: the gas cost of a kWh for a generator,
-  `0` for self-consumed sun, a negative feed-in credit for export. The MPC
+  `0` for self-consumed sun, a negative feed-in credit for export. The RHC
   weighs every cost against the average of the known costs — clamped, so free
   or credited energy reads as "as cheap as it gets" but never as a zero or
   negative price the optimizer can chase without limit — so a cheap generator

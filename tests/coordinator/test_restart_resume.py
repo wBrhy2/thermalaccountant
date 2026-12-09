@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MODE_COOLING, MODE_HEATING, MODE_IDLE
-from custom_components.thermalaccountant.control import mpc_controller
-from custom_components.thermalaccountant.control.mpc_controller import infer_running_mode
+from custom_components.thermalaccountant.control import rhc_controller
+from custom_components.thermalaccountant.control.rhc_controller import infer_running_mode
 
 from .conftest import SAMPLE_ROOM, _create_coordinator, _make_store_mock, make_mock_states_get
 
@@ -34,9 +34,9 @@ def _room(*eids_types):
 
 @pytest.fixture(autouse=True)
 def _clean_cache():
-    mpc_controller.clear_command_cache()
+    rhc_controller.clear_command_cache()
     yield
-    mpc_controller.clear_command_cache()
+    rhc_controller.clear_command_cache()
 
 
 @pytest.mark.parametrize(
@@ -74,7 +74,7 @@ def test_a_device_thermalaccountant_switched_off_is_a_manual_run():
     """Across an integration reload the command cache survives: ThermalAccountant's last word was off."""
     hass = MagicMock()
     hass.states.get = MagicMock(return_value=_state("heat", "heating"))
-    mpc_controller._last_commands[TRV] = {"service": "set_hvac_mode", "hvac_mode": "off"}
+    rhc_controller._last_commands[TRV] = {"service": "set_hvac_mode", "hvac_mode": "off"}
     assert infer_running_mode(hass, _room((TRV, "trv"))) == MODE_IDLE
 
 
@@ -175,13 +175,13 @@ async def test_seeded_run_drops_an_old_idle_start(hass, mock_config_entry, monke
     assert room["mode"] == MODE_IDLE
     coordinator._idle_since[AREA] -= 7200
     seen: list[float | None] = []
-    real = mpc_controller.MPCController
+    real = rhc_controller.RHCController
 
     def spy(*a, **kw):
         seen.append(kw.get("idle_since"))
         return real(*a, **kw)
 
-    monkeypatch.setattr("custom_components.thermalaccountant.coordinator.MPCController", spy)
+    monkeypatch.setattr("custom_components.thermalaccountant.coordinator.RHCController", spy)
     hass.states.get = MagicMock(
         side_effect=lambda eid: _state("heat", "heating") if eid == TRV else make_mock_states_get(temp="20.9")(eid)
     )

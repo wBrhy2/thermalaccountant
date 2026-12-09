@@ -313,8 +313,8 @@ class TestCoverIntegration:
 
     @pytest.mark.asyncio
     @patch(_BUILD_SOLAR_SERIES, return_value=[0.8])
-    async def test_covers_deploy_without_mpc_via_solar_prediction(self, _mock_solar, coordinator, real_store):
-        """Covers deploy via simple solar prediction even without MPC active.
+    async def test_covers_deploy_without_rhc_via_solar_prediction(self, _mock_solar, coordinator, real_store):
+        """Covers deploy via simple solar prediction even without RHC active.
 
         build_solar_series is patched because the estimator builds its own series
         from sun position — the compute_q_solar_norm mock never reaches it, so
@@ -475,7 +475,7 @@ class TestCoverIntegration:
 
         # Cycle 2: Sunrise — elevation > 0 (night_close ends), q_solar still very low
         # Predicted peak via linear fallback: 21 + 3.0*0.05*1.0 = 21.15 (below threshold)
-        # BUT with higher solar, MPC/RC would predict higher peak.
+        # BUT with higher solar, RHC/RC would predict higher peak.
         # We mock q_solar=0.05 (below COVER_SOLAR_MIN=0.15) and use a high solar for
         # the linear fallback by mocking _estimate_solar_peak_temp to return a hot peak.
         coordinator.hass.states.get = MagicMock(

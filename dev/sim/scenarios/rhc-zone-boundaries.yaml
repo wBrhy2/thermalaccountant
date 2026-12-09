@@ -1,0 +1,44 @@
+name: rhc-zone-boundaries
+extends: baseline-radiator-house
+description: >
+  The baseline radiator flat with its interior connections declared for the model:
+  the kitchen-living-room archway (a physics open door between them) as a passive
+  opening, and the closed doors to the hallway as door edges toward a virtual zone
+  (the sim hallway has no integration room and no sensor). Runs at complexity level
+  4 so the interior channels take the between-room drain off alpha. Compare against
+  baseline-radiator-house (same seeds, same house) for prediction MAE and comfort.
+tags: [trv, rhc, zone]
+duration: 14d
+thermalaccountant:
+  settings:
+    model_complexity: 4
+timeline:
+  - at: "+0h01m"
+    do: thermalaccountant.ws
+    type: thermalaccountant/zones/save
+    zone_id: hall
+    name: Hallway
+  - at: "+0h02m"
+    do: thermalaccountant.ws
+    type: thermalaccountant/rooms/save
+    area_id: living_room
+    interior_boundaries:
+      - {id: lrk, neighbor_area_id: kitchen, kind: opening, g_nominal_wk: 150.0}
+      - {id: lrh, neighbor_zone_id: hall, kind: door, g_nominal_wk: 40.0}
+  - at: "+0h03m"
+    do: thermalaccountant.ws
+    type: thermalaccountant/rooms/save
+    area_id: kitchen
+    interior_boundaries:
+      - {id: kch, neighbor_zone_id: hall, kind: door, g_nominal_wk: 40.0}
+  - at: "+0h04m"
+    do: thermalaccountant.ws
+    type: thermalaccountant/rooms/save
+    area_id: bedroom
+    interior_boundaries:
+      - {id: bdh, neighbor_zone_id: hall, kind: door, g_nominal_wk: 40.0}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "room.living_room.rhc_active", at: "+12d10h", label: the trained rooms run RHC}
+  - {metric: comfort.undershoot_kh, room: living_room, max: 12, label: declared openings do not hurt comfort}
+  - {metric: comfort.in_band_pct, room: living_room, min: 80}

@@ -13,7 +13,7 @@ resolving to it, with user-assigned aliases consulted first. Cost observations
 persist to ``tou_price_history`` (14-day rolling window, throttled writes) so a
 provider outage or a restart cannot blind the dictionary or the tier
 classification. Later TOU layers — the target-shaping store layer, the
-price-weighted MPC series, and the tariff-rule library — build on this
+price-weighted RHC series, and the tariff-rule library — build on this
 timeline; the timeline is the single source of tariff truth they all read.
 
 Degrade rules (behavioural invariants, kept by the tests):
@@ -1901,7 +1901,7 @@ class TouManager:
         rows compile to at least one record (or the advanced global records
         do). The returned callable maps (timestamp, resolved targets) to
         TOU-adjusted targets and is composed into the schedule target
-        resolver, so the whole MPC horizon — and the bang-bang "now" target
+        resolver, so the whole RHC horizon — and the bang-bang "now" target
         — become tariff-aware.
 
         ``decay`` is the room's learned (alpha, outdoor_temp) pair when the
@@ -2259,7 +2259,7 @@ class TouManager:
         """Return a (start_ts, n_blocks, dt_minutes) -> multiplier-list builder.
 
         None when the room does not participate or price weighting is off,
-        leaving the MPC optimizer at its flat ``w_energy`` cost.
+        leaving the RHC optimizer at its flat ``w_energy`` cost.
         """
         timeline = self._timeline
         if timeline is None or not settings.get("tou_price_weighting", True):

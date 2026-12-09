@@ -45,7 +45,7 @@ export class RsAnalytics extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Object }) public rooms: Record<string, RoomConfig> = {};
   @property() public initialRoom = "";
-  @property() public controlMode: "mpc" | "bangbang" = "mpc";
+  @property() public controlMode: "rhc" | "bangbang" = "rhc";
 
   @state() private _selectedRoom = "";
   // Browser midnight until hass is known, then today in HA's zone (willUpdate)

@@ -20,9 +20,9 @@ import {
   toDisplayDelta,
 } from "../../utils/temperature";
 import {
-  MPC_MAX_PREDICTION_STD,
-  MPC_MIN_ACTIVE_SAMPLES,
-  MPC_MIN_IDLE_SAMPLES,
+  RHC_MAX_PREDICTION_STD,
+  RHC_MIN_ACTIVE_SAMPLES,
+  RHC_MIN_IDLE_SAMPLES,
 } from "../../utils/constants";
 import { tokens, srOnly } from "../../styles/tokens";
 import "../shared/rs-list-card";
@@ -45,7 +45,7 @@ interface Stage {
   sub: TranslationKey;
   icon: string;
   state: StageState;
-  /** The last stage while MPC runs: an ongoing state, not a step still to take. */
+  /** The last stage while RHC runs: an ongoing state, not a step still to take. */
   reached?: boolean;
 }
 
@@ -78,7 +78,7 @@ export class RsAnalyticsModel extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public data: AnalyticsData | null = null;
   @property({ type: String }) public language = "en";
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   @property({ type: Boolean }) public managed = false;
   /** Hours until "learn faster" has faded, null when it is not running. */
   @property({ attribute: false }) public boostHours: number | null = null;
@@ -104,7 +104,7 @@ export class RsAnalyticsModel extends LitElement {
                   >${localize("analytics.confidence", l)}
                   <rs-info-icon
                     .text=${localize("analytics.info.confidence", l, {
-                      threshold: this._delta(MPC_MAX_PREDICTION_STD),
+                      threshold: this._delta(RHC_MAX_PREDICTION_STD),
                     })}
                   ></rs-info-icon
                 ></span>
@@ -132,7 +132,7 @@ export class RsAnalyticsModel extends LitElement {
                   : nothing
               }
             </div>
-            ${this._mpcRunning() ? this._renderNow() : this._renderStages()}
+            ${this._rhcRunning() ? this._renderNow() : this._renderStages()}
           </div>
           <div class="tiles">${this._tiles().map((t) => this._renderTile(t))}</div>
         </div>
@@ -142,7 +142,7 @@ export class RsAnalyticsModel extends LitElement {
 
   private _controlChip() {
     const l = this.language;
-    // Managed rooms (no external sensor) never run MPC, so "learning" would stay forever
+    // Managed rooms (no external sensor) never run RHC, so "learning" would stay forever
     if (this.managed) return nothing;
     if (this.controlMode === "bangbang") {
       return html`<rs-hint-chip
@@ -151,41 +151,41 @@ export class RsAnalyticsModel extends LitElement {
         .text=${localize("settings.control_mode_simple", l)}
       ></rs-hint-chip>`;
     }
-    const active = this.data?.model?.mpc_active ?? false;
+    const active = this.data?.model?.rhc_active ?? false;
     return html`<rs-hint-chip
       slot="header-extras"
       .variant=${active ? "ok" : "default"}
       .icon=${active ? "mdi:brain" : "mdi:school-outline"}
-      .text=${localize(active ? "analytics.control_mode_mpc" : "analytics.control_mode_bangbang", l)}
+      .text=${localize(active ? "analytics.control_mode_rhc" : "analytics.control_mode_bangbang", l)}
     ></rs-hint-chip>`;
   }
 
   /**
-   * Stages from the real state: MPC running means all of them are reached (its gate also knows
+   * Stages from the real state: RHC running means all of them are reached (its gate also knows
    * the outdoor limits, the sample counts here do not); else the mirrored data gate. A room
    * with one side needs runs of that side; a room with both needs either, since the outdoor
    * limits usually close one of them.
    */
   private _stages(): Stage[] {
     const m = this.data?.model;
-    const mpcActive = !!m?.model && !!m.mpc_active;
+    const rhcActive = !!m?.model && !!m.rhc_active;
     const heating = m?.n_heating ?? 0;
     const cooling = m?.n_cooling ?? 0;
     const idle = (m?.n_samples ?? 0) - heating - cooling;
     const both = this.canHeat && this.canCool;
     const coolOnly = this.canCool && !this.canHeat;
     const runs = both ? Math.max(heating, cooling) : coolOnly ? cooling : heating;
-    const idleDone = !!m?.model && idle >= MPC_MIN_IDLE_SAMPLES;
-    const dataDone = mpcActive || (idleDone && runs >= MPC_MIN_ACTIVE_SAMPLES);
+    const idleDone = !!m?.model && idle >= RHC_MIN_IDLE_SAMPLES;
+    const dataDone = rhcActive || (idleDone && runs >= RHC_MIN_ACTIVE_SAMPLES);
     const dataSub =
       DATA_SUB[both ? "both" : coolOnly ? "cool" : "heat"][!dataDone && idleDone ? 1 : 0];
     const accurate =
       m?.prediction_std_idle != null &&
-      m.prediction_std_idle < MPC_MAX_PREDICTION_STD &&
-      (heating < MPC_MIN_ACTIVE_SAMPLES ||
+      m.prediction_std_idle < RHC_MAX_PREDICTION_STD &&
+      (heating < RHC_MIN_ACTIVE_SAMPLES ||
         m.prediction_std_heating == null ||
-        m.prediction_std_heating < MPC_MAX_PREDICTION_STD);
-    const learnDone = mpcActive || (dataDone && accurate);
+        m.prediction_std_heating < RHC_MAX_PREDICTION_STD);
+    const learnDone = rhcActive || (dataDone && accurate);
     let control: Stage;
     if (this.managed) {
       control = {
@@ -207,7 +207,7 @@ export class RsAnalyticsModel extends LitElement {
         sub: "analytics.stage_control_sub",
         icon: "mdi:brain",
         state: learnDone ? "current" : "todo",
-        reached: mpcActive,
+        reached: rhcActive,
       };
     }
     const stages: Stage[] = [
@@ -232,10 +232,10 @@ export class RsAnalyticsModel extends LitElement {
     return stages;
   }
 
-  /** Once MPC runs the stages no longer change; the card then shows what the model says now. */
-  private _mpcRunning(): boolean {
+  /** Once RHC runs the stages no longer change; the card then shows what the model says now. */
+  private _rhcRunning(): boolean {
     const m = this.data?.model;
-    return !this.managed && this.controlMode !== "bangbang" && !!m?.model && !!m.mpc_active;
+    return !this.managed && this.controlMode !== "bangbang" && !!m?.model && !!m.rhc_active;
   }
 
   /** Newest detail sample with room and outdoor temperature. */
@@ -523,7 +523,7 @@ export class RsAnalyticsModel extends LitElement {
       .value=${t.value ?? PENDING}
       ?pending=${t.value == null}
       .info=${localize(t.info ?? (`analytics.info.${t.id}` as TranslationKey), l, {
-        threshold: this._delta(MPC_MAX_PREDICTION_STD),
+        threshold: this._delta(RHC_MAX_PREDICTION_STD),
       })}
     >
       ${t.detail ? html`<span slot="info">${t.detail}</span>` : nothing}

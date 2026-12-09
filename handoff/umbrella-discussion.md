@@ -23,7 +23,7 @@ What it adds (all default-off, zero behaviour change when disabled):
 - a **store layer** per room: consent band, max deviation, and a price gap that
   must justify moving at all — pre-charge sized so a coasting room lands on its
   floor as the expensive window ends;
-- **price-weighted MPC** (cheap periods pull work in, expensive push it out);
+- **price-weighted RHC** (cheap periods pull work in, expensive push it out);
 - a shared **tariff-rule library**: rows anchored on `(period · starts/ends)`,
   with `Override / ±delta / Reach N °C by time` (decay-derived from the learned
   model) and comfort/eco as named targets;
@@ -112,12 +112,12 @@ checklist at the bottom of this post; every PR links back here.
 | 02 | `feat/tou-02-tariff-sensors` | `sensor.roommind_energy_rate/period/next_change`, lazy creation when TOU is on | ported sensor cases |
 | 03 | `feat/tou-03-dictionary` | price-history persistence, tier_info dictionary data (provenance, vocabulary, hints), stale grace window — backend only, no UI | ported dictionary/history cases + ws round-trips |
 | 04a | `feat/tou-04a-forecast-source` | parity sources: forecast-attribute/event parsing into the timeline + relative (threshold-free) classification with hysteresis — ported from `PriceManager` | price-manager cases re-homed |
-| 04b | `feat/tou-04b-energy-price` | store layer (pre-charge/coasting/consent band) + price-weighted MPC + the Electricity-price takeover: purge, one-shot migration, "Energy price" settings section (sources + dictionary), room energy box gated by the global switch | store tests + parity proof before deletion; golden comparison with TOU off |
+| 04b | `feat/tou-04b-energy-price` | store layer (pre-charge/coasting/consent band) + price-weighted RHC + the Electricity-price takeover: purge, one-shot migration, "Energy price" settings section (sources + dictionary), room energy box gated by the global switch | store tests + parity proof before deletion; golden comparison with TOU off |
 | 05a | `feat/tou-05a-rule-library` | shared rule library: upsert/propagate/fork/merge/prune, window compilation incl. in-progress anchor | ported rule tests |
 | 05b | `feat/tou-05b-rule-rows` | rule rows on the room card (built against your `room-detail/` layout) | payload round-trips vs ws schema |
 | 05c | `feat/tou-05c-consent-settings` | fine-tune section: global band/swing/gap + per-room overrides | ws round-trips |
 | 06 | `feat/tou-06-named-targets` | tariff-rule sides + raw records: absolute targets, ±delta shift actions, or the room's *existing* Comfort/Eco targets (blank = skip that mode) — no new named temperatures are introduced anywhere; your block value editor stays as-is | named-value tests + ws round-trips |
-| 07 | `feat/tou-07-energy-tiers` | sensor-driven energy tiers + price-derived MPC multipliers | ported tier tests; live Hydro One fixtures |
+| 07 | `feat/tou-07-energy-tiers` | sensor-driven energy tiers + price-derived RHC multipliers | ported tier tests; live Hydro One fixtures |
 | 08 | `feat/tou-08-energy-tiers-ui` | energy-tier editor in Settings | ws round-trips |
 | 12 | `feat/tou-12-tou-guide` | user-facing TOU guide | fresh against your docs style |
 | 11 | `feat/tou-11-version-fence` | one test: `const.VERSION` vs `manifest.json` — fences the restart-repair-loop class of bug | test-only |

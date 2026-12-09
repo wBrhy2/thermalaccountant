@@ -7,7 +7,7 @@ description: >
   set it to 100 and the valve stayed open whenever the room did not heat (#482). With
   valve_closing_mode idle_opening ThermalAccountant holds both at X and hands back 100/0.
 refs: [482, 413]
-tags: [trv, mpc, direct-valve]
+tags: [trv, rhc, direct-valve]
 start: 2026-03-16T00:00
 duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -37,7 +37,7 @@ thermalaccountant:
     outdoor_temp_sensor: sensor.outdoor_temp
     outdoor_humidity_sensor: sensor.outdoor_humidity
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
   rooms:
     living_room:
       devices:

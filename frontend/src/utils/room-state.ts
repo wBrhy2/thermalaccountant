@@ -121,13 +121,13 @@ export function isRoomControlled(
   return climateControlActive && config?.climate_control_enabled !== false;
 }
 
-/** MPC badge state; only for Full Control rooms with MPC selected (Managed never runs MPC). */
-export function mpcStatus(
+/** RHC badge state; only for Full Control rooms with RHC selected (Managed never runs RHC). */
+export function rhcStatus(
   config: RoomConfig | null,
-  controlMode: "mpc" | "bangbang",
+  controlMode: "rhc" | "bangbang",
 ): "active" | "learning" | null {
-  if (controlMode !== "mpc" || !config?.temperature_sensor || !config.live) return null;
-  return config.live.mpc_active ? "active" : "learning";
+  if (controlMode !== "rhc" || !config?.temperature_sensor || !config.live) return null;
+  return config.live.rhc_active ? "active" : "learning";
 }
 
 export interface RoomStateInfo {
@@ -184,7 +184,7 @@ export type RoomHintId =
   | "price_shift"
   | "preheat"
   | "learning_paused"
-  | "mpc_learning";
+  | "rhc_learning";
 
 export interface RoomHint {
   id: RoomHintId;
@@ -196,7 +196,7 @@ export interface RoomHint {
 
 export interface RoomHintContext {
   climateControlActive: boolean;
-  controlMode: "mpc" | "bangbang";
+  controlMode: "rhc" | "bangbang";
   language: string;
   /** °C delta in the display unit (°F installs). */
   displayDelta: (celsiusDelta: number) => number;
@@ -379,14 +379,14 @@ export function roomHints(
       id: "learning_paused",
       icon: "mdi:school-outline",
       severity: "warn",
-      key: "hero.mpc_learning_paused",
+      key: "hero.rhc_learning_paused",
     });
-  } else if (mpcStatus(config, ctx.controlMode) === "learning") {
+  } else if (rhcStatus(config, ctx.controlMode) === "learning") {
     hints.push({
-      id: "mpc_learning",
+      id: "rhc_learning",
       icon: "mdi:school-outline",
       severity: "info",
-      key: "card.mpc_learning",
+      key: "card.rhc_learning",
     });
   }
   return hints;

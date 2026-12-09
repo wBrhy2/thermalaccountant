@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from custom_components.thermalaccountant.const import MODE_COOLING, MODE_HEATING, MODE_IDLE
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 from custom_components.thermalaccountant.control.thermal_model import RCModel
 
 # A small AC in a warm room: ~1.2 K/h net at full power with 32 °C outside
@@ -23,7 +23,7 @@ def _plan(
     schedule_cool=None,
     cool=None,
 ):
-    opt = MPCOptimizer(
+    opt = RHCOptimizer(
         SMALL_AC, can_heat=False, can_cool=can_cool, cool_min_run_blocks=2, preheat_max_blocks=preheat_max_blocks
     )
     cool = cool if cool is not None else [eco] * fall_at + [comfort] * (n - fall_at)
@@ -110,7 +110,7 @@ def test_schedule_fall_still_precools_under_a_price_shift():
 
 def test_heat_deadline_wins_over_cooling():
     """Rooms that can do both: a coming heat rise keeps its pre-heat, no cooling hypothesis on top."""
-    opt = MPCOptimizer(SMALL_AC, can_heat=True, can_cool=True, cool_min_run_blocks=2)
+    opt = RHCOptimizer(SMALL_AC, can_heat=True, can_cool=True, cool_min_run_blocks=2)
     n = 72
     plan = opt.optimize(
         T_room=19.0,
@@ -138,7 +138,7 @@ def test_air_pull_down_lets_the_precool_start_later():
     cool = [27.0] * 18 + [24.0] * (n - 18)
 
     def first_cooling(model, charge):
-        opt = MPCOptimizer(model, can_heat=False, can_cool=True, cool_min_run_blocks=2)
+        opt = RHCOptimizer(model, can_heat=False, can_cool=True, cool_min_run_blocks=2)
         for start in range(18):
             plan = opt.optimize(
                 T_room=26.8,
@@ -162,7 +162,7 @@ def test_air_pull_down_lets_the_precool_start_later():
 def test_room_held_at_its_eco_target_still_gets_the_lead():
     """At the eco edge the greedy step already cools; the plan still names the lead for the controller."""
     model = RCModel(C=1.0, U=0.011, Q_heat=3.0, Q_cool=0.74, Q_fast=10.9, Q_solar=0.3)
-    opt = MPCOptimizer(model, can_heat=False, can_cool=True, cool_min_run_blocks=2)
+    opt = RHCOptimizer(model, can_heat=False, can_cool=True, cool_min_run_blocks=2)
     n = 72
     cool = [27.0] * 20 + [24.0] * (n - 20)
     plan = opt.optimize(
@@ -180,7 +180,7 @@ def test_room_held_at_its_eco_target_still_gets_the_lead():
 
 def test_a_heating_block_is_not_turned_into_a_precool():
     """A boost band now (heat 23, room 21) ending into a lower band (cool 20): the room heats, no pre-cool."""
-    opt = MPCOptimizer(SMALL_AC, can_heat=True, can_cool=True, cool_min_run_blocks=2)
+    opt = RHCOptimizer(SMALL_AC, can_heat=True, can_cool=True, cool_min_run_blocks=2)
     n = 72
     plan = opt.optimize(
         T_room=21.0,

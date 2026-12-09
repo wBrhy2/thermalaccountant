@@ -5,7 +5,7 @@ description: >
   on the AC, so the optimizer plans them with the AC's 10-minute min run like the
   controller's guard, not with the screed's 30 minutes.
 refs: [35]
-tags: [ac, ufh, mpc]
+tags: [ac, ufh, rhc]
 duration: 4d
 house:
   rooms:

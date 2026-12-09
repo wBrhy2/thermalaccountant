@@ -8,10 +8,10 @@ import pytest
 from homeassistant.const import UnitOfTemperature
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
-    MPCController,
+    RHCController,
     _last_commands,
     async_idle_device,
 )
@@ -47,7 +47,7 @@ def _room(device_type="ac", *, mode="direct", offset=None, climate_mode="auto", 
 
 
 def _controller(hass, room, *, has_external_sensor=True):
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),

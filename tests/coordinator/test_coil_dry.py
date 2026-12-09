@@ -50,7 +50,7 @@ COIL_DRY_SETTINGS = {
 # With no schedule entity the resolver falls back to the comfort targets
 # (heat=21.0, cool=24.0), so this temperature forces cooling.
 COOLING_TEMP = 30.0
-# Long enough to clear both the MPC min-run block (2 x 5 min) and
+# Long enough to clear both the RHC min-run block (2 x 5 min) and
 # coil_dry_min_cooling_minutes=1, so cycle 2 really lands in idle.
 COOLING_RUN_SECONDS = 900.0
 IDLE_TEMP = 22.5  # dead band between comfort_heat=21.0 and comfort_cool=24.0
@@ -391,19 +391,19 @@ async def test_coil_dry_device_excluded_from_async_apply(hass, mock_config_entry
     frozen_time[0] += COOLING_RUN_SECONDS
 
     captured: list[set[str]] = []
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
-    original = MPCController.async_apply
+    original = RHCController.async_apply
 
     async def _spy(self, *args, exclude_eids=None, **kwargs):
         captured.append(set(exclude_eids or set()))
         return await original(self, *args, exclude_eids=exclude_eids, **kwargs)
 
-    MPCController.async_apply = _spy
+    RHCController.async_apply = _spy
     try:
         rs = await _run_cycle(coordinator, IDLE_TEMP)
     finally:
-        MPCController.async_apply = original
+        RHCController.async_apply = original
 
     assert rs["coil_dry_active"] is True
     assert captured and AC_EID in captured[-1]

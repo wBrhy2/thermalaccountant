@@ -139,3 +139,17 @@ def test_count(tmp_path) -> None:
     log.record("b", now, KIND_MODE, "y")
     assert log.count() == 2
     assert log.count("a") == 1
+
+
+def test_load_renames_legacy_mpc_kind(tmp_path) -> None:
+    """Rows logged under the pre-rename "mpc" kind read back as rhc."""
+    path = tmp_path / "a.json"
+    path.write_text(
+        json.dumps([{"ts": time.time(), "area_id": "living", "kind": "mpc", "message": "plan", "data": {}}])
+    )
+    log = ActivityLog(str(path))
+    out = log.get()
+    assert out[0]["kind"] == "rhc"
+    assert log.get(kind="rhc") == out
+    # A stale panel filtering on the old kind still finds its rows.
+    assert log.get(kind="mpc") == out

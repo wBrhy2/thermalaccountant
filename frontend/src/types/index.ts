@@ -116,7 +116,7 @@ export interface RoomLiveData {
   confidence: number | null;
   /** Model complexity picture for this room: what serves under what ceiling. */
   complexity?: { ceiling: number; served: string; shadows: number[]; has_src: boolean } | null;
-  mpc_active: boolean;
+  rhc_active: boolean;
   temp_source?: string | null;
   temp_source_entity?: string | null;
   temp_source_age_min?: number | null;
@@ -177,12 +177,12 @@ export interface RoomLiveData {
   schedule_temp_warnings: ScheduleTempWarning[];
   /** Last 6 h of room temperature, `[unix_ts, temp, target]`, oldest first (dashboard cards). */
   recent_temps?: [number, number | null, number | null][];
-  /** The MPC's current plan horizon, present only while the activity log is on. */
-  mpc_plan?: MpcPlanView | null;
+  /** The RHC's current plan horizon, present only while the activity log is on. */
+  rhc_plan?: RhcPlanView | null;
 }
 
 /** One block action of the optimizer's plan, as the Activity tab draws it. */
-export interface MpcPlanView {
+export interface RhcPlanView {
   dt_minutes: number;
   actions: string[];
   power_fractions: number[];
@@ -202,7 +202,7 @@ export interface ActivityEvent {
     | "setpoint"
     | "reason"
     | "window"
-    | "mpc"
+    | "rhc"
     | "compressor"
     | "coil_dry"
     | "price"
@@ -276,6 +276,37 @@ export interface AncillarySource {
   label: string;
 }
 
+/** Interior boundary toward a room or a virtual zone (control/zone_graph.py). */
+export type InteriorBoundaryKind = "opening" | "door";
+export type InteriorBoundaryFlow = "auto" | "linear" | "power_law";
+
+export interface InteriorBoundary {
+  id: string;
+  /** Exactly one of the two names the other side of the edge. */
+  neighbor_area_id?: string;
+  neighbor_zone_id?: string;
+  kind: InteriorBoundaryKind;
+  /** Door edges only: binary sensor that says open/closed. */
+  sensor_entity?: string;
+  /** Nominal conductance in W/K; 0 = the default for the kind. Learned adjustment joins from M3. */
+  g_nominal_wk?: number;
+  /** Closed-door conductance as a fraction of the open value. */
+  closed_factor?: number;
+  /** Exchange law; auto: openings and open doors use the ΔT^1.5 power law. */
+  flow?: InteriorBoundaryFlow;
+  /** Door without a readable sensor: assumed state. */
+  default_state?: "open" | "closed";
+  label?: string;
+}
+
+/** A virtual zone (hallway): no sensors, no devices, never controlled. */
+export interface ZoneInfo {
+  zone_id: string;
+  name?: string;
+  c_wh_per_k?: number | null;
+  alpha_out_wk?: number | null;
+}
+
 /** Aggregate-vs-per-source estimator comparison for the ancillary heat channels. */
 export interface AuxDiagnostics {
   active: "agg" | "src";
@@ -313,6 +344,10 @@ export interface RoomConfig {
   occupancy_sensors?: string[];
   /** Ancillary heat sources (ovens, water heaters, dryers) feeding the model's beta_a channel. */
   ancillary_sources?: AncillarySource[];
+  /** Interior boundaries toward rooms/virtual zones; zone graph substrate (M2). */
+  interior_boundaries?: InteriorBoundary[];
+  /** Effective capacitance for W/K ↔ per-hour bridging (Wh/K); null = default. */
+  c_ref_wh_per_k?: number | null;
   occupancy_eco_enabled?: boolean;
   occupancy_eco_delay?: number;
   /** "Manual while occupied": sensors suspend control while the room is used (#590). */
@@ -369,7 +404,7 @@ export interface RoomConfig {
   cover_min_positions?: Record<string, number>;
   ignore_presence?: boolean;
   /** Complexity ceiling override: null = follow Settings → Model complexity. */
-  model_complexity_max?: 1 | 2 | 3 | null;
+  model_complexity_max?: 1 | 2 | 3 | 4 | null;
   is_outdoor?: boolean;
   valve_protection_exclude?: string[];
   heat_source_orchestration?: boolean;
@@ -575,7 +610,7 @@ export interface GlobalSettings {
   outdoor_humidity_sensor: string;
   outdoor_cooling_min?: number;
   outdoor_heating_max?: number;
-  control_mode?: "mpc" | "bangbang";
+  control_mode?: "rhc" | "bangbang";
   weather_entity?: string;
   weather_split_enabled?: boolean;
   forecast_temp_entity?: string;
@@ -594,7 +629,7 @@ export interface GlobalSettings {
   sensor_auto_calibrate_enabled?: boolean;
   climate_control_active?: boolean;
   learning_disabled_rooms?: string[];
-  /** Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary). */
+  /** Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure). */
   model_complexity?: number;
   hidden_rooms?: string[];
   prediction_enabled?: boolean;
@@ -806,7 +841,7 @@ export interface ModelDay {
   /** Local date, YYYY-MM-DD. */
   date: string;
   confidence: number;
-  mpc_active: boolean;
+  rhc_active: boolean;
   /** Mean absolute error of the ~3-min forecast that day (K), null without measurements. */
   error: number | null;
   error_steps: number;
@@ -841,7 +876,7 @@ export interface AnalyticsData {
     n_heating: number;
     n_cooling: number;
     applicable_modes: string[];
-    mpc_active: boolean;
+    rhc_active: boolean;
     sigma_e: number;
     prediction_std_idle: number;
     prediction_std_heating: number;

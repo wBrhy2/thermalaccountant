@@ -154,7 +154,7 @@ async def test_diagnostics_with_coordinator_and_model(hass, mock_config_entry):
                 "target_temp": 21.0,
                 "mode": "heating",
                 "window_open": False,
-                "mpc_active": True,
+                "rhc_active": True,
                 "confidence": 0.9,
                 "presence_away": False,
             }
@@ -171,14 +171,14 @@ async def test_diagnostics_with_coordinator_and_model(hass, mock_config_entry):
     result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
 
     assert result["rooms"]["room_a"]["live"]["current_temp"] == 21.5
-    assert result["rooms"]["room_a"]["live"]["mpc_active"] is True
+    assert result["rooms"]["room_a"]["live"]["rhc_active"] is True
     assert "model" in result["rooms"]["room_a"]
     assert result["outdoor"]["temp"] == 5.0
     assert result["outdoor"]["forecast_available"] is False
     assert result["presence"]["enabled"] is True
     assert result["presence"]["person_states"]["person.alice"] == "home"
     # control_mode was never saved: the export shows the effective default
-    assert result["settings"]["control_mode"] == "mpc"
+    assert result["settings"]["control_mode"] == "rhc"
 
 
 @pytest.mark.asyncio

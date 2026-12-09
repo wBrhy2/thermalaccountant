@@ -14,10 +14,12 @@ from homeassistant.core import HomeAssistant, callback
 from .const import (
     ANCILLARY_NOMINAL_W_MAX,
     ANCILLARY_SOURCES_MAX,
+    C_REF_WH_PER_K_MAX,
+    C_REF_WH_PER_K_MIN,
     CLIMATE_MODES,
     CONFLICT_RESOLUTIONS,
     CONTROL_MODE_BANGBANG,
-    CONTROL_MODE_MPC,
+    CONTROL_MODE_RHC,
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
@@ -31,6 +33,13 @@ from .const import (
     DEVICE_OVERRIDE_HOLD_MAX_MINUTES,
     DEVICE_OVERRIDE_HOLD_STEP_MINUTES,
     DOMAIN,
+    INTERIOR_BOUNDARIES_MAX,
+    INTERIOR_BOUNDARY_FLOWS,
+    INTERIOR_BOUNDARY_KINDS,
+    INTERIOR_CLOSED_FACTOR_DEFAULT,
+    INTERIOR_DOOR_DEFAULT_STATE,
+    INTERIOR_G_WK_MAX,
+    LEGACY_CONTROL_MODE_MPC,
     MAX_CO2_THRESHOLD,
     MAX_PRICE_SHIFT_K,
     MIN_CO2_THRESHOLD,
@@ -39,8 +48,8 @@ from .const import (
     MODEL_COMPLEXITY_LEVELS,
     OVERRIDE_CUSTOM,
     OVERRIDE_TYPES,
-    PRIOR_MPC_Q_MAX_W,
-    PRIOR_MPC_Q_MIN_W,
+    PRIOR_RHC_Q_MAX_W,
+    PRIOR_RHC_Q_MIN_W,
     SENSOR_FROZEN_MINUTES_DEFAULT,
     TOU_EDGES,
     TOU_EXTRA_TIER_ID_CHARS,
@@ -128,6 +137,15 @@ def _number_entity_or_empty(value: object) -> str:
     return value
 
 
+def _binary_sensor_or_empty(value: object) -> str:
+    """A ``binary_sensor.*`` entity id, or "" for none."""
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str) or not value.startswith("binary_sensor."):
+        raise vol.Invalid("must be a binary sensor entity")
+    return value
+
+
 def _device_override_hold_minutes(value: object) -> int:
     """How long device overrides stick (None = until the schedule changes, 0 = until changed back)."""
     minutes = vol.Coerce(int)(value)
@@ -182,10 +200,12 @@ _ROOM_SAVE_FIELDS = (
     "occupancy_manual_enabled",
     "occupancy_manual_resume_delay",
     "ancillary_sources",
+    "interior_boundaries",
+    "c_ref_wh_per_k",
     "model_complexity_max",
     "preheat_enabled",
-    "prior_mpc_enabled",
-    "prior_mpc_q_heat",
+    "prior_rhc_enabled",
+    "prior_rhc_q_heat",
     "price_shift",
     "tou_store_enabled",
     "tou_heat_min",
@@ -614,6 +634,32 @@ def _validate_no_duplicate_devices(config: dict) -> str | None:
     return None
 
 
+def _validate_interior_boundaries(store, area_id: str, config: dict) -> str | None:
+    """A boundary must name an existing neighbor, declared from one side only."""
+    boundaries = config.get("interior_boundaries")
+    if boundaries is None:
+        return None
+    rooms = store.get_rooms()
+    zones = store.get_zones()
+    for b in boundaries:
+        if not isinstance(b, dict):
+            return "interior boundary is malformed"
+        target_area = str(b.get("neighbor_area_id") or "")
+        target_zone = str(b.get("neighbor_zone_id") or "")
+        if not target_area and not target_zone:
+            return "an interior boundary needs a neighbor room or zone"
+        if target_area and (target_area == area_id or target_area not in rooms):
+            return f"interior boundary neighbor room '{target_area}' does not exist"
+        if target_zone and target_zone not in zones:
+            return f"interior boundary neighbor zone '{target_zone}' does not exist"
+        target = target_area or target_zone
+        # The other side declaring the same edge would double its conductance.
+        for ob in (rooms.get(target, {}) or {}).get("interior_boundaries") or []:
+            if isinstance(ob, dict) and (ob.get("neighbor_area_id") or ob.get("neighbor_zone_id")) == area_id:
+                return f"room '{target}' already declares the boundary between you: edit it there"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # List rooms
 # ---------------------------------------------------------------------------
@@ -676,7 +722,7 @@ async def websocket_list_rooms(
             "confidence": live.get("confidence"),
             "q_aux": live.get("q_aux", 0.0),
             "complexity": live.get("complexity"),
-            "mpc_active": live.get("mpc_active", False),
+            "rhc_active": live.get("rhc_active", False),
             "presence_away": live.get("presence_away", False),
             "occupancy_vacant": live.get("occupancy_vacant", False),
             "co2": live.get("co2"),
@@ -714,9 +760,9 @@ async def websocket_list_rooms(
             "setback": live.get("setback"),
             "price_shift_heat": live.get("price_shift_heat", 0.0),
             "price_shift_cool": live.get("price_shift_cool", 0.0),
-            # MPC decision snapshot (Activity tab): only present while the
+            # RHC decision snapshot (Activity tab): only present while the
             # activity log is on, so the payload is byte-identical otherwise.
-            **({"mpc_plan": live["mpc_plan"]} if live.get("mpc_plan") else {}),
+            **({"rhc_plan": live["rhc_plan"]} if live.get("rhc_plan") else {}),
             "recent_temps": coordinator.recent_temps.get(area_id) if coordinator else [],
         }
         result[area_id] = room_data
@@ -752,6 +798,7 @@ async def websocket_list_rooms(
             "vacation_until": vacation_until if vacation_active else None,
             "hidden_rooms": settings.get("hidden_rooms", []),
             "room_order": settings.get("room_order", []),
+            "zones": store.get_zones(),
             "group_by_floor": settings.get("group_by_floor", False),
             "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
             "climate_control_active": settings.get("climate_control_active", True),
@@ -896,16 +943,46 @@ async def websocket_list_rooms(
                 )
             ],
         ),
+        # Interior boundaries toward rooms or virtual zones (control/zone_graph.py):
+        # exactly one neighbor id, conductance nominal in W/K, door state from a sensor.
+        vol.Optional("interior_boundaries"): vol.All(
+            vol.Length(max=INTERIOR_BOUNDARIES_MAX),
+            [
+                vol.Schema(
+                    {
+                        vol.Optional("id", default=""): str,
+                        vol.Exclusive("neighbor_area_id", "neighbor"): str,
+                        vol.Exclusive("neighbor_zone_id", "neighbor"): str,
+                        vol.Optional("kind", default="opening"): vol.In(INTERIOR_BOUNDARY_KINDS),
+                        vol.Optional("sensor_entity", default=""): _binary_sensor_or_empty,
+                        vol.Optional("g_nominal_wk", default=0.0): vol.All(
+                            vol.Coerce(float), vol.Range(min=0, max=INTERIOR_G_WK_MAX)
+                        ),
+                        vol.Optional("closed_factor", default=INTERIOR_CLOSED_FACTOR_DEFAULT): vol.All(
+                            vol.Coerce(float), vol.Range(min=0.01, max=1.0)
+                        ),
+                        vol.Optional("flow", default="auto"): vol.In(INTERIOR_BOUNDARY_FLOWS),
+                        vol.Optional("default_state", default=INTERIOR_DOOR_DEFAULT_STATE): vol.In(
+                            ["open", "closed"]
+                        ),
+                        vol.Optional("label", default=""): str,
+                    }
+                )
+            ],
+        ),
+        vol.Optional("c_ref_wh_per_k"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=C_REF_WH_PER_K_MIN, max=C_REF_WH_PER_K_MAX))
+        ),
         vol.Optional("preheat_enabled"): bool,
         vol.Optional("price_shift"): vol.All(vol.Coerce(float), vol.Range(min=0, max=MAX_PRICE_SHIFT_K)),
-        # MPC on stand-in priors during the learning phase. blank/None = auto:
+        # RHC on stand-in priors during the learning phase. blank/None = auto:
         # on for rooms with a compressor (AC-type device or compressor-protection
         # group member), off elsewhere. The assumed heater size is watts.
-        vol.Optional("prior_mpc_enabled"): vol.Any(None, bool),
+        vol.Optional("prior_rhc_enabled"): vol.Any(None, bool),
         # Complexity ceiling for this room's model ladder; None = follow the global setting.
         vol.Optional("model_complexity_max"): vol.Any(None, vol.In(MODEL_COMPLEXITY_LEVELS)),
-        vol.Optional("prior_mpc_q_heat"): vol.Any(
-            None, vol.All(vol.Coerce(float), vol.Range(min=PRIOR_MPC_Q_MIN_W, max=PRIOR_MPC_Q_MAX_W))
+        vol.Optional("prior_rhc_q_heat"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=PRIOR_RHC_Q_MIN_W, max=PRIOR_RHC_Q_MAX_W))
         ),
         # Time-of-Use store layer: per-room participation and consent limits
         # (blank/None = inherit the global limits from settings).
@@ -1011,6 +1088,10 @@ async def websocket_save_room(
     for key in _ROOM_SAVE_FIELDS:
         if key in msg:
             config[key] = msg[key]
+    # Pre-rename panel assets send the old prior_mpc_* keys: map them across.
+    for legacy, new in (("prior_mpc_enabled", "prior_rhc_enabled"), ("prior_mpc_q_heat", "prior_rhc_q_heat")):
+        if legacy in msg and new not in msg:
+            config[new] = msg[legacy]
 
     # Reject ThermalAccountant's own entities to prevent self-assignment (#86)
     own_prefix = f"{DOMAIN}_"
@@ -1022,6 +1103,13 @@ async def websocket_save_room(
     err = _validate_no_duplicate_devices(config)
     if err:
         connection.send_error(msg["id"], "duplicate_entity", err)
+        return
+
+    # Interior boundaries: reject a boundary whose neighbor does not exist, and
+    # one that duplicates the other side's declaration of the same edge.
+    err = _validate_interior_boundaries(store, area_id, config)
+    if err:
+        connection.send_error(msg["id"], "invalid_format", err)
         return
 
     # Tariff schedule rows (device card): rows are references into the shared
@@ -1079,6 +1167,86 @@ async def websocket_save_room(
         await coordinator.async_room_added(room)
 
     connection.send_result(msg["id"], {"room": room})
+
+
+# ---------------------------------------------------------------------------
+# Virtual zones (hallways): storage-only nodes of the zone graph
+# ---------------------------------------------------------------------------
+
+
+def _valid_zone_id(zone_id: str) -> bool:
+    return (
+        bool(zone_id)
+        and len(zone_id) <= 48
+        and zone_id[0].isalpha()
+        and all(c.isalnum() or c in "-_" for c in zone_id)
+    )
+
+
+@websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/zones/list"})
+@websocket_api.async_response
+async def websocket_list_zones(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    store = hass.data[DOMAIN]["store"]
+    connection.send_result(msg["id"], {"zones": store.get_zones()})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/zones/save",
+        vol.Required("zone_id"): str,
+        vol.Optional("name", default=""): str,
+        # Blending mass (Wh/K) and the optional exterior-wall loss (W/K), plan O2
+        vol.Optional("c_wh_per_k"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=C_REF_WH_PER_K_MIN, max=C_REF_WH_PER_K_MAX))
+        ),
+        vol.Optional("alpha_out_wk"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=0, max=INTERIOR_G_WK_MAX))
+        ),
+    }
+)
+@websocket_api.async_response
+async def websocket_save_zone(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Create or update a virtual zone. The graph picks it up next cycle."""
+    store = hass.data[DOMAIN]["store"]
+    zone_id = str(msg["zone_id"]).strip().lower()
+    if not _valid_zone_id(zone_id):
+        connection.send_error(msg["id"], "invalid_format", "zone_id must be a short slug of letters, digits, - and _")
+        return
+    if store.get_room(zone_id) is not None:
+        connection.send_error(msg["id"], "invalid_format", "zone_id collides with a room")
+        return
+    config = {key: msg[key] for key in ("name", "c_wh_per_k", "alpha_out_wk") if key in msg}
+    zone = await store.async_save_zone(zone_id, config)
+    connection.send_result(msg["id"], {"zone": zone})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/zones/delete",
+        vol.Required("zone_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_delete_zone(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Delete a virtual zone and every boundary pointing at it."""
+    store = hass.data[DOMAIN]["store"]
+    if store.get_zone(str(msg["zone_id"])) is None:
+        connection.send_error(msg["id"], "not_found", "This zone no longer exists.")
+        return
+    await store.async_delete_zone(str(msg["zone_id"]))
+    connection.send_result(msg["id"], {"ok": True})
 
 
 async def _async_release_dropped_valves(
@@ -1356,7 +1524,7 @@ async def websocket_get_settings(
         vol.Optional("sensor_auto_calibrate_enabled"): bool,
         vol.Optional("outdoor_cooling_min"): vol.Coerce(float),
         vol.Optional("outdoor_heating_max"): vol.Coerce(float),
-        vol.Optional("control_mode"): vol.In([CONTROL_MODE_MPC, CONTROL_MODE_BANGBANG]),
+        vol.Optional("control_mode"): vol.In([CONTROL_MODE_RHC, CONTROL_MODE_BANGBANG, LEGACY_CONTROL_MODE_MPC]),
         vol.Optional("weather_entity"): str,
         vol.Optional("weather_split_enabled"): bool,
         vol.Optional("forecast_temp_entity"): str,
@@ -1367,7 +1535,7 @@ async def websocket_get_settings(
         vol.Optional("outdoor_unavailable_notify"): bool,
         vol.Optional("climate_control_active"): bool,
         vol.Optional("learning_disabled_rooms"): [str],
-        # Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary)
+        # Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure)
         vol.Optional("model_complexity"): vol.In(MODEL_COMPLEXITY_LEVELS),
         vol.Optional("hidden_rooms"): [str],
         vol.Optional("prediction_enabled"): bool,
@@ -1549,6 +1717,9 @@ async def websocket_save_settings(
     for key in _SETTINGS_SAVE_FIELDS:
         if key in msg:
             changes[key] = msg[key]
+    # Panel assets cached before the MPC-to-RHC rename write the old mode value.
+    if changes.get("control_mode") == LEGACY_CONTROL_MODE_MPC:
+        changes["control_mode"] = CONTROL_MODE_RHC
 
     # Validate compressor groups
     groups = changes.get("compressor_groups")
@@ -1850,6 +2021,8 @@ async def websocket_get_analytics(
                 "setpoint",
                 "reason",
                 "window",
+                "rhc",
+                # Pre-rename value, mapped to rhc in ActivityLog.get (stale panels).
                 "mpc",
                 "compressor",
                 "coil_dry",
@@ -2118,6 +2291,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_list_rooms)
     websocket_api.async_register_command(hass, websocket_save_room)
     websocket_api.async_register_command(hass, websocket_delete_room)
+    websocket_api.async_register_command(hass, websocket_list_zones)
+    websocket_api.async_register_command(hass, websocket_save_zone)
+    websocket_api.async_register_command(hass, websocket_delete_zone)
     websocket_api.async_register_command(hass, websocket_override_set)
     websocket_api.async_register_command(hass, websocket_override_clear)
     websocket_api.async_register_command(hass, websocket_get_settings)

@@ -8,7 +8,7 @@ import pytest
 
 from custom_components.thermalaccountant.control.analytics_simulator import (
     _simulate_bangbang,
-    _simulate_mpc,
+    _simulate_rhc,
     _simulate_window_open,
     build_forecast_outdoor_series,
     build_forecast_solar_series,
@@ -240,15 +240,15 @@ class TestBuildForecastSolarSeries:
 
 
 # ---------------------------------------------------------------------------
-# _simulate_mpc
+# _simulate_rhc
 # ---------------------------------------------------------------------------
 
 
-class TestSimulateMPC:
-    """Tests for _simulate_mpc."""
+class TestSimulateRHC:
+    """Tests for _simulate_rhc."""
 
     def test_runs_without_error(self):
-        """Basic MPC simulation produces correct length output."""
+        """Basic RHC simulation produces correct length output."""
         model = RCModel(C=1.0, U=0.5, Q_heat=50.0, Q_cool=50.0, Q_solar=0.0)
         target_forecast = [{"target_temp": 21.0}] * 10
         outdoor_series = [5.0] * 10
@@ -259,7 +259,7 @@ class TestSimulateMPC:
             "climate_mode": "auto",
         }
         settings = {"comfort_weight": 70}
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -282,7 +282,7 @@ class TestSimulateMPC:
             "climate_mode": "auto",
         }
         settings = {"comfort_weight": 70}
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -306,7 +306,7 @@ class TestSimulateMPC:
             "climate_mode": "auto",
         }
         settings = {"comfort_weight": 70}
-        result_with_solar = _simulate_mpc(
+        result_with_solar = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -315,7 +315,7 @@ class TestSimulateMPC:
             settings=settings,
             solar_series=solar_series,
         )
-        result_no_solar = _simulate_mpc(
+        result_no_solar = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -339,7 +339,7 @@ class TestSimulateMPC:
             "climate_mode": "auto",
         }
         settings = {}
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -361,7 +361,7 @@ class TestSimulateMPC:
             "climate_mode": "auto",
         }
         settings = {}
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -696,7 +696,7 @@ class TestSimulatePrediction:
             outdoor_series=outdoor_series,
             current_temp=20.0,
             window_open=True,
-            mpc_active=False,
+            rhc_active=False,
             room_config={},
             settings={},
             all_points=[],
@@ -706,8 +706,8 @@ class TestSimulatePrediction:
         # Window open with cold outdoor: temps should drift toward outdoor_temp (5.0)
         assert result[-1] < 20.0
 
-    def test_mpc_active_dispatches_to_mpc_sim(self):
-        """mpc_active=True, window_open=False → _simulate_mpc path."""
+    def test_rhc_active_dispatches_to_rhc_sim(self):
+        """rhc_active=True, window_open=False → _simulate_rhc path."""
         model = RCModel(C=1.0, U=0.5, Q_heat=50.0, Q_cool=50.0, Q_solar=0.0)
         est = ThermalEKF()
         target_forecast = [{"target_temp": 21.0}] * 5
@@ -725,7 +725,7 @@ class TestSimulatePrediction:
             outdoor_series=outdoor_series,
             current_temp=18.0,
             window_open=False,
-            mpc_active=True,
+            rhc_active=True,
             room_config=room_config,
             settings={},
             all_points=[],
@@ -736,7 +736,7 @@ class TestSimulatePrediction:
         assert result[-1] >= 18.0
 
     def test_fallback_dispatches_to_bangbang(self):
-        """Neither window_open nor mpc_active → bangbang path."""
+        """Neither window_open nor rhc_active → bangbang path."""
         model = RCModel(C=1.0, U=0.5, Q_heat=50.0, Q_cool=50.0, Q_solar=0.0)
         est = ThermalEKF()
         target_forecast = [{"target_temp": 21.0}] * 5
@@ -754,7 +754,7 @@ class TestSimulatePrediction:
             outdoor_series=outdoor_series,
             current_temp=18.0,
             window_open=False,
-            mpc_active=False,
+            rhc_active=False,
             room_config=room_config,
             settings={},
             all_points=[],
@@ -797,12 +797,12 @@ class TestSimulateWindowOpen:
 
 
 # ---------------------------------------------------------------------------
-# _simulate_mpc — additional edge cases
+# _simulate_rhc — additional edge cases
 # ---------------------------------------------------------------------------
 
 
-class TestSimulateMPCEdgeCases:
-    """Additional MPC simulation tests for uncovered lines."""
+class TestSimulateRHCEdgeCases:
+    """Additional RHC simulation tests for uncovered lines."""
 
     def test_both_targets_none_forces_idle(self):
         """Both targets None → force idle (lines 202-203)."""
@@ -820,7 +820,7 @@ class TestSimulateMPCEdgeCases:
             ],
             "climate_mode": "auto",
         }
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -843,7 +843,7 @@ class TestSimulateMPCEdgeCases:
             "devices": [{"entity_id": "climate.trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
             "climate_mode": "auto",
         }
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             [5.0] * 10,
@@ -868,7 +868,7 @@ class TestSimulateMPCEdgeCases:
             "devices": [{"entity_id": "climate.ac", "type": "ac", "role": "auto", "heating_system_type": ""}],
             "climate_mode": "auto",
         }
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -880,8 +880,8 @@ class TestSimulateMPCEdgeCases:
         # Should cool down from 28
         assert result[-1] < 28.0
 
-    def test_residual_heat_in_mpc(self):
-        """Residual heat tracking through MPC simulation (lines 271-272)."""
+    def test_residual_heat_in_rhc(self):
+        """Residual heat tracking through RHC simulation (lines 271-272)."""
         model = RCModel(C=1.0, U=0.5, Q_heat=100.0, Q_cool=50.0, Q_solar=0.0)
         target_forecast = [{"target_temp": 25.0, "heat_target": 25.0, "cool_target": 28.0}] * 10
         outdoor_series = [10.0] * 10
@@ -891,7 +891,7 @@ class TestSimulateMPCEdgeCases:
             "devices": [{"entity_id": "climate.trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
             "climate_mode": "auto",
         }
-        result_with_residual = _simulate_mpc(
+        result_with_residual = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -903,7 +903,7 @@ class TestSimulateMPCEdgeCases:
             heating_duration_minutes=60.0,
             last_power_fraction=1.0,
         )
-        result_no_residual = _simulate_mpc(
+        result_no_residual = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -930,7 +930,7 @@ class TestSimulateMPCEdgeCases:
             "climate_mode": "auto",
         }
         # Start at target to force optimizer path (not stickiness)
-        result_with_residual = _simulate_mpc(
+        result_with_residual = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -942,7 +942,7 @@ class TestSimulateMPCEdgeCases:
             heating_duration_minutes=30.0,
             last_power_fraction=0.8,
         )
-        result_no_residual = _simulate_mpc(
+        result_no_residual = _simulate_rhc(
             model,
             target_forecast,
             outdoor_series,
@@ -967,7 +967,7 @@ def test_analytics_simulator_ufh_shows_preheat():
     """UFH simulation reaches/holds target earlier than empty-type baseline.
 
     Proves the UFH pre-heat fix propagates through the analytics simulator via
-    the shared MPCOptimizer: the empty-type baseline stays at target longer
+    the shared RHCOptimizer: the empty-type baseline stays at target longer
     before finally reacting, while UFH pre-heats and lifts T above target
     earlier.
     """
@@ -989,7 +989,7 @@ def test_analytics_simulator_ufh_shows_preheat():
 
     settings = {"comfort_weight": 70}
 
-    temps_ufh = _simulate_mpc(
+    temps_ufh = _simulate_rhc(
         model,
         target_forecast,
         outdoor_series,
@@ -998,7 +998,7 @@ def test_analytics_simulator_ufh_shows_preheat():
         settings=settings,
         heating_system_type="underfloor",
     )
-    temps_empty = _simulate_mpc(
+    temps_empty = _simulate_rhc(
         model,
         target_forecast,
         outdoor_series,
@@ -1028,8 +1028,8 @@ def _ac_room_config() -> dict:
     }
 
 
-@pytest.mark.parametrize("mpc_active", [True, False])
-def test_rebound_charge_warms_the_idle_prediction(mpc_active):
+@pytest.mark.parametrize("rhc_active", [True, False])
+def test_rebound_charge_warms_the_idle_prediction(rhc_active):
     """A charged AC room rebounds in the analytics prediction too (both strategies)."""
     model = RCModel(C=1.0, U=0.02, Q_heat=3.0, Q_cool=2.0, Q_fast=20.0)
     # cool target far away: both strategies idle, only the rebound moves the room
@@ -1041,7 +1041,7 @@ def test_rebound_charge_warms_the_idle_prediction(mpc_active):
         outdoor_series=[24.0] * 6,
         current_temp=24.0,
         window_open=False,
-        mpc_active=mpc_active,
+        rhc_active=rhc_active,
         room_config=_ac_room_config(),
         settings={},
         all_points=[],
@@ -1060,14 +1060,14 @@ def test_prediction_uses_the_run_system_of_the_heating_source(monkeypatch, run_s
     import custom_components.thermalaccountant.control.analytics_simulator as sim_mod
 
     seen: dict = {}
-    real_init = sim_mod.MPCOptimizer.__init__
+    real_init = sim_mod.RHCOptimizer.__init__
 
     def spy_init(self, *args, **kwargs):
         seen.setdefault("type", kwargs.get("heating_system_type"))
         seen.setdefault("min_run", kwargs.get("min_run_blocks"))
         real_init(self, *args, **kwargs)
 
-    monkeypatch.setattr(sim_mod.MPCOptimizer, "__init__", spy_init)
+    monkeypatch.setattr(sim_mod.RHCOptimizer, "__init__", spy_init)
     room_config = {
         "devices": [{"entity_id": "climate.ufh", "type": "trv", "role": "auto", "heating_system_type": "underfloor"}],
         "climate_mode": "heat_only",
@@ -1079,7 +1079,7 @@ def test_prediction_uses_the_run_system_of_the_heating_source(monkeypatch, run_s
         outdoor_series=[5.0] * 5,
         current_temp=20.0,
         window_open=False,
-        mpc_active=True,
+        rhc_active=True,
         room_config=room_config,
         settings={},
         all_points=[],

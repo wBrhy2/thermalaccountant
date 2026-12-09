@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MODE_FAN, MODE_IDLE
-from custom_components.thermalaccountant.control.mpc_controller import clear_command_cache
+from custom_components.thermalaccountant.control.rhc_controller import clear_command_cache
 from tests.conftest import make_mock_states_get
 
 from .conftest import SAMPLE_ROOM, _create_coordinator, _make_store_mock

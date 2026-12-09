@@ -1,4 +1,4 @@
-"""MPC Optimizer using Dynamic Programming for ThermalAccountant."""
+"""RHC Optimizer using Dynamic Programming for ThermalAccountant."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from ..const import (
     SLOW_SYSTEM_START_PENALTY,
 )
 from .residual_heat import advance_rebound, compute_residual_heat, get_min_run_blocks, mean_rebound, residual_tau
-from .thermal_model import RCModel
+from .thermal_model import RCModel, interior_drive
 
 # Base lookahead for per-block decision cost evaluation. Radiator / unknown
 # systems stay at this value; systems with long thermal time constants scale up.
@@ -37,7 +37,7 @@ RADIATOR_PAUSE_BLOCKS = 2
 
 
 def slow_start_penalty(min_run_blocks: int, dt_minutes: float = 5.0) -> float:
-    """``MPCOptimizer.start_penalty`` for a run of *min_run_blocks*: only slow systems pay for starts.
+    """``RHCOptimizer.start_penalty`` for a run of *min_run_blocks*: only slow systems pay for starts.
 
     A minimum run longer than the default marks a slow heating system (UFH). Fast
     systems get a start hysteresis in the controller instead (#429).
@@ -46,8 +46,8 @@ def slow_start_penalty(min_run_blocks: int, dt_minutes: float = 5.0) -> float:
 
 
 @dataclass
-class MPCPlan:
-    """Result of MPC optimization — a planned sequence of actions."""
+class RHCPlan:
+    """Result of RHC optimization — a planned sequence of actions."""
 
     actions: list[str]
     temperatures: list[float]  # len = len(actions) + 1 (includes initial)
@@ -87,7 +87,7 @@ def _rebound_step(charge: float | None, Q: float, dt_minutes: float) -> tuple[fl
 
 
 @dataclass
-class MPCOptimizer:
+class RHCOptimizer:
     """Dynamic Programming optimizer for heating/cooling control.
 
     Plans the optimal on/off schedule over a prediction horizon
@@ -126,6 +126,12 @@ class MPCOptimizer:
         # a sensible default. optimize() refreshes this from dt_minutes per call.
         self._lookahead_blocks = LOOKAHEAD_BASE_BLOCKS
         self._glow_cache: dict[tuple[float, tuple[float, float]], float] = {}
+        # Interior boundary rows (g0, delta, law, t_other) for this plan's rollout
+        self._interior: list[tuple[float, float, str, float]] = []
+
+    def _qi(self, t_room: float) -> float:
+        """Interior exchange drive at *t_room* (0 without boundaries)."""
+        return interior_drive(t_room, self._interior) if self._interior else 0.0
 
     def optimize(
         self,
@@ -145,7 +151,8 @@ class MPCOptimizer:
         heat_run: tuple[float, float] | None = None,
         schedule_heat_series: list[float] | None = None,
         schedule_cool_series: list[float] | None = None,
-    ) -> MPCPlan:
+        interior: list[tuple[float, float, str, float]] | None = None,
+    ) -> RHCPlan:
         """Find optimal action sequence over the planning horizon.
 
         Uses forward simulation with greedy optimization per block,
@@ -186,8 +193,14 @@ class MPCOptimizer:
         ``schedule_heat_series`` is the heat target without the electricity price shift
         (None: the room does not follow the price). Only the pre-heat deadline reads it;
         ``schedule_cool_series`` likewise for the pre-cool deadline.
+
+        ``interior`` is the zone graph's boundary rows ``(g0 1/h, delta, law, t_other)``
+        for this room: heat leaking toward neighbors during the horizon. Neighbor temps
+        persist across the horizon (the measured-disturbance doctrine, like ``aux_series``
+        and occupancy); None or [] leaves the interior term out.
         """
         self._glow_cache.clear()  # scale and decay may have changed since the last plan
+        self._interior = interior or []
         if cool_target_series is None:
             cool_target_series = list(heat_target_series)
 
@@ -220,7 +233,7 @@ class MPCOptimizer:
 
         n_blocks = min(len(T_outdoor_series), len(heat_target_series), len(cool_target_series))
         if n_blocks == 0 or not math.isfinite(T_room):
-            return MPCPlan(actions=[], temperatures=[T_room], dt_minutes=dt_minutes)
+            return RHCPlan(actions=[], temperatures=[T_room], dt_minutes=dt_minutes)
 
         q_solar = solar_series or [0.0] * n_blocks
         q_residual = residual_series or [0.0] * n_blocks
@@ -458,6 +471,7 @@ class MPCOptimizer:
                 q_occupancy=qo,
                 q_aux=qa,
                 q_rebound=qb,
+                q_interior=self._qi(current_temp),
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
 
@@ -488,7 +502,7 @@ class MPCOptimizer:
             resume = actions.index(MODE_HEATING, 1)
             actions[0] = MODE_HEATING
             power_fractions[0] = power_fractions[resume]
-        return MPCPlan(
+        return RHCPlan(
             actions=actions,
             temperatures=temperatures,
             dt_minutes=dt_minutes,
@@ -620,6 +634,7 @@ class MPCOptimizer:
                 q_occupancy=q_occupancy[j] if j < len(q_occupancy) else 0.0,
                 q_aux=aux[j] if j < len(aux) else 0.0,
                 q_residual=qr,
+                q_interior=self._qi(T),
             )
             target = goal[j + 1]
             if rises(j + 1) and T < target - PREHEAT_DEADLINE_MARGIN:
@@ -690,6 +705,7 @@ class MPCOptimizer:
                 q_aux=aux[j] if j < len(aux) else 0.0,
                 q_residual=(q_residual[j - i] if j - i < len(q_residual) else 0.0) if waiting else 0.0,
                 q_rebound=qb,
+                q_interior=self._qi(T),
             )
             if falls(j + 1) and T > goal[j + 1] + PREHEAT_DEADLINE_MARGIN:
                 return j + 1 - i
@@ -740,6 +756,7 @@ class MPCOptimizer:
                 q_occupancy=q_occupancy[j] if j < len(q_occupancy) else 0.0,
                 q_aux=q_aux[j] if j < len(q_aux) else 0.0,
                 q_residual=qr,
+                q_interior=self._qi(T),
             )
             target = heat_target_series[j + 1]
             if target > now and T < target - PREHEAT_DEADLINE_MARGIN:
@@ -748,7 +765,7 @@ class MPCOptimizer:
 
     def simulate_plan(
         self,
-        plan: MPCPlan,
+        plan: RHCPlan,
         T_room: float,
         T_outdoor_series: list[float],
         dt_minutes: float,
@@ -758,6 +775,7 @@ class MPCOptimizer:
         occupancy_series: list[float] | None = None,
         aux_series: list[float] | None = None,
         rebound_charge: float | None = None,
+        interior: list[tuple[float, float, str, float]] | None = None,
     ) -> list[float]:
         """Replay a plan's actions under different disturbance series.
 
@@ -766,9 +784,12 @@ class MPCOptimizer:
         logic, which only cares about solar overheating) can read a temperature
         trajectory that excludes the others. Mirrors the forward step of
         :meth:`optimize` exactly, including the residual-heat suppression while
-        active power flows and the physical clamp.
+        active power flows and the physical clamp. Interior boundaries carry
+        over from the last ``optimize`` unless passed (``[]`` replays without).
         """
         n_blocks = min(len(plan.actions), len(T_outdoor_series))
+        if interior is not None:
+            self._interior = interior
         q_solar = solar_series or [0.0] * n_blocks
         q_residual = residual_series or [0.0] * n_blocks
         q_occupancy = occupancy_series or [0.0] * n_blocks
@@ -802,6 +823,7 @@ class MPCOptimizer:
                 q_occupancy=qo,
                 q_aux=qa,
                 q_rebound=qb,
+                q_interior=self._qi(current_temp),
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
             temperatures.append(round(next_temp, 2))
@@ -943,6 +965,7 @@ class MPCOptimizer:
                 q_occupancy=qo,
                 q_aux=qa,
                 q_rebound=qb,
+                q_interior=self._qi(T),
             )
             # Clamp temperature in lookahead to prevent cost explosion
             # from implausible model predictions

@@ -26,15 +26,15 @@ export function learningRoomIds(rooms: Record<string, RoomConfig>): string[] {
 }
 
 /**
- * "ready" is the backend's MPC gate (`mpc_active`: 5-min forecast within 0.5 °C plus enough
+ * "ready" is the backend's RHC gate (`rhc_active`: 5-min forecast within 0.5 °C plus enough
  * idle and heating/cooling updates), not a confidence threshold: confidence is a separate
- * figure and the controller can run MPC well below 80 %. Managed rooms and simple on/off
+ * figure and the controller can run RHC well below 80 %. Managed rooms and simple on/off
  * control learn without ever controlling by the model.
  */
 export function learningState(
   config: RoomConfig,
   paused: boolean,
-  controlMode: "mpc" | "bangbang" = "mpc",
+  controlMode: "rhc" | "bangbang" = "rhc",
 ): LearningState {
   if (!roomLearns(config)) return "outdoor";
   if (paused) return "paused";
@@ -42,7 +42,7 @@ export function learningState(
   if (live?.learning_paused_reason) return "waiting";
   if (!live?.n_observations) return "no_data";
   if (!config.temperature_sensor) return "managed";
-  if (live.mpc_active) return "ready";
+  if (live.rhc_active) return "ready";
   if (controlMode === "bangbang") return "simple";
   return "learning";
 }

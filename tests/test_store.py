@@ -831,3 +831,112 @@ async def test_ancillary_keys_survive_second_load_without_touch(hass):
 
     assert s.get_rooms()["kit"]["ancillary_sources"]
     s._store.async_save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mpc_control_values_migrate_to_rhc(hass):
+    """The renamed control strategy: stored "mpc" settings and prior_mpc_* room
+    keys load as rhc and are rewritten once."""
+    from custom_components.thermalaccountant.store import ThermalAccountantStore
+
+    s = ThermalAccountantStore(hass)
+    s._store = AsyncMock()
+    s._store.async_load = AsyncMock(
+        return_value={
+            "version": 1,
+            "key": "thermalaccountant",
+            "rooms": {"liv": {"prior_mpc_enabled": True, "prior_mpc_q_heat": 1800.0, "devices": []}},
+            "settings": {"control_mode": "mpc"},
+            "thermal_data": {},
+        }
+    )
+    s._store.async_save = AsyncMock()
+
+    await s.async_load()
+
+    assert s._settings["control_mode"] == "rhc"
+    assert "mpc" not in s._settings["control_mode"]
+    room = s.get_rooms()["liv"]
+    assert room["prior_rhc_enabled"] is True
+    assert room["prior_rhc_q_heat"] == 1800.0
+    assert "prior_mpc_enabled" not in room
+    assert "prior_mpc_q_heat" not in room
+    s._store.async_save.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_rhc_keys_survive_second_load_without_touch(hass):
+    """No rewrite (and no save) once the value and keys already say rhc."""
+    from custom_components.thermalaccountant.store import ThermalAccountantStore
+
+    s = ThermalAccountantStore(hass)
+    s._store = AsyncMock()
+    s._store.async_load = AsyncMock(
+        return_value={
+            "version": 1,
+            "key": "thermalaccountant",
+            "rooms": {"liv": {"prior_rhc_enabled": True, "devices": []}},
+            "settings": {"control_mode": "rhc"},
+            "thermal_data": {},
+        }
+    )
+    s._store.async_save = AsyncMock()
+
+    await s.async_load()
+
+    assert s._settings["control_mode"] == "rhc"
+    s._store.async_save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_room_defaults_include_interior_fields(store):
+    await store.async_load()
+    room = await store.async_save_room("den", {})
+    assert room["interior_boundaries"] == []
+    assert room["c_ref_wh_per_k"] is None
+
+
+@pytest.mark.asyncio
+async def test_room_save_stores_boundaries(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {})
+    boundaries = [
+        {"id": "b1", "neighbor_area_id": "dining", "kind": "opening", "g_nominal_wk": 75.0},
+        {"id": "b2", "neighbor_area_id": "hall", "kind": "door", "sensor_entity": "binary_sensor.hall_door"},
+    ]
+    room = await store.async_save_room("kitchen", {"interior_boundaries": boundaries})
+    assert room["interior_boundaries"] == boundaries
+    assert store.get_room("kitchen")["interior_boundaries"] == boundaries
+
+
+@pytest.mark.asyncio
+async def test_zone_crud_roundtrip(store):
+    await store.async_load()
+    assert store.get_zones() == {}
+    zone = await store.async_save_zone("hall", {"name": "Hallway", "alpha_out_wk": 25.0})
+    assert zone["zone_id"] == "hall"
+    assert zone["name"] == "Hallway"
+    assert store.get_zone("hall")["alpha_out_wk"] == 25.0
+    await store.async_save_zone("hall", {"name": "Hall"})
+    assert store.get_zone("hall")["name"] == "Hall"
+    assert store.get_zone("hall")["alpha_out_wk"] == 25.0  # update merges, not replaces
+    await store.async_delete_zone("hall")
+    assert store.get_zone("hall") is None
+
+
+@pytest.mark.asyncio
+async def test_deleting_room_purges_incoming_boundaries(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {})
+    await store.async_save_room("dining", {"interior_boundaries": [{"id": "d1", "neighbor_area_id": "kitchen"}]})
+    await store.async_delete_room("kitchen")
+    assert store.get_room("dining")["interior_boundaries"] == []
+
+
+@pytest.mark.asyncio
+async def test_deleting_zone_purges_incoming_boundaries(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"interior_boundaries": [{"id": "k1", "neighbor_zone_id": "hall"}]})
+    await store.async_save_zone("hall", {"name": "Hall"})
+    await store.async_delete_zone("hall")
+    assert store.get_room("kitchen")["interior_boundaries"] == []

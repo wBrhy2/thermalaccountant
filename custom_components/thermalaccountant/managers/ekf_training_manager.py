@@ -26,6 +26,8 @@ class EkfTrainingManager:
         self._accumulated_rebound: dict[str, float] = {}
         # dt-weighted ancillary heat mix of the batch (the aggregate model's signal)
         self._accumulated_aux: dict[str, float] = {}
+        # Interior boundary neighbor temps, batch-averaged like the aux duties
+        self._accumulated_int: dict[str, dict[str, float]] = {}
         # dt-weighted per-source duties of the batch (the per-source shadow model's signals)
         self._accumulated_aux_duties: dict[str, list[float]] = {}
         # Rooms whose model temperature follows the measurement. After a restart or
@@ -54,6 +56,7 @@ class EkfTrainingManager:
         q_occupancy: float = 0.0,
         q_aux: float = 0.0,
         aux_duties: list[float] | None = None,
+        interior_temps: dict[str, float] | None = None,
     ) -> None:
         """Flush accumulated EKF update (on mode change or window open)."""
         accumulated = self._accumulated_dt.pop(area_id, 0.0)
@@ -62,6 +65,7 @@ class EkfTrainingManager:
         q_rebound = self._accumulated_rebound.pop(area_id, None)
         batch_aux = self._accumulated_aux.pop(area_id, q_aux)
         batch_duties = self._accumulated_aux_duties.pop(area_id, aux_duties)
+        batch_int = self._accumulated_int.pop(area_id, interior_temps)
         if accumulated > 0 and prev_mode is not None:
             self._model_manager.update(
                 area_id,
@@ -78,6 +82,7 @@ class EkfTrainingManager:
                 q_rebound=q_rebound,
                 q_aux=batch_aux,
                 aux_duties=batch_duties,
+                interior_temps=batch_int,
             )
 
     def process(
@@ -99,6 +104,7 @@ class EkfTrainingManager:
         q_rebound: float | None = None,
         q_aux: float = 0.0,
         aux_duties: list[float] | None = None,
+        interior_temps: dict[str, float] | None = None,
     ) -> None:
         """Process an EKF training step for a room.
 
@@ -119,6 +125,7 @@ class EkfTrainingManager:
                 q_occupancy=q_occupancy,
                 q_aux=q_aux,
                 aux_duties=aux_duties,
+                interior_temps=interior_temps,
             )
             self.clear(area_id)
             # Always track temperature state to prevent stale _x[0]
@@ -146,6 +153,7 @@ class EkfTrainingManager:
                 q_occupancy=q_occupancy,
                 q_aux=q_aux,
                 aux_duties=aux_duties,
+                interior_temps=interior_temps,
             )
             self.clear(area_id)
         elif area_id not in self._synced:
@@ -168,6 +176,7 @@ class EkfTrainingManager:
                     q_occupancy=q_occupancy,
                     q_aux=q_aux,
                     aux_duties=aux_duties,
+                    interior_temps=interior_temps,
                 )
 
             old_dt = self._accumulated_dt.get(area_id, 0.0)
@@ -193,6 +202,15 @@ class EkfTrainingManager:
                     else:
                         # Source list changed mid-batch: restart the batch signal
                         self._accumulated_aux_duties[area_id] = list(aux_duties)
+                if interior_temps:
+                    prev_int = self._accumulated_int.get(area_id)
+                    if prev_int is None:
+                        self._accumulated_int[area_id] = dict(interior_temps)
+                    else:
+                        # dt-weighted mean per edge; edges added mid-batch join next flush
+                        self._accumulated_int[area_id] = {
+                            k: (v * old_dt + interior_temps.get(k, v) * dt_minutes) / new_dt for k, v in prev_int.items()
+                        }
             self._accumulated_dt[area_id] = new_dt
             self._accumulated_mode[area_id] = ekf_mode
 
@@ -201,6 +219,7 @@ class EkfTrainingManager:
                 batch_rebound = self._accumulated_rebound.pop(area_id, None)
                 batch_aux = self._accumulated_aux.pop(area_id, 0.0)
                 batch_duties = self._accumulated_aux_duties.pop(area_id, None)
+                batch_int = self._accumulated_int.pop(area_id, interior_temps)
                 self._model_manager.update(
                     area_id,
                     current_temp,
@@ -216,6 +235,7 @@ class EkfTrainingManager:
                     q_rebound=batch_rebound,
                     q_aux=batch_aux,
                     aux_duties=batch_duties,
+                    interior_temps=batch_int,
                 )
                 self._accumulated_dt[area_id] = 0.0
 
@@ -237,6 +257,7 @@ class EkfTrainingManager:
         self._accumulated_rebound.pop(area_id, None)
         self._accumulated_aux.pop(area_id, None)
         self._accumulated_aux_duties.pop(area_id, None)
+        self._accumulated_int.pop(area_id, None)
 
     def remove_room(self, area_id: str) -> None:
         """Clean up all state for a removed room."""

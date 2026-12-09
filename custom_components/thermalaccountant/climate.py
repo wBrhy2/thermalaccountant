@@ -56,7 +56,7 @@ from .const import (
     OVERRIDE_TURN_ON_REFRESH_DELAY_S,
     is_override_active,
 )
-from .control.mpc_controller import check_acs_can_heat
+from .control.rhc_controller import check_acs_can_heat
 from .coordinator import ThermalAccountantCoordinator, _get_area_name
 from .deprecation import warn_deprecated_use
 from .utils.area_utils import rooms_with_area

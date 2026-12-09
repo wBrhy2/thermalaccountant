@@ -558,7 +558,7 @@ def test_training_power_counts_only_heating_devices():
 
 
 def _evaluate_heating_with_lead(lead_heat):
-    """Stand-in for MPCController.async_evaluate: heats, optionally ahead of a stricter upcoming target."""
+    """Stand-in for RHCController.async_evaluate: heats, optionally ahead of a stricter upcoming target."""
 
     async def _evaluate(self, current_temp, targets=None, **_kwargs):
         self._lead_heat = lead_heat
@@ -568,13 +568,13 @@ def _evaluate_heating_with_lead(lead_heat):
 
 
 class TestOrchestratedPreheat:
-    """MPC heats ahead of the comfort block while the eco target is still in force."""
+    """RHC heats ahead of the comfort block while the eco target is still in force."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("lead_heat", [21.0, None])
     async def test_sources_follow_the_target_the_run_heats_for(self, hass, mock_config_entry, lead_heat):
         """Room at 19 °C above eco 17 °C: the lead target to 21 °C sets what the run heats for."""
-        from custom_components.thermalaccountant.control.mpc_controller import MPCController
+        from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
         room = TestHeatSourceOrchestration.ROOM_WITH_BOTH
         store = _make_store_mock({"living_room_abc12345": room})
@@ -593,7 +593,7 @@ class TestOrchestratedPreheat:
         hass.states.get = MagicMock(side_effect=custom_get)
         hass.services.async_call = AsyncMock()
 
-        with patch.object(MPCController, "async_evaluate", _evaluate_heating_with_lead(lead_heat)):
+        with patch.object(RHCController, "async_evaluate", _evaluate_heating_with_lead(lead_heat)):
             coordinator = _create_coordinator(hass, mock_config_entry)
             await coordinator._async_update_data()
 
@@ -612,7 +612,7 @@ class TestOrchestratedPreheat:
 @pytest.mark.parametrize(("preheat_mode", "shown"), [("heating", True), ("cooling", False)])
 async def test_live_names_the_preheat_of_the_running_mode(hass, mock_config_entry, preheat_mode, shown):
     """rooms/list gets the controller's pre-heat only while the room runs in that mode."""
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
     preheat = {"mode": preheat_mode, "target": 21.0, "at": 1_800_000_000}
 
@@ -625,7 +625,7 @@ async def test_live_names_the_preheat_of_the_running_mode(hass, mock_config_entr
     hass.states.get = make_mock_states_get(temp="19.0", schedule_state="off")
     hass.services.async_call = AsyncMock()
 
-    with patch.object(MPCController, "async_evaluate", _evaluate):
+    with patch.object(RHCController, "async_evaluate", _evaluate):
         coordinator = _create_coordinator(hass, mock_config_entry)
         await coordinator._async_update_data()
 

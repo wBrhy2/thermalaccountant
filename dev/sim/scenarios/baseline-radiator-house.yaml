@@ -1,9 +1,9 @@
 name: baseline-radiator-house
 description: >
   Four-room flat with a gas boiler and TRVs, two people (commuter + home office),
-  weekday/weekend schedules, MPC with weather forecast. Baseline for comfort, energy,
+  weekday/weekend schedules, RHC with weather forecast. Baseline for comfort, energy,
   command load and model convergence; also the runtime benchmark.
-tags: [baseline, trv, mpc]
+tags: [baseline, trv, rhc]
 refs: [218]
 start: 2026-01-12T00:00
 duration: 14d
@@ -89,7 +89,7 @@ thermalaccountant:
     outdoor_temp_sensor: sensor.outdoor_temp
     outdoor_humidity_sensor: sensor.outdoor_humidity
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     presence_enabled: true
     presence_persons: [person.anna, person.ben]
     compressor_groups:

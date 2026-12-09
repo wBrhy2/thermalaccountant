@@ -11,7 +11,7 @@ import {
   hintText,
   isRoomControlled,
   minutesLeft,
-  mpcStatus,
+  rhcStatus,
   roomHints,
   roomStateInfo,
   targetReason,
@@ -53,7 +53,7 @@ export class RsRoomHero extends LitElement {
   @property({ type: Boolean }) public isOutdoor = false;
   /** Global and room switch together (the room's switch from the unsaved local state). */
   @property({ type: Boolean }) public climateControlActive = true;
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   @property({ attribute: false }) public overrideInfo: EffectiveOverride = NO_OVERRIDE;
   @property({ attribute: false }) public outdoorTemp: number | null = null;
   @property({ type: Boolean }) public vacationActive = false;
@@ -586,11 +586,11 @@ export class RsRoomHero extends LitElement {
           >`,
         );
       }
-      if (this._controlled && mpcStatus(this.config, this.controlMode) === "active") {
+      if (this._controlled && rhcStatus(this.config, this.controlMode) === "active") {
         facts.push(
           html`<span
             ><ha-icon icon="mdi:brain" aria-hidden="true"></ha-icon>${localize(
-              "card.mpc_active",
+              "card.rhc_active",
               l,
             )}</span
           >`,
@@ -647,7 +647,7 @@ export class RsRoomHero extends LitElement {
     const boostHours = boostHoursLeft(live.boost_applied_at, live.n_observations);
     const chips: HeroChip[] = hints
       // The boost chip says it more precisely
-      .filter((h) => !(boostHours != null && h.id === "mpc_learning"))
+      .filter((h) => !(boostHours != null && h.id === "rhc_learning"))
       .map((h) => ({
         icon: h.icon,
         text: hintText(h, l),
@@ -658,7 +658,7 @@ export class RsRoomHero extends LitElement {
             : h.id === "setback"
               ? localize("hero.setback_info", l)
               : h.id === "learning_paused" && live.learning_paused_reason === "outdoor_unavailable"
-                ? localize("hero.mpc_learning_paused.outdoor_unavailable", l)
+                ? localize("hero.rhc_learning_paused.outdoor_unavailable", l)
                 : undefined,
       }));
     // Compressor protection without a known end has no card hint; the hero names it anyway.

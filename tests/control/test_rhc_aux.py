@@ -1,9 +1,9 @@
-"""MPC control path accounts for running ancillary sources."""
+"""RHC control path accounts for running ancillary sources."""
 
 import pytest
 
-from custom_components.thermalaccountant.control.mpc_controller import valve_demand
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
+from custom_components.thermalaccountant.control.rhc_controller import valve_demand
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 from custom_components.thermalaccountant.control.thermal_model import RCModel
 
 
@@ -24,7 +24,7 @@ def test_valve_demand_subtracts_aux_gain():
 
 def test_compute_optimal_power_ignores_aux_when_idle_source():
     model = _model(Q_aux=8.0)
-    opt = MPCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1)
+    opt = RHCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1)
     pf_off, mode_off = opt.compute_optimal_power(20.0, 5.0, 21.0, 5.0, q_aux=0.0)
     pf_zero, mode_zero = opt.compute_optimal_power(20.0, 5.0, 21.0, 5.0)
     assert (pf_off, mode_off) == (pf_zero, mode_zero)
@@ -33,7 +33,7 @@ def test_compute_optimal_power_ignores_aux_when_idle_source():
 
 def test_compute_optimal_power_cuts_heating_for_running_source():
     model = _model(Q_aux=8.0)
-    opt = MPCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1)
+    opt = RHCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1)
     pf_plain, _ = opt.compute_optimal_power(20.0, 5.0, 21.0, 5.0)
     pf_aux, mode_aux = opt.compute_optimal_power(20.0, 5.0, 21.0, 5.0, q_aux=1.0)
     assert mode_aux == "heating"
@@ -44,7 +44,7 @@ def test_optimize_holds_target_on_aux_alone():
     """With the ancillary source covering the loss, the plan idles at target."""
     # U*(T_target - T_out) = 0.2*10 = 2, Q_aux fully covers it
     model = _model(Q_aux=2.0)
-    opt = MPCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1, w_comfort=10.0, w_energy=1.0)
+    opt = RHCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1, w_comfort=10.0, w_energy=1.0)
     n = 6
     plan_idle = opt.optimize(
         T_room=20.0,
@@ -66,7 +66,7 @@ def test_optimize_holds_target_on_aux_alone():
 
 def test_simulate_plan_replays_aux_series():
     model = _model(Q_aux=2.0)
-    opt = MPCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1)
+    opt = RHCOptimizer(model=model, can_heat=True, can_cool=False, min_run_blocks=1)
     n = 6
     plan = opt.optimize(
         T_room=20.0,

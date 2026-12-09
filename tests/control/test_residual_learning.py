@@ -16,9 +16,9 @@ from custom_components.thermalaccountant.const import (
     RESIDUAL_SCALE_MAX,
     TargetTemps,
 )
-from custom_components.thermalaccountant.control.mpc_controller import MPCController
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
 from custom_components.thermalaccountant.control.residual_heat import build_residual_series, compute_residual_heat
+from custom_components.thermalaccountant.control.rhc_controller import RHCController
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager, ThermalEKF
 from custom_components.thermalaccountant.managers.residual_heat_tracker import ResidualHeatLearner, ResidualHeatTracker
 
@@ -242,7 +242,7 @@ def test_observation_starts_only_right_after_the_stop():
 
 
 def _plan(T: float, *, scale: float, heat_run: tuple[float, float] | None, outdoor: float = 15.0):
-    opt = MPCOptimizer(ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
+    opt = RHCOptimizer(ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
     return opt.optimize(
         T_room=T,
         T_outdoor_series=[outdoor] * 24,
@@ -273,7 +273,7 @@ def test_only_radiator_rooms_use_the_run_and_the_scale(system):
     """Underfloor and untyped rooms plan exactly as without the run in progress and the scale."""
 
     def plan(**kwargs):
-        opt = MPCOptimizer(ROOM, can_cool=False, heating_system_type=system, **kwargs)
+        opt = RHCOptimizer(ROOM, can_cool=False, heating_system_type=system, **kwargs)
         return opt.optimize(
             T_room=20.9,
             T_outdoor_series=[15.0] * 24,
@@ -289,7 +289,7 @@ def test_only_radiator_rooms_use_the_run_and_the_scale(system):
 
 
 def test_no_run_state_without_heating_system_type():
-    opt = MPCOptimizer(ROOM, can_cool=False, heating_system_type="", residual_scale=3.0)
+    opt = RHCOptimizer(ROOM, can_cool=False, heating_system_type="", residual_scale=3.0)
     plan = opt.optimize(
         T_room=20.9,
         T_outdoor_series=[15.0] * 24,
@@ -302,10 +302,10 @@ def test_no_run_state_without_heating_system_type():
     assert plan.actions[0] == MODE_HEATING
 
 
-def _controller(heat_run: tuple[float, float] | None, scale: float) -> MPCController:
+def _controller(heat_run: tuple[float, float] | None, scale: float) -> RHCController:
     manager = RoomModelManager()
     manager.get_model = lambda _area: ROOM  # type: ignore[method-assign]
-    ctrl = MPCController(
+    ctrl = RHCController(
         build_hass(),
         make_room(heating_system_type="radiator"),
         model_manager=manager,
@@ -324,9 +324,9 @@ def _controller(heat_run: tuple[float, float] | None, scale: float) -> MPCContro
 
 def test_controller_stops_the_run_on_stored_heat():
     targets = TargetTemps(heat=21.0, cool=24.0)
-    mode, pf = _controller((40.0, 1.0), 3.0)._evaluate_mpc(20.9, targets)
+    mode, pf = _controller((40.0, 1.0), 3.0)._evaluate_rhc(20.9, targets)
     assert (mode, pf) == (MODE_IDLE, 0.0)
-    mode, _ = _controller(None, 3.0)._evaluate_mpc(20.9, targets)
+    mode, _ = _controller(None, 3.0)._evaluate_rhc(20.9, targets)
     assert mode == MODE_HEATING
 
 
@@ -374,7 +374,7 @@ def test_real_room_stops_early_on_its_learned_scale():
     """With the learned scale a run stops ~0.8 K short and the stored heat carries it to the target."""
 
     def plan(scale: float):
-        opt = MPCOptimizer(REAL_ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
+        opt = RHCOptimizer(REAL_ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
         return opt.optimize(
             T_room=19.2,
             T_outdoor_series=[8.0] * 24,
@@ -401,7 +401,7 @@ SHORT_BLOCK = [18.5] * 2 + [20.0] * 2 + [12.0] * 20
 
 
 def _deadline(scale: float, **kwargs) -> int:
-    opt = MPCOptimizer(BEDROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
+    opt = RHCOptimizer(BEDROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
     return opt._preheat_deadline(
         0, 19.3, [6.4] * 24, SHORT_BLOCK, 5.0, q_solar=[], q_occupancy=[], continuing=True, **kwargs
     )
@@ -425,7 +425,7 @@ def test_preheat_stops_earlier_with_large_stored_heat():
     """The morning that overshot by 0.9 K: with the learned heat the plan stops sooner and peaks lower."""
 
     def plan(scale: float):
-        opt = MPCOptimizer(BEDROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
+        opt = RHCOptimizer(BEDROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
         targets = [18.5 if i * 5 < 13 else 20.0 if i * 5 < 43 else 12.0 for i in range(24)]
         return opt.optimize(
             T_room=19.3,

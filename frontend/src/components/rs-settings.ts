@@ -97,7 +97,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["outdoor_humidity_sensor", plain("outdoorHumiditySensor", "")],
   ["outdoor_cooling_min", plain("outdoorCoolingMin", 16)],
   ["outdoor_heating_max", plain("outdoorHeatingMax", 22)],
-  ["control_mode", plain("controlMode", "mpc")],
+  ["control_mode", plain("controlMode", "rhc")],
   ["weather_entity", plain("weatherEntity", "")],
   ["weather_split_enabled", plain("weatherSplitEnabled", false)],
   ["forecast_temp_entity", plain("forecastTempEntity", "")],
@@ -269,7 +269,7 @@ export class RsSettings extends LitElement {
   @state() private _outdoorHumiditySensor = "";
   @state() private _outdoorCoolingMin = 16;
   @state() private _outdoorHeatingMax = 22;
-  @state() private _controlMode: "mpc" | "bangbang" = "mpc";
+  @state() private _controlMode: "rhc" | "bangbang" = "rhc";
   @state() private _weatherEntity = "";
   @state() private _weatherSplitEnabled = false;
   @state() private _forecastTempEntity = "";
@@ -777,7 +777,7 @@ export class RsSettings extends LitElement {
           text:
             this._controlMode === "bangbang"
               ? localize("settings.summary.control_simple", l)
-              : localize("settings.summary.control_mpc", l),
+              : localize("settings.summary.control_rhc", l),
         };
       case "sensors": {
         const parts: string[] = [];

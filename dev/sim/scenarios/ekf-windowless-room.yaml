@@ -6,7 +6,7 @@ description: >
   night) as solar gain; before the fix its cross-covariances let night-time
   innovations move beta_s from 0.5 to ~3.7.
 refs: [35]
-tags: [trv, mpc, model]
+tags: [trv, rhc, model]
 start: 2026-01-12T00:00
 duration: 10d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -33,7 +33,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - id: boiler
         name: Boiler

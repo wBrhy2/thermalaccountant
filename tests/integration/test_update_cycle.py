@@ -1,4 +1,4 @@
-"""Integration: full coordinator update cycle with real managers + MPC."""
+"""Integration: full coordinator update cycle with real managers + RHC."""
 
 from __future__ import annotations
 

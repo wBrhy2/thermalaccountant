@@ -1,4 +1,4 @@
-"""Shared helpers and fixtures for MPC controller tests."""
+"""Shared helpers and fixtures for RHC controller tests."""
 
 from __future__ import annotations
 

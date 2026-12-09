@@ -28,8 +28,8 @@ AC_ROOM = {
     "devices": [{"entity_id": AC, "type": "ac", "role": "auto", "heating_system_type": ""}],
     "climate_mode": "heat_only",
     # These tests pin the bang-bang hold semantics; compressor rooms with an
-    # uncalibrated model now run stand-in prior MPC by default instead.
-    "prior_mpc_enabled": False,
+    # uncalibrated model now run stand-in prior RHC by default instead.
+    "prior_rhc_enabled": False,
 }
 
 GROUP = {
@@ -586,12 +586,12 @@ class TestHoldShowsTheRunningUnit:
     @pytest.mark.asyncio
     async def test_held_unit_shows_the_power_of_the_run_it_holds(self, hass, mock_config_entry):
         """The unit keeps the setpoint of the last run, so the room shows that run's power."""
-        from custom_components.thermalaccountant.control.mpc_controller import MPCController
+        from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
         coordinator = await _setup(hass, mock_config_entry)
         ac = {"state": _ac_state("off", 16.0)}
         _wire_states(hass, ac, temp="18.0")
-        with patch.object(MPCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.4))):
+        with patch.object(RHCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.4))):
             data = await coordinator._async_update_data()
         assert data["rooms"][AREA]["heating_power"] == 40
         boost = _calls(hass, "set_temperature")[-1][0][2]["temperature"]

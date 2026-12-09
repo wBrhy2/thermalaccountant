@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.thermalaccountant.control.mpc_controller import (
-    MPCController,
+from custom_components.thermalaccountant.control.rhc_controller import (
+    RHCController,
 )
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
@@ -16,7 +16,7 @@ from .conftest import build_hass, make_room
 
 @pytest.mark.asyncio
 async def test_proportional_power_far_from_target():
-    """MPC mode, large error → power_fraction near 1.0."""
+    """RHC mode, large error → power_fraction near 1.0."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
@@ -27,7 +27,7 @@ async def test_proportional_power_far_from_target():
     # Mock a realistic trained model (2 EKF updates give alpha=_ALPHA_MIN which is
     # too low for the optimizer to distinguish heating from idle via T_eq clamping)
     model_mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -42,16 +42,16 @@ async def test_proportional_power_far_from_target():
 
 @pytest.mark.asyncio
 async def test_proportional_power_near_target():
-    """MPC mode, small error → reduced power_fraction."""
+    """RHC mode, small error → reduced power_fraction."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
     # Use a known model with moderate Q_heat so a small 0.3°C error yields frac < 1.
-    # This tests MPC proportional behavior, not EKF learning.
+    # This tests RHC proportional behavior, not EKF learning.
     model_mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.15, Q_heat=8.0, Q_cool=10.0))
     model_mgr.get_prediction_std = MagicMock(return_value=0.1)
     model_mgr.get_mode_counts = MagicMock(return_value=(100, 40, 0))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -71,7 +71,7 @@ async def test_proportional_trv_setpoint():
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -116,7 +116,7 @@ async def test_proportional_mixed_trv_ac_half_power():
     hass.states.get = MagicMock(side_effect=states_get)
 
     room = make_room(thermostats=["climate.trv"], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -145,7 +145,7 @@ async def test_proportional_ac_heating_half_power():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -171,7 +171,7 @@ async def test_proportional_ac_cooling_half_power():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -197,7 +197,7 @@ async def test_proportional_ac_heating_clamped_floor():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -223,7 +223,7 @@ async def test_proportional_ac_cooling_clamped_ceiling():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -249,7 +249,7 @@ async def test_proportional_ac_heating_no_current_temp():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -274,7 +274,7 @@ async def test_proportional_ac_cooling_no_current_temp():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -304,7 +304,7 @@ async def test_proportional_ac_managed_mode_unchanged():
         climate_mode="auto",
         temperature_sensor="",
     )
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -335,7 +335,7 @@ async def test_dynamic_heating_boost_trv_full_power():
     hass.states.get = MagicMock(return_value=trv_state)
 
     room = make_room(thermostats=["climate.trv"], acs=[])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -359,7 +359,7 @@ async def test_dynamic_heating_boost_none_fallback():
     hass.states.get = MagicMock(return_value=trv_state)
 
     room = make_room(thermostats=["climate.trv"], acs=[])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -383,7 +383,7 @@ async def test_dynamic_heating_boost_proportional():
     hass.states.get = MagicMock(return_value=trv_state)
 
     room = make_room(thermostats=["climate.trv"], acs=[])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -407,7 +407,7 @@ async def test_dynamic_cooling_boost_full_power():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -431,7 +431,7 @@ async def test_dynamic_cooling_boost_none_fallback():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -456,7 +456,7 @@ async def test_dynamic_ac_heating_boost():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -474,7 +474,7 @@ def _ctrl_with_cw(cw):
     hass = build_hass()
     room = make_room()
     settings = {} if cw is None else {"comfort_weight": cw}
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -501,7 +501,7 @@ async def test_ac_boost_cap_does_not_apply_at_comfort():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -522,7 +522,7 @@ def settings_for(cw):
 def _make_controller(cw):
     hass = build_hass()
     room = make_room()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),

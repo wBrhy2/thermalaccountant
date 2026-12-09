@@ -61,8 +61,8 @@ def test_boost_never_raises_a_variance_past_its_initial_value(settled):
     assert ekf._P[3][3] == pytest.approx(p_init[3])
 
 
-def test_boosted_model_stays_good_enough_for_mpc(settled):
-    """The old floor (0.3 x initial variance) pushed the heating forecast std past 0.5 (MPC off)."""
+def test_boosted_model_stays_good_enough_for_rhc(settled):
+    """The old floor (0.3 x initial variance) pushed the heating forecast std past 0.5 (RHC off)."""
     ekf, T = settled
     conf = ekf.confidence
     ekf.boost_covariance()

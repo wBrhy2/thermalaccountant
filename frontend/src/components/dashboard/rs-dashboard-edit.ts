@@ -39,7 +39,7 @@ export class RsDashboardEdit extends LitElement {
   @property({ attribute: false }) public infos: AreaInfo[] = [];
   @property({ attribute: false }) public hiddenRooms: string[] = [];
   @property({ type: Boolean }) public groupByFloor = false;
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   @property({ type: Boolean }) public climateControlActive = true;
 
   @state() private _narrow = window.matchMedia(NARROW_QUERY).matches;

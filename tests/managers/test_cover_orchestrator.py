@@ -499,7 +499,7 @@ class TestAsyncProcess:
 
     @pytest.mark.asyncio
     async def test_cooling_without_cool_target_falls_back(self):
-        """MPC can report MODE_COOLING with cool=None; the non-cooling branch must catch it."""
+        """RHC can report MODE_COOLING with cool=None; the non-cooling branch must catch it."""
         cm = _make_cover_manager()
         orch = CoverOrchestrator(_make_hass(), cm, _make_model_manager())
         room = _make_room(covers=["cover.blind1"], comfort_cool=24.0)

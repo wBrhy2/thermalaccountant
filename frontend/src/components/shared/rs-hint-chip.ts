@@ -5,7 +5,7 @@ import "./rs-tooltip";
 
 /**
  * Status hint: icon plus text, or icon only with the text as tooltip and accessible name.
- * `variant` colours warnings (`warn`), dangers (`error`) and a reached state (`ok`, e.g. "MPC
+ * `variant` colours warnings (`warn`), dangers (`error`) and a reached state (`ok`, e.g. "RHC
  * active"); everything else stays neutral.
  * `info`: an explanation the text chip shows as tooltip (hover, focus, tap).
  */

@@ -4,7 +4,7 @@ import { hintText, roomHints, type RoomHintContext } from "./room-state";
 
 const ctx: RoomHintContext = {
   climateControlActive: true,
-  controlMode: "mpc",
+  controlMode: "rhc",
   language: "en",
   displayDelta: (d) => d,
   formatTemp: (c) => c.toFixed(1),
@@ -15,7 +15,7 @@ const ctx: RoomHintContext = {
 function room(live: Partial<RoomLiveData>): RoomConfig {
   return {
     temperature_sensor: "sensor.t",
-    live: { mode: "idle", mpc_active: true, mold_risk_level: "ok", ...live } as RoomLiveData,
+    live: { mode: "idle", rhc_active: true, mold_risk_level: "ok", ...live } as RoomLiveData,
   } as RoomConfig;
 }
 

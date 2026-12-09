@@ -1,10 +1,10 @@
-name: mpc-status-cool-only-winter
+name: rhc-status-cool-only-winter
 description: >
   Winter, a cool-only office with a split AC next to a heated living room. The outdoor
   limit keeps the office from cooling, so it never collects cooling data; it must not
-  report MPC as active (only its idle data was checked before). The living room heats
-  and reaches MPC as usual.
-tags: [ac, trv, mpc, outdoor-gate]
+  report RHC as active (only its idle data was checked before). The living room heats
+  and reaches RHC as usual.
+tags: [ac, trv, rhc, outdoor-gate]
 start: 2026-01-12T00:00
 duration: 2d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -34,7 +34,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
   rooms:
     living_room:
       devices: [{entity_id: climate.lr_trv, type: trv, heating_system_type: radiator}]
@@ -53,6 +53,6 @@ expect:
   - {invariant: target_never_empty}
   - {invariant: no_cooling_below_outdoor_min}
   - {metric: device.active_h, entity_id: climate.office_split, max: 0, label: the office never cools in winter}
-  - {check: "room.office.mpc_active == false", at: "+1d", label: office without cooling data is not on MPC}
-  - {check: "room.office.mpc_active == false", at: "+1d23h", label: office still not on MPC}
-  - {check: "room.living_room.mpc_active == true", at: "+1d23h", label: the heated room reaches MPC}
+  - {check: "room.office.rhc_active == false", at: "+1d", label: office without cooling data is not on RHC}
+  - {check: "room.office.rhc_active == false", at: "+1d23h", label: office still not on RHC}
+  - {check: "room.living_room.rhc_active == true", at: "+1d23h", label: the heated room reaches RHC}

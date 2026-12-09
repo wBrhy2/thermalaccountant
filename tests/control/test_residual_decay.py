@@ -16,8 +16,8 @@ from custom_components.thermalaccountant.const import (
     RESIDUAL_TAU_MAX,
     RESIDUAL_TAU_MIN,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import LOOKAHEAD_BASE_BLOCKS, MPCOptimizer
 from custom_components.thermalaccountant.control.residual_heat import compute_residual_heat, residual_tau
+from custom_components.thermalaccountant.control.rhc_optimizer import LOOKAHEAD_BASE_BLOCKS, RHCOptimizer
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager, ThermalEKF
 from custom_components.thermalaccountant.managers.residual_heat_tracker import ResidualHeatLearner
 
@@ -212,11 +212,11 @@ SLOW = {"residual_tau": 35.0, "residual_scale": 150 / 35}
 MORNING = [18.5] * 8 + [20.0] * 6 + [12.0] * 16
 
 
-def _optimizer(system: str = "radiator", **kwargs) -> MPCOptimizer:
-    return MPCOptimizer(BEDROOM, can_cool=False, heating_system_type=system, min_run_blocks=2, **kwargs)
+def _optimizer(system: str = "radiator", **kwargs) -> RHCOptimizer:
+    return RHCOptimizer(BEDROOM, can_cool=False, heating_system_type=system, min_run_blocks=2, **kwargs)
 
 
-def _run(opt: MPCOptimizer, targets: list[float], T: float = 19.3, **kwargs):
+def _run(opt: RHCOptimizer, targets: list[float], T: float = 19.3, **kwargs):
     return opt.optimize(
         T_room=T,
         T_outdoor_series=[6.4] * len(targets),
@@ -312,7 +312,7 @@ def test_controller_min_run_follows_the_learned_afterglow():
     import time
     from unittest.mock import MagicMock
 
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
     from .conftest import build_hass, make_room
 
@@ -321,7 +321,7 @@ def test_controller_min_run_follows_the_learned_afterglow():
     room = make_room(heating_system_type="radiator")
 
     def ctrl(scale):
-        c = MPCController(
+        c = RHCController(
             build_hass(),
             room,
             model_manager=manager,
@@ -348,7 +348,7 @@ def test_a_long_afterglow_lookahead_does_not_pre_heat_past_the_switch():
     for a target two hours away, only the greedy 30 min may see it."""
     targets = [15.0] * 24 + [21.0] * 24
     for tau in (10.0, 40.0, 60.0):
-        opt = MPCOptimizer(
+        opt = RHCOptimizer(
             BEDROOM,
             can_cool=False,
             heating_system_type="radiator",
@@ -363,7 +363,7 @@ def test_a_long_afterglow_lookahead_does_not_pre_heat_past_the_switch():
 
 
 def test_a_radiator_room_with_an_ac_keeps_the_base_lookahead():
-    opt = MPCOptimizer(BEDROOM, can_cool=True, heating_system_type="radiator", min_run_blocks=2, residual_tau=60.0)
+    opt = RHCOptimizer(BEDROOM, can_cool=True, heating_system_type="radiator", min_run_blocks=2, residual_tau=60.0)
     _run(opt, [20.0] * 48)
     assert opt._lookahead_blocks == LOOKAHEAD_BASE_BLOCKS
 
@@ -379,7 +379,7 @@ def test_a_radiator_run_is_not_paused_for_a_block():
     and heated again right after: two commands and a restart for nothing (sim, a radiator
     that barely holds its target)."""
     model = RCModel(C=1.0, U=0.0272, Q_heat=1.094, Q_cool=4.0, Q_solar=0.317, Q_occupancy=0.3)
-    opt = MPCOptimizer(
+    opt = RHCOptimizer(
         model,
         can_cool=False,
         heating_system_type="radiator",

@@ -369,7 +369,7 @@ class TestBuildAnalyticsData:
                 return_value=(True, False),
             ),
             patch(
-                "custom_components.thermalaccountant.services.analytics_service.is_mpc_active",
+                "custom_components.thermalaccountant.services.analytics_service.is_rhc_active",
                 return_value=False,
             ),
             patch(
@@ -432,7 +432,7 @@ class TestBuildAnalyticsData:
                 return_value=[{"ts": time.time(), "target_temp": 24.0, "heat_target": None, "cool_target": 24.0}],
             ),
             patch("custom_components.thermalaccountant.services.analytics_service.check_acs_can_heat", return_value=False),
-            patch("custom_components.thermalaccountant.services.analytics_service.is_mpc_active", return_value=True),
+            patch("custom_components.thermalaccountant.services.analytics_service.is_rhc_active", return_value=True),
             patch(
                 "custom_components.thermalaccountant.control.analytics_simulator.simulate_prediction",
                 return_value=[24.0],
@@ -442,9 +442,9 @@ class TestBuildAnalyticsData:
         assert mock_sim.call_args.kwargs["outdoor_known"] is known
 
     @pytest.mark.asyncio
-    async def test_cool_only_room_in_winter_is_not_shown_as_mpc_but_predicted_like_the_controller(self):
+    async def test_cool_only_room_in_winter_is_not_shown_as_rhc_but_predicted_like_the_controller(self):
         """Outdoor limit closes both sides of a room that never cooled: the model card says
-        "learning", the prediction keeps the controller's path (MPC, which idles)."""
+        "learning", the prediction keeps the controller's path (RHC, which idles)."""
         hass = MagicMock()
         hass.config.latitude = 48.0
         hass.config.longitude = 11.0
@@ -497,8 +497,8 @@ class TestBuildAnalyticsData:
             ) as mock_sim,
         ):
             data = await build_analytics_data(hass, "office", "12h", store, coordinator)
-        assert data["model"]["mpc_active"] is False
-        assert mock_sim.call_args.kwargs["mpc_active"] is True
+        assert data["model"]["rhc_active"] is False
+        assert mock_sim.call_args.kwargs["rhc_active"] is True
 
     @pytest.mark.asyncio
     async def test_no_room_temp_skips_prediction(self):
@@ -569,7 +569,7 @@ class TestBuildAnalyticsData:
                 return_value=(True, False),
             ),
             patch(
-                "custom_components.thermalaccountant.services.analytics_service.is_mpc_active",
+                "custom_components.thermalaccountant.services.analytics_service.is_rhc_active",
                 return_value=False,
             ),
             patch(
@@ -652,7 +652,7 @@ class TestBuildAnalyticsData:
                 return_value=(True, False),
             ),
             patch(
-                "custom_components.thermalaccountant.services.analytics_service.is_mpc_active",
+                "custom_components.thermalaccountant.services.analytics_service.is_rhc_active",
                 return_value=False,
             ),
             patch(
@@ -814,7 +814,7 @@ class TestBuildAnalyticsShadingFactor:
                 return_value=(True, False),
             ),
             patch(
-                "custom_components.thermalaccountant.services.analytics_service.is_mpc_active",
+                "custom_components.thermalaccountant.services.analytics_service.is_rhc_active",
                 return_value=False,
             ),
             patch(
@@ -910,7 +910,7 @@ class TestBuildAnalyticsOccupancy:
                 return_value=(True, False),
             ),
             patch(
-                "custom_components.thermalaccountant.services.analytics_service.is_mpc_active",
+                "custom_components.thermalaccountant.services.analytics_service.is_rhc_active",
                 return_value=False,
             ),
             patch(
@@ -995,7 +995,7 @@ class TestBuildAnalyticsOccupancy:
                 return_value=(True, False),
             ),
             patch(
-                "custom_components.thermalaccountant.services.analytics_service.is_mpc_active",
+                "custom_components.thermalaccountant.services.analytics_service.is_rhc_active",
                 return_value=False,
             ),
             patch(

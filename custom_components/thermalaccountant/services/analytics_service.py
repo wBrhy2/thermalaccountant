@@ -23,13 +23,13 @@ from ..const import (
     MODE_IDLE,
     is_override_active,
 )
-from ..control.mpc_controller import (
+from ..control.residual_heat import afterglow_rise_k, get_min_run_blocks, residual_tau
+from ..control.rhc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
     check_acs_can_heat,
     get_can_heat_cool,
-    is_mpc_active,
+    is_rhc_active,
 )
-from ..control.residual_heat import afterglow_rise_k, get_min_run_blocks, residual_tau
 from ..control.solar import compute_q_solar_norm
 from ..control.thermal_model import ThermalEKF
 from ..utils.history_store import MODEL_INPUT_FIELDS
@@ -166,7 +166,7 @@ async def _compute_target_forecast(
     """Compute target temperature forecast for the next N hours.
 
     Each point contains ``target_temp`` (chart display, mode-aware),
-    ``heat_target`` and ``cool_target`` (for MPC simulator).
+    ``heat_target`` and ``cool_target`` (for RHC simulator).
     """
     from ..utils.presence_utils import is_presence_away
     from ..utils.schedule_utils import (
@@ -340,10 +340,10 @@ async def build_analytics_data(
 
     # Model info (only if estimator exists -- avoid auto-creating for unknown rooms)
     model_info: dict = {}
-    mpc_active = False
-    # The controller's path, which the prediction follows; differs from mpc_active only when
-    # the outdoor limits close both sides (see is_mpc_active)
-    mpc_runs = False
+    rhc_active = False
+    # The controller's path, which the prediction follows; differs from rhc_active only when
+    # the outdoor limits close both sides (see is_rhc_active)
+    rhc_runs = False
     if coordinator:
         mgr = coordinator._model_manager
         if area_id in mgr._estimators:
@@ -367,11 +367,11 @@ async def build_analytics_data(
                     if coordinator.outdoor_temp_effective is not None
                     else DEFAULT_OUTDOOR_TEMP_FALLBACK
                 )
-                mpc_runs = is_mpc_active(mgr, area_id, can_heat, can_cool, 20.0, T_out, settings=settings)
-                mpc_active = mpc_runs and (
+                rhc_runs = is_rhc_active(mgr, area_id, can_heat, can_cool, 20.0, T_out, settings=settings)
+                rhc_active = rhc_runs and (
                     can_heat
                     or can_cool
-                    or is_mpc_active(
+                    or is_rhc_active(
                         mgr,
                         area_id,
                         can_heat,
@@ -393,7 +393,7 @@ async def build_analytics_data(
                     {
                         "date": e[0],
                         "confidence": e[1],
-                        "mpc_active": e[3],
+                        "rhc_active": e[3],
                         "error": e[4],
                         "error_steps": e[5],
                     }
@@ -406,7 +406,7 @@ async def build_analytics_data(
                 "n_heating": est._n_heating,
                 "n_cooling": est._n_cooling,
                 "applicable_modes": sorted(est._applicable_modes),
-                "mpc_active": mpc_active,
+                "rhc_active": rhc_active,
                 "sigma_e": round(sigma_proxy, 4),
                 "prediction_std_idle": round(pred_std_idle, 4),
                 "prediction_std_heating": round(pred_std_heat, 4),
@@ -535,7 +535,7 @@ async def build_analytics_data(
                         outdoor_series=outdoor_series,
                         current_temp=current_t,
                         window_open=coordinator._window_manager._paused.get(area_id, False),
-                        mpc_active=mpc_runs,
+                        rhc_active=rhc_runs,
                         room_config=room_config,
                         settings=settings,
                         all_points=all_points,

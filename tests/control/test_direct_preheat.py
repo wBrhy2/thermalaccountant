@@ -1,4 +1,4 @@
-"""Direct-mode devices get the target MPC pre-heats / pre-cools for, not the current one."""
+"""Direct-mode devices get the target RHC pre-heats / pre-cools for, not the current one."""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
+    RHCController,
     _active_targets,
     _last_commands,
     clear_command_cache,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCPlan
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 from custom_components.thermalaccountant.coordinator import ThermalAccountantCoordinator
 from custom_components.thermalaccountant.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
@@ -63,7 +63,7 @@ def _step_resolver(now_target: TargetTemps, later_target: TargetTemps, after_s: 
 def _controller(room, resolver, *, system="underfloor", plan_action=MODE_HEATING, lookahead=24, monkeypatch=None):
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state(modes=("heat", "cool", "off")))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -73,7 +73,7 @@ def _controller(room, resolver, *, system="underfloor", plan_action=MODE_HEATING
         target_resolver=resolver,
         heating_system_type=system,
     )
-    plan = MPCPlan(
+    plan = RHCPlan(
         actions=[plan_action] * 24,
         temperatures=[19.0] * 25,
         power_fractions=[0.8] * 24,
@@ -81,7 +81,7 @@ def _controller(room, resolver, *, system="underfloor", plan_action=MODE_HEATING
     )
     assert monkeypatch is not None
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: plan,
     )
     return hass, ctrl
@@ -105,11 +105,11 @@ def _clean_cache():
 
 @pytest.mark.asyncio
 async def test_preheat_sends_upcoming_comfort_target_to_direct_device(monkeypatch):
-    """Eco 19 now, comfort 21.5 in one hour: the UFH thermostat must get 21.5 while MPC pre-heats."""
+    """Eco 19 now, comfort 21.5 in one hour: the UFH thermostat must get 21.5 while RHC pre-heats."""
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3600)
     hass, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
     assert mode == MODE_HEATING
     await ctrl.async_apply(mode, TargetTemps(19.0, None), power_fraction=0.8, current_temp=19.2)
 
@@ -123,7 +123,7 @@ async def test_preheat_target_includes_setpoint_offset(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3600)
     hass, ctrl = _controller(_room(offset=1.0), resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
     await ctrl.async_apply(mode, TargetTemps(19.0, None), power_fraction=0.8, current_temp=19.2)
 
     assert _sent(hass) == [22.5]
@@ -135,7 +135,7 @@ async def test_target_beyond_the_guard_window_is_not_a_lead(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3 * 3600)
     hass, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(18.0, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(18.0, TargetTemps(19.0, None))
     await ctrl.async_apply(mode, TargetTemps(19.0, None), power_fraction=0.8, current_temp=18.0)
 
     assert _sent(hass) == [19.0]
@@ -147,7 +147,7 @@ async def test_lower_upcoming_target_does_not_lower_the_setpoint(monkeypatch):
     resolver = _step_resolver(TargetTemps(21.5, None), TargetTemps(19.0, None), 1800)
     hass, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(20.0, TargetTemps(21.5, None))
+    mode, _ = ctrl._evaluate_rhc(20.0, TargetTemps(21.5, None))
     await ctrl.async_apply(mode, TargetTemps(21.5, None), power_fraction=0.8, current_temp=20.0)
 
     assert _sent(hass) == [21.5]
@@ -160,7 +160,7 @@ async def test_schedule_off_blocks_are_ignored(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(None, None), 1800)
     hass, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(18.0, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(18.0, TargetTemps(19.0, None))
     await ctrl.async_apply(mode, TargetTemps(19.0, None), power_fraction=0.8, current_temp=18.0)
 
     assert _sent(hass) == [19.0]
@@ -171,7 +171,7 @@ async def test_proportional_device_is_unchanged(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3600)
     hass, ctrl = _controller(_room(mode="proportional"), resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
     await ctrl.async_apply(mode, TargetTemps(19.0, None), power_fraction=0.5, current_temp=19.2)
 
     # proportional boost from the room temperature, not the lead target
@@ -186,7 +186,7 @@ async def test_precool_sends_upcoming_cool_target(monkeypatch):
     hass, ctrl = _controller(room, resolver, system="", plan_action=MODE_COOLING, lookahead=6, monkeypatch=monkeypatch)
     ctrl.previous_mode = MODE_COOLING  # already running: no start hysteresis
 
-    mode, _ = ctrl._evaluate_mpc(27.5, TargetTemps(None, 27.0))
+    mode, _ = ctrl._evaluate_rhc(27.5, TargetTemps(None, 27.0))
     assert mode == MODE_COOLING
     await ctrl.async_apply(mode, TargetTemps(None, 27.0), power_fraction=0.8, current_temp=27.5)
 
@@ -201,7 +201,7 @@ async def test_idle_setback_keeps_the_current_target(monkeypatch):
     room["devices"][0]["idle_action"] = "setback"
     hass, ctrl = _controller(room, resolver, monkeypatch=monkeypatch)
 
-    ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
     await ctrl.async_apply(MODE_IDLE, TargetTemps(19.0, None), power_fraction=0.0, current_temp=19.2)
 
     assert all(t < 21.5 for t in _sent(hass))
@@ -212,7 +212,7 @@ async def test_bangbang_has_no_lead(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3600)
     hass, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
     ctrl._lead_heat = 21.5  # left over from an earlier evaluation
-    ctrl._mpc_enabled = False
+    ctrl._rhc_enabled = False
 
     mode, _ = await ctrl.async_evaluate(18.0, TargetTemps(19.0, None))
     assert mode == MODE_HEATING
@@ -225,7 +225,7 @@ def test_direct_target_public_helper(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, 26.0), TargetTemps(21.5, 24.0), 1800)
     _, ctrl = _controller(_room(climate_mode="auto"), resolver, monkeypatch=monkeypatch)
     assert ctrl.direct_target(MODE_HEATING, 19.0) == 19.0  # nothing evaluated yet
-    ctrl._evaluate_mpc(19.2, TargetTemps(19.0, 26.0))
+    ctrl._evaluate_rhc(19.2, TargetTemps(19.0, 26.0))
     assert ctrl.direct_target(MODE_HEATING, 19.0) == 21.5
     assert ctrl.direct_target(MODE_COOLING, 26.0) == 24.0
     assert ctrl.direct_target(MODE_IDLE, 19.0) == 19.0
@@ -249,7 +249,7 @@ async def test_legacy_float_resolver_also_leads(monkeypatch):
         return 21.5 if ts >= start + 3600 else 19.0
 
     hass, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
-    mode, _ = ctrl._evaluate_mpc(19.2, TargetTemps(19.0, 19.0))
+    mode, _ = ctrl._evaluate_rhc(19.2, TargetTemps(19.0, 19.0))
     await ctrl.async_apply(mode, TargetTemps(19.0, None), power_fraction=0.8, current_temp=19.2)
 
     assert _sent(hass) == [21.5]
@@ -282,7 +282,7 @@ async def test_eco_override_is_not_overrun_by_the_comfort_target(monkeypatch, ov
     resolver = make_target_resolver(None, room, {})
     hass, ctrl = _controller(room, resolver, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(16.5, TargetTemps(17.0, None))
+    mode, _ = ctrl._evaluate_rhc(16.5, TargetTemps(17.0, None))
     await ctrl.async_apply(mode, TargetTemps(17.0, None), power_fraction=0.8, current_temp=16.5)
 
     assert _sent(hass) == [expected]
@@ -296,7 +296,7 @@ def test_preheat_names_the_upcoming_target_and_its_start(monkeypatch):
     _, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
     before = time.time()
 
-    mode, _ = ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
 
     assert mode == MODE_HEATING
     assert ctrl.preheat is not None
@@ -311,7 +311,7 @@ def test_no_preheat_while_the_room_is_below_the_target_in_force(monkeypatch):
     resolver = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3600)
     _, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
 
-    ctrl._evaluate_mpc(18.5, TargetTemps(19.0, None))
+    ctrl._evaluate_rhc(18.5, TargetTemps(19.0, None))
 
     assert ctrl.preheat is None
 
@@ -319,12 +319,12 @@ def test_no_preheat_while_the_room_is_below_the_target_in_force(monkeypatch):
 def test_no_preheat_without_a_rise_or_beyond_the_guard_window(monkeypatch):
     flat = _step_resolver(TargetTemps(19.0, None), TargetTemps(19.0, None), 3600)
     _, ctrl = _controller(_room(), flat, monkeypatch=monkeypatch)
-    ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
     assert ctrl.preheat is None
 
     far = _step_resolver(TargetTemps(19.0, None), TargetTemps(21.5, None), 3 * 3600)
     _, ctrl = _controller(_room(), far, monkeypatch=monkeypatch)
-    ctrl._evaluate_mpc(19.2, TargetTemps(19.0, None))
+    ctrl._evaluate_rhc(19.2, TargetTemps(19.0, None))
     assert ctrl.preheat is None
 
 
@@ -333,7 +333,7 @@ def test_no_preheat_while_idle(monkeypatch):
     _, ctrl = _controller(_room(), resolver, plan_action=MODE_IDLE, monkeypatch=monkeypatch)
     ctrl.preheat = {"mode": MODE_HEATING, "target": 21.5, "at": 0}  # left over from an earlier cycle
 
-    mode, _ = ctrl._evaluate_mpc(21.8, TargetTemps(19.0, None))
+    mode, _ = ctrl._evaluate_rhc(21.8, TargetTemps(19.0, None))
 
     assert mode == MODE_IDLE
     assert ctrl.preheat is None
@@ -344,7 +344,7 @@ def test_precool_is_named_too(monkeypatch):
     room = _room(device_type="ac", climate_mode="cool_only", system="")
     _, ctrl = _controller(room, resolver, system="", plan_action=MODE_COOLING, monkeypatch=monkeypatch)
 
-    mode, _ = ctrl._evaluate_mpc(26.5, TargetTemps(None, 27.0))
+    mode, _ = ctrl._evaluate_rhc(26.5, TargetTemps(None, 27.0))
 
     assert mode == MODE_COOLING
     assert ctrl.preheat is not None
@@ -355,8 +355,8 @@ def test_precool_is_named_too(monkeypatch):
 def test_preheat_display_rejects_a_missing_current_target():
     window = [TargetTemps(None, None), TargetTemps(21.0, None)]
     resolve = lambda ts: window[0]  # noqa: E731
-    assert MPCController._preheat_display(MODE_HEATING, 19.0, window, 0.0, resolve) is None
-    assert MPCController._preheat_display(MODE_HEATING, 19.0, [], 0.0, resolve) is None
+    assert RHCController._preheat_display(MODE_HEATING, 19.0, window, 0.0, resolve) is None
+    assert RHCController._preheat_display(MODE_HEATING, 19.0, [], 0.0, resolve) is None
 
 
 def test_a_cheap_hour_is_no_preheat_even_when_the_price_ends(monkeypatch):
@@ -365,6 +365,6 @@ def test_a_cheap_hour_is_no_preheat_even_when_the_price_ends(monkeypatch):
     _, ctrl = _controller(_room(), resolver, monkeypatch=monkeypatch)
     ctrl._schedule_target_resolver = lambda ts: TargetTemps(21.0, None)
 
-    ctrl._evaluate_mpc(21.1, TargetTemps(20.0, None))
+    ctrl._evaluate_rhc(21.1, TargetTemps(20.0, None))
 
     assert ctrl.preheat is None

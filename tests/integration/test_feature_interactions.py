@@ -214,8 +214,8 @@ class TestClimateModeBoundaries:
         assert data["rooms"]["living_room"]["mode"] != "cooling"
 
     @pytest.mark.asyncio
-    async def test_outdoor_gating_prevents_heating_in_mpc(self, coordinator, real_store):
-        """With outdoor temp above heating max, heating should be gated in MPC."""
+    async def test_outdoor_gating_prevents_heating_in_rhc(self, coordinator, real_store):
+        """With outdoor temp above heating max, heating should be gated in RHC."""
         await setup_room(
             real_store,
             settings={
@@ -228,7 +228,7 @@ class TestClimateModeBoundaries:
 
         data = await coordinator._async_update_data()
 
-        # Outdoor gating blocks heating via get_can_heat_cool in MPC controller
+        # Outdoor gating blocks heating via get_can_heat_cool in RHC controller
         # In on/off fallback mode (no model trained), gating still applies
         assert data["rooms"]["living_room"]["mode"] == "idle"
 

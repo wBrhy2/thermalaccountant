@@ -3,7 +3,7 @@
 The coordinator runs a change detector over each room's built state every
 cycle and records transitions (mode, target, device setpoint, gates, tariff
 level) as timestamped events here. The ``thermalaccountant/activity/get`` websocket
-command serves them to the panel's Activity tab, so the MPC decision process
+command serves them to the panel's Activity tab, so the RHC decision process
 is visible without reading Home Assistant's log file.
 
 Persistence is a convenience only: a small JSON file holds the same buffer so
@@ -35,7 +35,7 @@ KIND_TARGET = "target"
 KIND_SETPOINT = "setpoint"
 KIND_REASON = "reason"
 KIND_WINDOW = "window"
-KIND_MPC = "mpc"
+KIND_RHC = "rhc"
 KIND_COMPRESSOR = "compressor"
 KIND_COIL_DRY = "coil_dry"
 KIND_PRICE = "price"
@@ -50,7 +50,7 @@ ALL_KINDS = (
     KIND_SETPOINT,
     KIND_REASON,
     KIND_WINDOW,
-    KIND_MPC,
+    KIND_RHC,
     KIND_COMPRESSOR,
     KIND_COIL_DRY,
     KIND_PRICE,
@@ -59,6 +59,11 @@ ALL_KINDS = (
     KIND_MOLD,
     KIND_SENSOR,
 )
+
+
+# The activity kind renamed with the control mode: rows logged before the
+# rename carry "mpc" and read back as RHC events.
+_LEGACY_KINDS = {"mpc": KIND_RHC}
 
 
 class ActivityLog:
@@ -98,6 +103,7 @@ class ActivityLog:
                 continue
             if not isinstance(entry.get("area_id"), str) or not isinstance(entry.get("kind"), str):
                 continue
+            entry["kind"] = _LEGACY_KINDS.get(entry["kind"], entry["kind"])
             self._events.append(entry)
             restored += 1
         if restored:
@@ -210,6 +216,8 @@ class ActivityLog:
         before comparing — an event recorded at `since` must survive the filter.
         """
         self._ensure_loaded()
+        # A panel cached before the rename filters on the old kind value.
+        kind = _LEGACY_KINDS.get(kind, kind) if kind else kind
         since = round(since, 1) if since is not None else None
         out: list[dict[str, Any]] = []
         for entry in reversed(self._events):

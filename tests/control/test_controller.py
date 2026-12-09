@@ -1,4 +1,4 @@
-"""Tests for MPC controller main flow, orchestration, data gates, min_updates, outdoor gating."""
+"""Tests for RHC controller main flow, orchestration, data gates, min_updates, outdoor gating."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.thermalaccountant.control.mpc_controller import (
-    MPCController,
+from custom_components.thermalaccountant.control.rhc_controller import (
+    RHCController,
 )
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
@@ -15,12 +15,12 @@ from .conftest import build_hass, make_room
 
 
 @pytest.mark.asyncio
-async def test_mpc_evaluate_heats_when_cold():
+async def test_rhc_evaluate_heats_when_cold():
     """Cold room triggers heating."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -34,12 +34,12 @@ async def test_mpc_evaluate_heats_when_cold():
 
 
 @pytest.mark.asyncio
-async def test_mpc_evaluate_idle_at_target():
+async def test_rhc_evaluate_idle_at_target():
     """At target, returns idle."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -53,12 +53,12 @@ async def test_mpc_evaluate_idle_at_target():
 
 
 @pytest.mark.asyncio
-async def test_mpc_managed_mode():
+async def test_rhc_managed_mode():
     """Managed mode: device self-regulates, returns heating when thermostats present."""
     hass = build_hass()
     room = make_room(temperature_sensor="")
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -72,12 +72,12 @@ async def test_mpc_managed_mode():
 
 
 @pytest.mark.asyncio
-async def test_mpc_outdoor_gating():
+async def test_rhc_outdoor_gating():
     """Cooling blocked when outdoor below threshold."""
     hass = build_hass()
     room = make_room(thermostats=[], acs=["climate.ac"])
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -91,12 +91,12 @@ async def test_mpc_outdoor_gating():
 
 
 @pytest.mark.asyncio
-async def test_mpc_outdoor_gating_bypassed_by_override():
+async def test_rhc_outdoor_gating_bypassed_by_override():
     """Override active → outdoor cooling gate bypassed, cooling proceeds."""
     hass = build_hass()
     room = make_room(thermostats=[], acs=["climate.ac"], override_cool=22.0, override_until=None)
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -109,8 +109,8 @@ async def test_mpc_outdoor_gating_bypassed_by_override():
 
 
 @pytest.mark.asyncio
-async def test_mpc_path_when_confident():
-    """When model confidence is high, MPC optimizer is used instead of bang-bang."""
+async def test_rhc_path_when_confident():
+    """When model confidence is high, RHC optimizer is used instead of bang-bang."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
@@ -123,7 +123,7 @@ async def test_mpc_path_when_confident():
     # Mock a realistic trained model (2 EKF updates give alpha=_ALPHA_MIN which is
     # too low for the optimizer to distinguish heating from idle via T_eq clamping)
     model_mgr.get_model = MagicMock(return_value=RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -138,8 +138,8 @@ async def test_mpc_path_when_confident():
 
 
 @pytest.mark.asyncio
-async def test_mpc_requires_min_updates():
-    """MPC falls back to bang-bang when not enough training data per mode."""
+async def test_rhc_requires_min_updates():
+    """RHC falls back to bang-bang when not enough training data per mode."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
@@ -149,7 +149,7 @@ async def test_mpc_requires_min_updates():
 
     # Too few idle samples → bang-bang
     model_mgr.get_mode_counts = MagicMock(return_value=(30, 25, 0))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -163,7 +163,7 @@ async def test_mpc_requires_min_updates():
 
     # Enough idle but too few heating samples → bang-bang
     model_mgr.get_mode_counts = MagicMock(return_value=(100, 10, 0))
-    ctrl2 = MPCController(
+    ctrl2 = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -175,9 +175,9 @@ async def test_mpc_requires_min_updates():
     assert mode2 == "idle"  # still bang-bang
     assert pf2 == 0.0
 
-    # Enough data → MPC (starts outside the hysteresis with proportional power)
+    # Enough data → RHC (starts outside the hysteresis with proportional power)
     model_mgr.get_mode_counts = MagicMock(return_value=(100, 30, 0))
-    ctrl3 = MPCController(
+    ctrl3 = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -185,9 +185,9 @@ async def test_mpc_requires_min_updates():
         settings={},
         has_external_sensor=True,
     )
-    ctrl3._evaluate_mpc = MagicMock(wraps=ctrl3._evaluate_mpc)
+    ctrl3._evaluate_rhc = MagicMock(wraps=ctrl3._evaluate_rhc)
     mode3, pf3 = await ctrl3.async_evaluate(current_temp=20.8, target_temp=21.0)
-    ctrl3._evaluate_mpc.assert_called_once()
+    ctrl3._evaluate_rhc.assert_called_once()
     assert mode3 == "heating"
     assert 0.0 < pf3 <= 1.0
 
@@ -198,13 +198,13 @@ async def test_mpc_requires_min_updates():
 
 
 class TestComputeHorizonBlocks:
-    """Unit tests for MPCController._compute_horizon_blocks."""
+    """Unit tests for RHCController._compute_horizon_blocks."""
 
     def _make_ctrl(self, **room_overrides):
         hass = build_hass()
         room = make_room(**room_overrides)
         model_mgr = RoomModelManager()
-        return MPCController(
+        return RHCController(
             hass,
             room,
             model_manager=model_mgr,
@@ -215,7 +215,7 @@ class TestComputeHorizonBlocks:
 
     def test_small_delta_returns_minimum_horizon(self):
         """Small temp delta should still produce at least MIN_HORIZON_HOURS worth of blocks."""
-        from custom_components.thermalaccountant.control.mpc_controller import MIN_HORIZON_HOURS, PLAN_DT_MINUTES
+        from custom_components.thermalaccountant.control.rhc_controller import MIN_HORIZON_HOURS, PLAN_DT_MINUTES
 
         ctrl = self._make_ctrl()
         model = ctrl._model_manager.get_model("living_room")
@@ -240,7 +240,7 @@ class TestComputeHorizonBlocks:
 
     def test_zero_Q_max_returns_default(self):
         """When Q_heat and Q_cool are both 0, fall back to default horizon."""
-        from custom_components.thermalaccountant.control.mpc_controller import MIN_HORIZON_HOURS, PLAN_DT_MINUTES
+        from custom_components.thermalaccountant.control.rhc_controller import MIN_HORIZON_HOURS, PLAN_DT_MINUTES
         from custom_components.thermalaccountant.control.thermal_model import RCModel
 
         ctrl = self._make_ctrl()
@@ -272,137 +272,137 @@ class TestComputeHorizonBlocks:
 
 
 # ---------------------------------------------------------------------------
-# is_mpc_active unit tests
+# is_rhc_active unit tests
 # ---------------------------------------------------------------------------
 
 
-class TestIsMpcActive:
-    """Unit tests for is_mpc_active."""
+class TestIsRhcActive:
+    """Unit tests for is_rhc_active."""
 
     def test_area_not_in_estimators(self):
         """Returns False when area_id has no estimator."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
-        result = is_mpc_active(model_mgr, "unknown_room", True, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "unknown_room", True, False, 20.0, 10.0)
         assert result is False
 
     def test_prediction_std_too_high(self):
-        """Returns False when prediction_std >= MPC_MAX_PREDICTION_STD."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        """Returns False when prediction_std >= RHC_MAX_PREDICTION_STD."""
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.6)
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 30, 30))
-        result = is_mpc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
         assert result is False
 
     def test_insufficient_idle_samples(self):
         """Returns False when idle samples below MIN_IDLE_UPDATES."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(30, 30, 30))  # idle < 60
-        result = is_mpc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
         assert result is False
 
     def test_insufficient_heating_samples(self):
         """Returns False when can_heat but heating samples below MIN_ACTIVE_UPDATES."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 10, 0))  # heating < 20
-        result = is_mpc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
         assert result is False
 
     def test_insufficient_cooling_samples(self):
         """Returns False when can_cool but cooling samples below MIN_ACTIVE_UPDATES."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 0, 10))  # cooling < 20
-        result = is_mpc_active(model_mgr, "living_room", False, True, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", False, True, 20.0, 10.0)
         assert result is False
 
     def test_all_conditions_met_returns_true(self):
         """Returns True when all conditions satisfied."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 30, 0))
-        result = is_mpc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
         assert result is True
 
     def test_heat_and_cool_both_need_samples(self):
         """When both can_heat and can_cool, both need MIN_ACTIVE_UPDATES."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         # Enough heating but not enough cooling
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 30, 10))
-        result = is_mpc_active(model_mgr, "living_room", True, True, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", True, True, 20.0, 10.0)
         assert result is False
 
     def test_no_heat_no_cool_only_idle_needed(self):
         """When neither can_heat nor can_cool, only idle check matters."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 0, 0))
-        result = is_mpc_active(model_mgr, "living_room", False, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", False, False, 20.0, 10.0)
         assert result is True
 
     def test_cool_only_room_in_winter_without_cooling_data_is_not_ready(self):
         """Outdoor limits close both sides: the room's own sides still need their samples."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("office", 20.0, 5.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(900, 0, 0))
-        assert is_mpc_active(model_mgr, "office", False, False, 20.0, 5.0, room_sides=(False, True)) is False
+        assert is_rhc_active(model_mgr, "office", False, False, 20.0, 5.0, room_sides=(False, True)) is False
 
     def test_trained_heat_only_room_in_summer_stays_ready(self):
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("bedroom", 24.0, 25.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(900, 300, 0))
-        assert is_mpc_active(model_mgr, "bedroom", False, False, 24.0, 25.0, room_sides=(True, False)) is True
+        assert is_rhc_active(model_mgr, "bedroom", False, False, 24.0, 25.0, room_sides=(True, False)) is True
 
     def test_room_sides_only_count_when_the_outdoor_limits_close_both(self):
-        """A hybrid room in winter heats on MPC before its AC ever cooled."""
-        from custom_components.thermalaccountant.control.mpc_controller import is_mpc_active
+        """A hybrid room in winter heats on RHC before its AC ever cooled."""
+        from custom_components.thermalaccountant.control.rhc_controller import is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 5.0, "idle", 5.0)
         model_mgr.get_prediction_std = MagicMock(return_value=0.1)
         model_mgr.get_mode_counts = MagicMock(return_value=(900, 300, 0))
-        assert is_mpc_active(model_mgr, "living_room", True, False, 20.0, 5.0, room_sides=(True, True)) is True
+        assert is_rhc_active(model_mgr, "living_room", True, False, 20.0, 5.0, room_sides=(True, True)) is True
 
     def test_prediction_std_at_threshold(self):
-        """pred_std exactly at MPC_MAX_PREDICTION_STD (0.5) → False."""
-        from custom_components.thermalaccountant.control.mpc_controller import MPC_MAX_PREDICTION_STD, is_mpc_active
+        """pred_std exactly at RHC_MAX_PREDICTION_STD (0.5) → False."""
+        from custom_components.thermalaccountant.control.rhc_controller import RHC_MAX_PREDICTION_STD, is_rhc_active
 
         model_mgr = RoomModelManager()
         model_mgr.update("living_room", 20.0, 10.0, "idle", 5.0)
-        model_mgr.get_prediction_std = MagicMock(return_value=MPC_MAX_PREDICTION_STD)
+        model_mgr.get_prediction_std = MagicMock(return_value=RHC_MAX_PREDICTION_STD)
         model_mgr.get_mode_counts = MagicMock(return_value=(100, 30, 0))
-        result = is_mpc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
+        result = is_rhc_active(model_mgr, "living_room", True, False, 20.0, 10.0)
         assert result is False
 
 
@@ -416,7 +416,7 @@ def test_has_enough_data_insufficient_cooling():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -440,7 +440,7 @@ def test_has_enough_data_enough_idle_but_not_cooling():
     for _ in range(5):
         mgr.update("living_room", 25.0, 30.0, "cooling", 3.0, can_cool=True)
 
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,

@@ -22,7 +22,7 @@ const KINDS: { id: ActivityEvent["kind"]; icon: string; label: TranslationKey }[
   { id: "setpoint", icon: "mdi:thermostat", label: "activity.kind.setpoint" },
   { id: "reason", icon: "mdi:information-outline", label: "activity.kind.reason" },
   { id: "window", icon: "mdi:window-open-variant", label: "activity.kind.window" },
-  { id: "mpc", icon: "mdi:brain", label: "activity.kind.mpc" },
+  { id: "rhc", icon: "mdi:brain", label: "activity.kind.rhc" },
   { id: "compressor", icon: "mdi:heat-pump-outline", label: "activity.kind.compressor" },
   { id: "coil_dry", icon: "mdi:air-filter", label: "activity.kind.coil_dry" },
   { id: "price", icon: "mdi:cash-clock", label: "activity.kind.price" },

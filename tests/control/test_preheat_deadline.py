@@ -8,16 +8,16 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MAX_HORIZON_HOURS,
     MODE_HEATING,
     MODE_IDLE,
     PLAN_DT_MINUTES,
-    MPCController,
+    RHCController,
     clear_command_cache,
     compute_horizon_blocks,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer, MPCPlan
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer, RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
 from .conftest import build_hass, make_room
@@ -27,7 +27,7 @@ SLOW = RCModel(C=1.0, U=0.014, Q_heat=0.56, Q_cool=4.0)
 
 
 def _plan(model, T_room, rise_at, *, n=72, eco=17.5, comfort=20.0, initial_mode=MODE_IDLE, can_heat=True):
-    opt = MPCOptimizer(model, can_heat=can_heat, can_cool=False)
+    opt = RHCOptimizer(model, can_heat=can_heat, can_cool=False)
     heat = [eco] * rise_at + [comfort] * (n - rise_at)
     return opt.optimize(
         T_room=T_room,
@@ -92,7 +92,7 @@ def _clean_cache():
     clear_command_cache()
 
 
-def _controller(monkeypatch, plan: MPCPlan, rise_after_s: float):
+def _controller(monkeypatch, plan: RHCPlan, rise_after_s: float):
     start = time.time()
 
     def resolve(ts: float) -> TargetTemps:
@@ -103,7 +103,7 @@ def _controller(monkeypatch, plan: MPCPlan, rise_after_s: float):
     state.state = "heat"
     state.attributes = {"hvac_modes": ["heat", "off"], "min_temp": 5.0, "max_temp": 30.0}
     hass.states.get = MagicMock(return_value=state)
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         make_room(climate_mode="heat_only", heating_system_type="radiator"),
         model_manager=RoomModelManager(),
@@ -114,7 +114,7 @@ def _controller(monkeypatch, plan: MPCPlan, rise_after_s: float):
         heating_system_type="radiator",
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: plan,
     )
     return ctrl
@@ -122,15 +122,15 @@ def _controller(monkeypatch, plan: MPCPlan, rise_after_s: float):
 
 def test_guard_looks_as_far_ahead_as_the_preheat(monkeypatch):
     """Room above the eco target, comfort 90 min out: the 30-min guard would cancel the pre-heat."""
-    plan = MPCPlan(actions=[MODE_HEATING] * 24, temperatures=[18.0] * 25, power_fractions=[1.0] * 24, preheat_blocks=18)
+    plan = RHCPlan(actions=[MODE_HEATING] * 24, temperatures=[18.0] * 25, power_fractions=[1.0] * 24, preheat_blocks=18)
     ctrl = _controller(monkeypatch, plan, 90 * 60)
-    assert ctrl._evaluate_mpc(18.0, TargetTemps(17.5, None))[0] == MODE_HEATING
+    assert ctrl._evaluate_rhc(18.0, TargetTemps(17.5, None))[0] == MODE_HEATING
 
 
 def test_without_preheat_the_guard_keeps_the_short_window(monkeypatch):
-    plan = MPCPlan(actions=[MODE_HEATING] * 24, temperatures=[18.0] * 25, power_fractions=[1.0] * 24)
+    plan = RHCPlan(actions=[MODE_HEATING] * 24, temperatures=[18.0] * 25, power_fractions=[1.0] * 24)
     ctrl = _controller(monkeypatch, plan, 90 * 60)
-    assert ctrl._evaluate_mpc(18.0, TargetTemps(17.5, None))[0] == MODE_IDLE
+    assert ctrl._evaluate_rhc(18.0, TargetTemps(17.5, None))[0] == MODE_IDLE
 
 
 def test_an_eco_holding_run_does_not_turn_into_an_early_preheat():
@@ -146,7 +146,7 @@ def test_an_eco_holding_run_does_not_turn_into_an_early_preheat():
 )
 def test_efficiency_setting_starts_no_earlier_than_allowed(limit, expected):
     """Comfort 3 h out needs ~4 h: full comfort pre-heats now, efficiency waits."""
-    opt = MPCOptimizer(SLOW, can_heat=True, can_cool=False, preheat_max_blocks=limit)
+    opt = RHCOptimizer(SLOW, can_heat=True, can_cool=False, preheat_max_blocks=limit)
     plan = opt.optimize(
         T_room=18.0,
         T_outdoor_series=[0.0] * 72,
@@ -158,7 +158,7 @@ def test_efficiency_setting_starts_no_earlier_than_allowed(limit, expected):
 
 def test_controller_and_analytics_ignore_the_legacy_slider_key():
     """The dropped Priority slider: comfort_weight neither caps the lead nor weights costs."""
-    ctrl = MPCController(
+    ctrl = RHCController(
         build_hass(),
         make_room(),
         model_manager=RoomModelManager(),
@@ -171,7 +171,7 @@ def test_controller_and_analytics_ignore_the_legacy_slider_key():
 
 
 def test_price_weighting_off_runs_pure_comfort():
-    ctrl = MPCController(
+    ctrl = RHCController(
         build_hass(),
         make_room(),
         model_manager=RoomModelManager(),
@@ -186,7 +186,7 @@ def test_price_weighting_off_runs_pure_comfort():
 @pytest.mark.parametrize(("room_value", "expected"), [(False, 0), (True, None), ("missing", None)])
 def test_controller_reads_the_room_switch(room_value, expected):
     room = make_room() if room_value == "missing" else make_room(preheat_enabled=room_value)
-    ctrl = MPCController(
+    ctrl = RHCController(
         build_hass(),
         room,
         model_manager=RoomModelManager(),
@@ -203,7 +203,7 @@ def test_analytics_reads_the_room_switch():
     from custom_components.thermalaccountant.control import analytics_simulator
 
     seen = []
-    real = analytics_simulator.MPCOptimizer
+    real = analytics_simulator.RHCOptimizer
 
     def spy(*args, **kwargs):
         seen.append(kwargs.get("preheat_max_blocks"))
@@ -211,15 +211,15 @@ def test_analytics_reads_the_room_switch():
 
     forecast = [{"target_temp": 17.5, "heat_target": 17.5, "cool_target": 30.0}] * 6
     room = make_room(preheat_enabled=False, climate_mode="heat_only")
-    with patch.object(analytics_simulator, "MPCOptimizer", side_effect=spy):
-        analytics_simulator._simulate_mpc(
+    with patch.object(analytics_simulator, "RHCOptimizer", side_effect=spy):
+        analytics_simulator._simulate_rhc(
             SLOW, forecast, [0.0] * 6, current_temp=18.0, room_config=room, settings={"comfort_weight": 70}
         )
     assert seen and all(v == 0 for v in seen)
 
 
 def _price_plan(model, T_room, heat, schedule, *, n=72):
-    opt = MPCOptimizer(model, can_heat=True, can_cool=False)
+    opt = RHCOptimizer(model, can_heat=True, can_cool=False)
     return opt.optimize(
         T_room=T_room,
         T_outdoor_series=[0.0] * n,
@@ -273,19 +273,19 @@ def test_start_of_a_charging_stretch_is_no_preheat_target():
 
 def _spy_optimize(monkeypatch, module: str) -> list:
     seen: list = []
-    real = MPCOptimizer.optimize
+    real = RHCOptimizer.optimize
 
     def spy(self, *args, **kwargs):
         seen.append(kwargs.get("schedule_heat_series"))
         return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(f"custom_components.thermalaccountant.control.{module}.MPCOptimizer.optimize", spy)
+    monkeypatch.setattr(f"custom_components.thermalaccountant.control.{module}.RHCOptimizer.optimize", spy)
     return seen
 
 
 def test_controller_hands_the_schedule_without_the_price_shift_to_the_plan(monkeypatch):
-    seen = _spy_optimize(monkeypatch, "mpc_controller")
-    ctrl = MPCController(
+    seen = _spy_optimize(monkeypatch, "rhc_controller")
+    ctrl = RHCController(
         build_hass(),
         make_room(climate_mode="heat_only"),
         model_manager=RoomModelManager(),
@@ -295,14 +295,14 @@ def test_controller_hands_the_schedule_without_the_price_shift_to_the_plan(monke
         target_resolver=lambda ts: TargetTemps(18.0, None),
         schedule_target_resolver=lambda ts: TargetTemps(None, None),
     )
-    ctrl._evaluate_mpc(18.5, TargetTemps(18.0, None))
+    ctrl._evaluate_rhc(18.5, TargetTemps(18.0, None))
     # No schedule target: filled like the shifted series (room temperature)
     assert seen and seen[0] and set(seen[0]) == {18.5}
 
 
 def test_controller_without_a_price_room_passes_no_schedule_series(monkeypatch):
-    seen = _spy_optimize(monkeypatch, "mpc_controller")
-    ctrl = MPCController(
+    seen = _spy_optimize(monkeypatch, "rhc_controller")
+    ctrl = RHCController(
         build_hass(),
         make_room(climate_mode="heat_only"),
         model_manager=RoomModelManager(),
@@ -311,20 +311,20 @@ def test_controller_without_a_price_room_passes_no_schedule_series(monkeypatch):
         has_external_sensor=True,
         target_resolver=lambda ts: TargetTemps(18.0, None),
     )
-    ctrl._evaluate_mpc(18.5, TargetTemps(18.0, None))
+    ctrl._evaluate_rhc(18.5, TargetTemps(18.0, None))
     assert seen == [None]
 
 
 def test_prediction_unshifts_the_forecast_for_the_deadline(monkeypatch):
-    from custom_components.thermalaccountant.control.analytics_simulator import _simulate_mpc
+    from custom_components.thermalaccountant.control.analytics_simulator import _simulate_rhc
 
     seen = _spy_optimize(monkeypatch, "analytics_simulator")
     shifted = {"target_temp": 18.0, "heat_target": 18.0, "cool_target": None, "price_shift_heat": -1.0}
     plain = {"target_temp": 19.0, "heat_target": 19.0, "cool_target": None, "price_shift_heat": 0.0}
-    _simulate_mpc(SLOW, [shifted] * 3 + [plain] * 3, [0.0] * 6, 18.5, make_room(climate_mode="heat_only"), {})
+    _simulate_rhc(SLOW, [shifted] * 3 + [plain] * 3, [0.0] * 6, 18.5, make_room(climate_mode="heat_only"), {})
     assert seen[0] == [19.0] * 6
     seen.clear()
-    _simulate_mpc(SLOW, [plain] * 6, [0.0] * 6, 18.5, make_room(climate_mode="heat_only"), {})
+    _simulate_rhc(SLOW, [plain] * 6, [0.0] * 6, 18.5, make_room(climate_mode="heat_only"), {})
     assert seen[0] is None
 
 
@@ -339,18 +339,18 @@ def test_unshifted_forecast_has_no_float_noise():
 
 
 def test_controller_and_prediction_hand_the_unshifted_cool_schedule_to_the_plan(monkeypatch):
-    from custom_components.thermalaccountant.control.analytics_simulator import _simulate_mpc
+    from custom_components.thermalaccountant.control.analytics_simulator import _simulate_rhc
 
     seen: list = []
-    real = MPCOptimizer.optimize
+    real = RHCOptimizer.optimize
 
     def spy(self, *args, **kwargs):
         seen.append(kwargs.get("schedule_cool_series"))
         return real(self, *args, **kwargs)
 
-    for module in ("mpc_controller", "analytics_simulator"):
-        monkeypatch.setattr(f"custom_components.thermalaccountant.control.{module}.MPCOptimizer.optimize", spy)
-    ctrl = MPCController(
+    for module in ("rhc_controller", "analytics_simulator"):
+        monkeypatch.setattr(f"custom_components.thermalaccountant.control.{module}.RHCOptimizer.optimize", spy)
+    ctrl = RHCController(
         build_hass(),
         make_room(climate_mode="cool_only", thermostats=[], acs=["climate.ac"]),
         model_manager=RoomModelManager(),
@@ -360,9 +360,9 @@ def test_controller_and_prediction_hand_the_unshifted_cool_schedule_to_the_plan(
         target_resolver=lambda ts: TargetTemps(None, 25.0),
         schedule_target_resolver=lambda ts: TargetTemps(None, 24.0),
     )
-    ctrl._evaluate_mpc(25.5, TargetTemps(None, 25.0))
+    ctrl._evaluate_rhc(25.5, TargetTemps(None, 25.0))
     assert seen and set(seen[0]) == {24.0}
     seen.clear()
     shifted = {"target_temp": 25.0, "heat_target": None, "cool_target": 25.0, "price_shift_cool": 1.0}
-    _simulate_mpc(SLOW, [shifted] * 6, [30.0] * 6, 25.5, make_room(climate_mode="cool_only"), {})
+    _simulate_rhc(SLOW, [shifted] * 6, [30.0] * 6, 25.5, make_room(climate_mode="cool_only"), {})
     assert seen[0] == [24.0] * 6

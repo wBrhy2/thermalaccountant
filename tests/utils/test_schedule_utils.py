@@ -1680,7 +1680,7 @@ class TestOutOfRangeBlockTemps:
         assert result == TargetTemps(heat=20.0, cool=24.0)
 
     def test_make_target_resolver_falls_back(self):
-        """The MPC/forecast resolver drops the typo too."""
+        """The RHC/forecast resolver drops the typo too."""
         resolver = make_target_resolver(
             _monday_blocks({"temperature": 110}),
             {"comfort_heat": 21.0, "comfort_cool": 24.0, "eco_heat": 17.0, "eco_cool": 27.0},
@@ -1791,7 +1791,7 @@ class TestOverrideBands:
         assert mask_override_band(17.0, 27.5, mode) == expected
 
     def test_resolver_keeps_eco_override_band_over_horizon(self):
-        """The MPC forecast sees the same band the live path uses."""
+        """The RHC forecast sees the same band the live path uses."""
         room = {**self.ROOM, "override_heat": 17.0, "override_cool": 27.5, "override_until": None}
         resolver = make_target_resolver(None, room, {})
         for offset in (0, 1800, 7200):
@@ -1873,7 +1873,7 @@ class TestCapToEco:
 
 
 def test_make_target_resolver_caps_an_empty_room_over_the_horizon():
-    """The MPC horizon must not pre-heat an empty room towards a later comfort block (#180)."""
+    """The RHC horizon must not pre-heat an empty room towards a later comfort block (#180)."""
     from custom_components.thermalaccountant.utils.schedule_utils import make_target_resolver
 
     room = {"comfort_heat": 21.0, "comfort_cool": 24.0, "eco_heat": 17.0, "eco_cool": 27.0}

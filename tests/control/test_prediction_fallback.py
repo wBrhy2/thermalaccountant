@@ -8,11 +8,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
+    RHCController,
     check_acs_can_heat,
     get_can_heat_cool,
 )
@@ -22,12 +22,12 @@ from .conftest import build_hass, make_room
 
 
 @pytest.mark.asyncio
-async def test_mpc_fallback_to_bangbang():
+async def test_rhc_fallback_to_bangbang():
     """Low confidence = bang-bang: 0.1°C below target, within 0.2°C hysteresis → idle."""
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -46,7 +46,7 @@ async def test_bangbang_returns_full_power():
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -340,7 +340,7 @@ async def test_bangbang_heating_stickiness():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -359,7 +359,7 @@ async def test_bangbang_heating_reaches_target():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -378,7 +378,7 @@ async def test_bangbang_cooling_stickiness():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -397,7 +397,7 @@ async def test_bangbang_cooling_reaches_target():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -416,7 +416,7 @@ async def test_bangbang_idle_to_heating():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -435,7 +435,7 @@ async def test_bangbang_idle_to_cooling():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -454,7 +454,7 @@ async def test_bangbang_idle_deadband():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -473,7 +473,7 @@ async def test_bangbang_none_inputs():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -491,7 +491,7 @@ async def test_bangbang_heating_min_run_holds_at_target():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -513,7 +513,7 @@ async def test_bangbang_heating_idles_after_min_run():
     hass = build_hass()
     room = make_room()
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -534,7 +534,7 @@ async def test_bangbang_cooling_min_run_holds_at_target():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -560,7 +560,7 @@ async def test_bangbang_deadband_split_targets():
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -582,7 +582,7 @@ async def test_bangbang_heats_with_split_below_heat():
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -602,9 +602,9 @@ async def test_bangbang_heats_with_split_below_heat():
 async def test_bangbang_cools_with_split_above_cool():
     """Above cool target with split targets, bangbang cools."""
     hass = build_hass()
-    room = make_room(thermostats=[], acs=["climate.ac"], prior_mpc_enabled=False)
+    room = make_room(thermostats=[], acs=["climate.ac"], prior_rhc_enabled=False)
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -626,7 +626,7 @@ async def test_bangbang_heat_only_none_cool():
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -646,9 +646,9 @@ async def test_bangbang_heat_only_none_cool():
 async def test_bangbang_cool_only_none_heat():
     """TargetTemps(heat=None, cool=24.0) above cool target cools."""
     hass = build_hass()
-    room = make_room(thermostats=[], acs=["climate.ac"], prior_mpc_enabled=False)
+    room = make_room(thermostats=[], acs=["climate.ac"], prior_rhc_enabled=False)
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -675,7 +675,7 @@ async def test_async_evaluate_split_deadband_idle():
     hass = build_hass()
     room = make_room(acs=["climate.ac"])
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -697,7 +697,7 @@ async def test_async_evaluate_split_heats_below_heat():
     hass = build_hass()
     room = make_room()
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -717,9 +717,9 @@ async def test_async_evaluate_split_heats_below_heat():
 async def test_async_evaluate_split_cools_above_cool():
     """Full async_evaluate: temp above cool target → COOLING."""
     hass = build_hass()
-    room = make_room(thermostats=[], acs=["climate.ac"], prior_mpc_enabled=False)
+    room = make_room(thermostats=[], acs=["climate.ac"], prior_rhc_enabled=False)
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -746,7 +746,7 @@ async def test_bangbang_stickiness_heating_stops_in_deadband():
     hass = build_hass()
     room = make_room(acs=["climate.ac"])
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -769,7 +769,7 @@ async def test_bangbang_stickiness_cooling_stops_in_deadband():
     hass = build_hass()
     room = make_room(thermostats=[], acs=["climate.ac"])
     model_mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=model_mgr,
@@ -797,7 +797,7 @@ async def test_managed_mode_none_target():
     hass = build_hass()
     room = make_room(temperature_sensor="")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -814,7 +814,7 @@ async def test_managed_mode_cool_only_can_cool():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -831,7 +831,7 @@ async def test_managed_mode_cool_only_gated():
     hass = build_hass()
     room = make_room(acs=["climate.ac1"], climate_mode="cool_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -848,7 +848,7 @@ async def test_managed_mode_heat_only_can_heat():
     hass = build_hass()
     room = make_room(climate_mode="heat_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -865,7 +865,7 @@ async def test_managed_mode_heat_only_gated():
     hass = build_hass()
     room = make_room(climate_mode="heat_only")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -883,7 +883,7 @@ async def test_managed_mode_auto_both_available():
     # Need both TRVs and ACs, outdoor temp in a zone where both are allowed
     room = make_room(acs=["climate.ac1"], climate_mode="auto")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -901,7 +901,7 @@ async def test_managed_mode_auto_only_cool():
     # No thermostats, only ACs
     room = make_room(thermostats=[], acs=["climate.ac1"], climate_mode="auto")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,
@@ -918,7 +918,7 @@ async def test_managed_mode_auto_neither():
     hass = build_hass()
     room = make_room(thermostats=[], acs=[], climate_mode="auto")
     mgr = RoomModelManager()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=mgr,

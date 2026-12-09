@@ -1,4 +1,4 @@
-"""Integration: MPC controller behavior including preheating and proportional control."""
+"""Integration: RHC controller behavior including preheating and proportional control."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .conftest import make_hass_states, setup_room
 
 
 def _train_model_manager(model_manager: RoomModelManager, area_id: str) -> None:
-    """Feed the model manager enough data so MPC activates.
+    """Feed the model manager enough data so RHC activates.
 
     Simulates alternating idle and heating cycles so both mode counts
     exceed the minimum thresholds (60 idle, 20 heating).
@@ -86,14 +86,14 @@ def frozen_ts():
 ACTIVE_SCHEDULE = _make_schedule_blocks_at(6, 0, 16, "monday")
 
 # Schedule block that starts at 10:10 on Monday (10 min after frozen time)
-# Within the 6-block (30 min) MPC lookahead so the optimizer sees it coming
+# Within the 6-block (30 min) RHC lookahead so the optimizer sees it coming
 UPCOMING_SCHEDULE = _make_schedule_blocks_at(10, 10, 8, "monday")
 
 
-class TestMPCActivation:
+class TestRHCActivation:
     @pytest.mark.asyncio
-    async def test_mpc_activates_after_training(self, coordinator, real_store, frozen_ts):
-        """After enough EKF observations, coordinator should use MPC (not bang-bang)."""
+    async def test_rhc_activates_after_training(self, coordinator, real_store, frozen_ts):
+        """After enough EKF observations, coordinator should use RHC (not bang-bang)."""
         await setup_room(real_store)
         _train_model_manager(coordinator._model_manager, "living_room")
 
@@ -109,8 +109,8 @@ class TestMPCActivation:
         assert 0 <= room["heating_power"] <= 100
 
     @pytest.mark.asyncio
-    async def test_mpc_proportional_power_varies_with_distance(self, coordinator, real_store, frozen_ts):
-        """MPC power fraction should be higher when further from target."""
+    async def test_rhc_proportional_power_varies_with_distance(self, coordinator, real_store, frozen_ts):
+        """RHC power fraction should be higher when further from target."""
         await setup_room(real_store)
         _train_model_manager(coordinator._model_manager, "living_room")
 
@@ -134,8 +134,8 @@ class TestMPCActivation:
         assert hp_far >= hp_close
 
     @pytest.mark.asyncio
-    async def test_mpc_idles_at_target(self, coordinator, real_store, frozen_ts):
-        """When current temp is at or above target, MPC should idle."""
+    async def test_rhc_idles_at_target(self, coordinator, real_store, frozen_ts):
+        """When current temp is at or above target, RHC should idle."""
         await setup_room(real_store)
         _train_model_manager(coordinator._model_manager, "living_room")
 
@@ -148,13 +148,13 @@ class TestMPCActivation:
         assert data["rooms"]["living_room"]["mode"] == "idle"
 
 
-class TestMPCPreheating:
+class TestRHCPreheating:
     @pytest.mark.asyncio
     async def test_preheating_before_schedule_on(self, coordinator, real_store, frozen_ts):
-        """MPC should start heating before schedule turns on if it sees the transition.
+        """RHC should start heating before schedule turns on if it sees the transition.
 
         Scenario: it's 10:00 (schedule off -> eco 17C), schedule starts at 10:10
-        (comfort 21C). Room is at 17C. MPC should pre-heat.
+        (comfort 21C). Room is at 17C. RHC should pre-heat.
         """
         await setup_room(real_store)
         _train_model_manager(coordinator._model_manager, "living_room")
@@ -168,7 +168,7 @@ class TestMPCPreheating:
             data = await coordinator._async_update_data()
 
         room = data["rooms"]["living_room"]
-        # MPC should decide to pre-heat: 17C -> 21C needed in 30 min
+        # RHC should decide to pre-heat: 17C -> 21C needed in 30 min
         assert room["mode"] == "heating"
 
     @pytest.mark.asyncio
@@ -188,7 +188,7 @@ class TestMPCPreheating:
 
     @pytest.mark.asyncio
     async def test_no_preheating_without_upcoming_blocks(self, coordinator, real_store, frozen_ts):
-        """Without upcoming schedule blocks, MPC sees constant eco target - no preheating."""
+        """Without upcoming schedule blocks, RHC sees constant eco target - no preheating."""
         await setup_room(real_store)
         _train_model_manager(coordinator._model_manager, "living_room")
 
@@ -201,11 +201,11 @@ class TestMPCPreheating:
         with patch("time.time", return_value=frozen_ts):
             data = await coordinator._async_update_data()
 
-        # MPC sees constant eco (17C) across entire horizon, room at 17C -> idle
+        # RHC sees constant eco (17C) across entire horizon, room at 17C -> idle
         assert data["rooms"]["living_room"]["mode"] == "idle"
 
 
-class TestMPCFallback:
+class TestRHCFallback:
     @pytest.mark.asyncio
     async def test_bangbang_before_training(self, coordinator, real_store):
         """Before enough training data, coordinator should use bang-bang fallback."""

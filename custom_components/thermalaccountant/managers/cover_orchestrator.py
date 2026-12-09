@@ -131,13 +131,13 @@ class CoverOrchestrator:
         has_override: bool,
         window_open: bool = False,
     ) -> CoverResult:
-        """Process cover control for a room: MPC check, schedule, prediction, evaluate, apply.
+        """Process cover control for a room: RHC check, schedule, prediction, evaluate, apply.
 
         *window_open* is the raw window state (no open/close delay, pending counts
         as open). With ``covers_window_hold`` it keeps the covers from going down.
         """
         # Early exit: when auto control is disabled, do nothing.
-        # Schedule, night close and MPC are all suppressed — covers stay wherever they are.
+        # Schedule, night close and RHC are all suppressed — covers stay wherever they are.
         if not room.get("covers_auto_enabled", False):
             return CoverResult(
                 forced_reason="",
@@ -264,7 +264,7 @@ class CoverOrchestrator:
         if can_cool:
             # Shade first, cool the rest: decide on the overshoot the sun alone
             # would cause, so a unit that could hold the room no longer keeps the
-            # blind up. Same function in MPC and Simple mode; the MPC plan
+            # blind up. Same function in RHC and Simple mode; the RHC plan
             # (cooling included) adds the unit too weak to hold the room. Room
             # temperature, plan peak and learned solar gain all swing with the
             # compressor cycle, so base temperature and excess are smoothed.

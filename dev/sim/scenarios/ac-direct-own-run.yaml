@@ -27,7 +27,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
   rooms:
     living_room:
       devices: [{entity_id: climate.lr_ac, type: ac, setpoint_mode: direct, idle_action: "off"}]

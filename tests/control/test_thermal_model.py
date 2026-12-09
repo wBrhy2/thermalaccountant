@@ -382,7 +382,7 @@ def test_ekf_serialization_roundtrip():
     assert restored.confidence == pytest.approx(ekf.confidence, abs=0.01)
 
     # Verify serialization metadata
-    assert data["ekf_version"] == 8
+    assert data["ekf_version"] == 9
 
 
 def test_ekf_get_model_c1_normalization():
@@ -1634,7 +1634,7 @@ def test_ekf_from_dict_6d_roundtrip():
     ekf.update(T_measured=20.0, T_outdoor=5.0, mode="idle", dt_minutes=5.0, q_occupancy=1.0)
     ekf.update(T_measured=20.5, T_outdoor=5.0, mode="idle", dt_minutes=5.0, q_occupancy=1.0)
     data = ekf.to_dict()
-    assert data["ekf_version"] == 8
+    assert data["ekf_version"] == 9
     assert data["n_aux"] == 1
     restored = ThermalEKF.from_dict(data)
     for i in range(8):
@@ -1698,7 +1698,7 @@ def test_from_dict_resets_corrupt_alpha_at_bound():
     # T-state and P[0][0] preserved (the diagnostics-derived loaded values)
     assert ekf._x[0] == pytest.approx(19.8)
     assert ekf._P[0][0] == pytest.approx(0.1)
-    # Counters preserved → MPC data gates remain satisfied
+    # Counters preserved → RHC data gates remain satisfied
     assert ekf._n_updates == 10000
     assert ekf._n_heating == 50
     assert ekf._n_cooling == 0
@@ -1868,11 +1868,11 @@ def test_to_dict_writes_current_version():
     ekf = ThermalEKF()
     ekf.update(T_measured=20.0, T_outdoor=10.0, mode="idle", dt_minutes=5.0)
     data = ekf.to_dict()
-    assert data["ekf_version"] == 8
+    assert data["ekf_version"] == 9
 
 
 def test_from_dict_v4_at_bound_preserves_counters_and_modes():
-    """MPC-readiness regression: counters, modes and k_window state survive
+    """RHC-readiness regression: counters, modes and k_window state survive
     the reset migration intact."""
     data = {
         "ekf_version": 4,
@@ -2030,7 +2030,7 @@ def test_corrupt_ekf_relearns_realistic_alpha_after_reset():
     assert 0.05 < ekf._x[1] < 0.5, f"alpha {ekf._x[1]} out of plausible range"
     # beta_h adjusted toward the truth (true=2.0, default=3.0, started corrupt at 0.58)
     assert 1.5 < ekf._x[2] < 3.5, f"beta_h {ekf._x[2]} did not converge"
-    # Predictions are accurate enough for MPC
+    # Predictions are accurate enough for RHC
     assert ekf.prediction_std(0.0, 20.0, 8.0, 5.0) < 0.5
 
 

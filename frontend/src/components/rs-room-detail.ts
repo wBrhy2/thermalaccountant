@@ -16,6 +16,7 @@ import type {
   TouRoomLimits,
   TouRule,
   AncillarySource,
+  InteriorBoundary,
   SensorGroupConfig,
 } from "../types";
 import { DEFAULT_TOU_LIMITS } from "../utils/tou-limits";
@@ -32,6 +33,7 @@ import "./rs-override-section";
 import "./rs-presence-section";
 import "./rs-covers-section";
 import "./rs-heat-source-section";
+import "./rs-boundaries-section";
 import "./shared/rs-edit-dialog";
 import "./shared/rs-confirm-dialog";
 import "./shared/rs-list-card";
@@ -62,7 +64,7 @@ import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
 
 type EditableSection =
-  ScheduleCardPart | "devices" | "sensors" | "presence" | "covers" | "heatSource" | "rules";
+  ScheduleCardPart | "devices" | "sensors" | "presence" | "covers" | "heatSource" | "boundaries" | "rules";
 
 type RoomFields = Record<string, unknown>;
 
@@ -178,6 +180,7 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["window_open_delay", plain("_windowOpenDelay", (c) => c?.window_open_delay ?? 0)],
   ["window_close_delay", plain("_windowCloseDelay", (c) => c?.window_close_delay ?? 0)],
   ["ancillary_sources", plain("_ancillarySources", (c) => c?.ancillary_sources ?? [])],
+  ["interior_boundaries", plain("_boundaries", (c) => c?.interior_boundaries ?? [])],
   ["climate_mode", plain("_climateMode", (c) => c?.climate_mode ?? "auto")],
   ["schedules", plain("_schedules", (c) => c?.schedules ?? [])],
   [
@@ -301,7 +304,7 @@ export class RsRoomDetail extends LitElement {
   @property({ type: String }) public presenceAwayAction: "eco" | "off" = "eco";
 
   @property({ type: Boolean }) public valveProtectionEnabled = false;
-  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  @property({ type: String }) public controlMode: "rhc" | "bangbang" = "rhc";
   @property({ type: Boolean }) public coilDryEnabled = false;
   @property({ type: Number }) public coilDryMinutes = 20;
   @property({ type: String }) public coilDryMode = "fan_only";
@@ -352,6 +355,7 @@ export class RsRoomDetail extends LitElement {
   @state() private _windowCloseDelay = 0;
   /** Ancillary heat sources (ovens, water heaters, dryers) for the model's beta_a channel. */
   @state() private _ancillarySources: AncillarySource[] = [];
+  @state() private _boundaries: InteriorBoundary[] = [];
   @state() private _climateMode: ClimateMode = "auto";
   @state() private _schedules: ScheduleEntry[] = [];
   @state() private _scheduleSelectorEntity = "";
@@ -921,6 +925,18 @@ export class RsRoomDetail extends LitElement {
             </rs-list-card>`
           : nothing
       }
+
+      <rs-list-card
+        .heading=${localize("room.section.boundaries", l)}
+        @edit-click=${this._openEdit("boundaries")}
+      >
+        <rs-boundaries-section
+          .hass=${this.hass}
+          .areaId=${this.area.area_id}
+          .editing=${false}
+          .boundaries=${this._boundaries}
+        ></rs-boundaries-section>
+      </rs-list-card>
     `;
   }
 
@@ -1277,6 +1293,23 @@ export class RsRoomDetail extends LitElement {
             @cover-resume-auto=${this._onCoverResumeAuto}
           ></rs-covers-section>
         </rs-edit-dialog>`;
+      case "boundaries":
+        return html`<rs-edit-dialog
+          open
+          icon="mdi:door-open"
+          .heading=${localize("room.section.boundaries", lang)}
+          hasInfo
+          .error=${this._error}
+          @rs-dialog-closed=${this._closeEdit}
+        >
+          <rs-boundaries-section
+            .hass=${this.hass}
+            .areaId=${this.area.area_id}
+            .editing=${true}
+            .boundaries=${this._boundaries}
+            @boundaries-changed=${this._onBoundariesChanged}
+          ></rs-boundaries-section>
+        </rs-edit-dialog>`;
       case "heatSource":
         return html`<rs-edit-dialog
           open
@@ -1414,14 +1447,14 @@ export class RsRoomDetail extends LitElement {
   }
 
   /**
-   * Where the pre-heat/pre-cool lead applies: MPC with a room sensor and a schedule (or price
+   * Where the pre-heat/pre-cool lead applies: RHC with a room sensor and a schedule (or price
    * shift) to start early for. Heating: not cool_only; underfloor heating pre-heats through its
    * own control, unless an orchestrated AC heats the room. Cooling: an AC, not heat_only.
    */
   private _preheatSides(): "" | "heat" | "cool" | "both" {
     if (
       (!this._schedules.length && !(this._priceShift > 0)) ||
-      this.controlMode !== "mpc" ||
+      this.controlMode !== "rhc" ||
       !this._selectedTempSensor
     ) {
       return "";
@@ -1442,6 +1475,11 @@ export class RsRoomDetail extends LitElement {
 
   private _onPriceShiftChanged(e: CustomEvent<{ value: number }>) {
     this._priceShift = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onBoundariesChanged(e: CustomEvent<{ boundaries: InteriorBoundary[] }>) {
+    this._boundaries = e.detail.boundaries;
     this._autoSave();
   }
 

@@ -22,7 +22,7 @@
 
 **RoomMind** is an MIT-licensed Home Assistant custom integration (HACS) that
 controls per-room climate: it learns each room's thermal behaviour with an
-Extended Kalman Filter, plans with model-predictive control (MPC), drives
+Extended Kalman Filter, plans with model-predictive control (RHC), drives
 TRVs/ACs/heat pumps, and ships a full custom sidebar panel.
 
 There are two repositories involved:
@@ -75,7 +75,7 @@ deletion of upstream features.
 
 Upstream layout landmarks (2.0.0-beta.1 main):
 
-* Backend: `custom_components/roommind/{const,store,coordinator,websocket_api,sensor,binary_sensor,climate,repairs,deprecation,diagnostics}.py`, `managers/` (~14 managers; add `tou_manager.py` here), `control/mpc_controller.py`, `services/analytics_service.py`, `utils/`.
+* Backend: `custom_components/roommind/{const,store,coordinator,websocket_api,sensor,binary_sensor,climate,repairs,deprecation,diagnostics}.py`, `managers/` (~14 managers; add `tou_manager.py` here), `control/rhc_controller.py`, `services/analytics_service.py`, `utils/`.
 * Frontend: `frontend/src/components/{schedule/, room-detail/, settings/, dashboard/, analytics/, shared/}` plus root-level `rs-room-detail.ts`, `rs-settings.ts`, `rs-schedule-settings.ts`, `rs-analytics.ts`, … locales are **en only** (see the translation-policy note above).
 * Upstream has a `repairs.py` + deprecation machinery (their 2.0 entity wave); the fork predates it.
 
@@ -216,7 +216,7 @@ vocabulary chips, alias assignment.
 Per-room consent toggles/limits; expensive-run merging (gap ratio vs cheapest
 reference segment); relaxation (never below eco/band floor, never past swing);
 pre-charge sizing that lands the room on its floor as the run ends; cooling
-mirror; mold-prevention/vacation/override guards preserved. MPC cost term:
+mirror; mold-prevention/vacation/override guards preserved. RHC cost term:
 per-block multiplier series (`tou_price_multiplier`: grid static table —
 peak 3.0, mid 1.6, off 1.0, ultra_low 0.8 — or price-derived, S6). Participation:
 rooms without `tou_store_enabled` and without rules/blocks are inert.
@@ -246,7 +246,7 @@ binary/`on|true|1`; numeric vs threshold in an explicit direction (provider
 meter sign conventions differ — never auto-flip); text/select state-set match;
 `for_seconds` debounces ON transitions (OFF is instant). While holding, the
 tier's state+cost override the grid (grid still tracked; `grid_tier`
-underneath). Cost-derived MPC multiplier: `clamp(cost ÷ reference, 0.05, 8.0)`,
+underneath). Cost-derived RHC multiplier: `clamp(cost ÷ reference, 0.05, 8.0)`,
 reference = cheapest known grid price (history first, thresholds second); cost
 0 or negative → floor (never a division hazard); no cost → neutral 1.0 but the
 tier still anchors rules and shows in the dictionary. Rules may use energy-tier
@@ -503,7 +503,7 @@ segments and `next_change`/`next_tier` with zero threshold configuration.
 
 ### PR-04b · `feat: TOU store layer; electricity price becomes energy price` (absorbs old PR-04 + PR-14)
 **What:** per-room shaping (relax across expensive runs, pre-charge sized to
-land at the floor), price-weighted MPC series, **and the replacement**: purge
+land at the floor), price-weighted RHC series, **and the replacement**: purge
 `PriceManager`/`price_entity`/`price_status`/`rs-settings-price.ts`; one-shot
 migration `price_entity`→`tou_rate_entity` (+ repair note; rooms with
 `price_shift`>0 gain store enabled with `tou_swing`≈old shift); `price_level`
@@ -515,7 +515,7 @@ PR-03 dictionary/source panel (archived UI, commit `3da4bf49` on
 name **"Energy price"** (D7); room energy box renders only when `tou_enabled`
 (D8).
 **Upstream:** `coordinator.py` (chain seam D3; decay/confidence gate),
-`control/mpc_controller.py` (series builder consumption),
+`control/rhc_controller.py` (series builder consumption),
 `managers/tou_manager.py` (adjuster + `price_signal()` adapter),
 `websocket_api.py` (schema/payload purge), `store.py`+`__init__.py`+
 `repairs.py` (migration), `settings/` + panel wiring + room `room-detail/`
@@ -694,7 +694,7 @@ agreed D1 shape.
 | PR-06 named targets | `feat/tou-06-named-targets` | ☐ | ☐ | ☐ | COMPLETE 2026-11-16: `abb0a382` — TOU side only: settings/save record validation opened for {"mode": comfort/eco} (closes the 05a fork-strict deviation), fork named tests ported verbatim (named_values_track + named_arrive_aims + raw-record path) + 3 ws round-trip/rejection cases, version 2.0.6-beta.1. Gates: pytest 3861, ruff/format/mypy clean, frontend untouched. BLOCK-EDITOR HALF OF S7 NOT PORTED — per "ask first" flag: upstream's rs-block-form offers comfort/own presets only; adding eco/delta vocabulary to their schedule feature is an OWNER DECISION (surfaced 2026-11-16; if yes, small separate stage or upstream-native discussion). Fork test_user_blocks_named_values skipped (withdrawn feature). RESOLVED 2026-11-17 (owner): block editor stays base-native — S7 completes as rule-sides + raw records only; named values are exactly the base's comfort/eco, no new named temperatures anywhere REBUILT 2026-11-18: tip `3cc5bf83` |
 | PR-07 energy tiers | `feat/tou-07-energy-tiers` | ☐ | ☐ | ☐ | COMPLETE 2026-11-16: `76730e9c` — registry storage/coherence validation (_tou_extra_tiers_error, _extra_tier_ids threaded into both rule call sites), activation shapes + for_seconds debounce (ON smoothed, OFF instant), _apply_extra_tiers in async_build_timeline with grid kept underneath (snapshot grid_tier/grid_rate), reference-based tou_price_multiplier (floor 0.05/cap 8, unpriced neutral, tier_entry/grid_reference_price/_observed_grid_price in const), tier_info priced+labelled extra rows, rooms/list registry view, version 2.0.7-beta.1. Gates: pytest 3866 (+4 fork manager ports verbatim +1 ws registry round-trip/rejection + empty-payload guard), ruff/format/mypy clean, frontend untouched (UI = PR-08). REMAINING acceptance: live-instance parity vs Hydro One fixtures (owner runs deploy + template-sensor generator flag) — pinned as invariants 5/6/9 by the tests. schedules_lib/base-schedules fork tests NOT ported (withdrawn) REBUILT 2026-11-18: tip `548c72aa` (feat commit `333146a2`) |
 | PR-08 tier editor UI | `feat/tou-08-energy-tiers-ui` | ☐ | ☐ | ☐ | COMPLETE 2026-11-16: `845c3568` — settings "Other energy sources / tiers" registry editor (name / entity picker incl. sensor+binary_sensor+select+input_* / kind select with direction-honest threshold+state list / sustained-for / cost allowing 0+negative blank=neutral / enable toggle / reorder arrows = priority / dashed add row), dictionary + summary-line label resolution through tier_info (extras no longer print raw tou.tier.<id> keys), rule editor tier selects now list grid four + registry (anchor, charge/coast, collapsed summaries), registry flow rooms/list→panel→room-detail→rules, TouExtraTier types, 18 tou.source* keys × 4 locales, version 2.0.8-beta.1. Deviations vs fork: enable+reorder added (fork omitted despite backend honoring them — plan scope), fork's summary-line grid-only lookup fixed. Gates: pytest 3866 (backend untouched), ruff/format/mypy clean, tsc 0 errors, eslint 0, vitest 48, prettier clean. S6 now complete end-to-end: 07 semantics + 08 authoring REBUILT 2026-11-18: tip `35522eef` |
-| PR-12 docs | `feat/tou-12-tou-guide` | ☐ | ☐ | ☐ | COMPLETE 2026-11-17: `2c5215d7` — docs/tou-preconditioning.md written fresh against shipped v2 (sources, future views, dictionary + aliases, participation/limits/defaults, price-weighted MPC, rules grammar + shared-rule semantics + arrive decay formula, energy tiers incl. Generac/EcoFlow/signed-grid/Shelly binding table, reading-back sensors, refresh semantics 30 s cycle / 30 min re-assert, two Hydro One examples); README: stale Electricity Price bullet replaced by Time-of-Use bullet + guide links + three energy sensor rows. Deliberately absent: base schedules, fork beta-history lines, preview badges (UI deferred). Branch name drifted from planned `feat/tou-12-docs` — content per spec. Version 2.0.12-beta.1. Gates: pytest 3866, ruff/format/mypy clean, version consistent. NOTE: /tmp wiped by the machine crash — rm-frontend testbed must be rebuilt (`npm ci`) for the next frontend-gated stage REBUILT 2026-11-18: tip `7de201fb` |
+| PR-12 docs | `feat/tou-12-tou-guide` | ☐ | ☐ | ☐ | COMPLETE 2026-11-17: `2c5215d7` — docs/tou-preconditioning.md written fresh against shipped v2 (sources, future views, dictionary + aliases, participation/limits/defaults, price-weighted RHC, rules grammar + shared-rule semantics + arrive decay formula, energy tiers incl. Generac/EcoFlow/signed-grid/Shelly binding table, reading-back sensors, refresh semantics 30 s cycle / 30 min re-assert, two Hydro One examples); README: stale Electricity Price bullet replaced by Time-of-Use bullet + guide links + three energy sensor rows. Deliberately absent: base schedules, fork beta-history lines, preview badges (UI deferred). Branch name drifted from planned `feat/tou-12-docs` — content per spec. Version 2.0.12-beta.1. Gates: pytest 3866, ruff/format/mypy clean, version consistent. NOTE: /tmp wiped by the machine crash — rm-frontend testbed must be rebuilt (`npm ci`) for the next frontend-gated stage REBUILT 2026-11-18: tip `7de201fb` |
 | PR-10 fr/it | — | ☐ | ☐ | ☐ | DISSOLVED 2026-11-17 (no commits): audit showed the upstream base itself ships complete fr/it (1074 keys each at cd594d98, 0 missing vs en), every TOU stage shipped all four locales as it went (04b takeover, 05b 60 keys, 05c 22, 08 18), and the final 1247-key x 4-locale set has zero missing keys and zero interpolation-param mismatches; 172/173 tou.* values equal the fork's own fr/it (the one diff is the deliberate {unit} fix from 05c). The translation work this stage assumed had already been absorbed by the per-stage discipline |
 | PR-11 fence test | `feat/tou-11-version-fence` | ☐ | ☐ | ☐ | COMPLETE 2026-11-17: `ee2d9704` — fork's TestVersionLockstep ported verbatim (manifest read from package path, message names both files/values; fences the beta.18-21 restart-repair-loop bug class). Fence proven live by scratch-bumping const.py only. Version 2.0.13-beta.1 — digit continues the released line; 2.0.10/11 stay unused (reserved for dissolved/unshipped stages). pytest 3867 (+1), ruff/format/mypy clean. Test-only. THIS CLOSES THE ACTIONABLE QUEUE — everything else is owner-side: test pass 2.0.3->2.0.13, umbrella click + upstream PRs, and the gated answers (06 block-editor half, 09, 13, 15) REBUILT 2026-11-18: tip `19a73e1d`, v2.0.13-beta.2 (fence commit `d09e1fcb`) |  ITERATED 2026-11-19: 2.0.13-beta.5 `91111dbd`+`dba14488` — validator now accepts entity-less DRAFT extra-tier rows (the add button's own save was structurally impossible; manager already treated drafts as inert); +2 regression tests (WS draft round-trip, manager inert-but-listed). pytest 3871, ruff/format/mypy clean, frontend untouched. (An earlier release cut this as stage '14'/2.0.14-beta.1; consolidated back into the 13 line the same day — branch and tag deleted.) ITERATED 2026-11-19: 2.0.13-beta.6 `02283aed` — tier hold-off field becomes HA's 'For at least' duration input (new shared/rs-duration-field replicating the trigger-editor hh:mm:ss pattern plus milliseconds column), schema coerces for_seconds float so sub-second holds round-trip, guide wording updated; pytest 3871, frontend gates + bundle build green |
 | PR-09 scoping | — | ☐ | ☐ | ☐ | DROPPED 2026-11-17 (owner decision) |
@@ -728,7 +728,7 @@ at `2.0.0-beta.1`; PR-02 = `2.0.2-beta.1`; 05a/b/c share `2.0.5` with beta suffi
 > - a store layer per room: consent band, max deviation, and a price-gap that
 >   must justify moving at all — pre-charge sized so a coasting room lands on
 >   its floor as the expensive window ends;
-> - price-weighted MPC (cheap periods pull work in, expensive push it out);
+> - price-weighted RHC (cheap periods pull work in, expensive push it out);
 > - a shared tariff-rule library: rows anchored on `(period · starts/ends)`,
 >   with `Override / ±delta / Reach N °C by time` (decay-derived from the
 >   learned model) and comfort/eco as named targets;

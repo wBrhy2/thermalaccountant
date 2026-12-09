@@ -9,11 +9,11 @@ import pytest
 from custom_components.thermalaccountant.const import VALVE_DWELL_SECONDS, TargetTemps
 from custom_components.thermalaccountant.control import direct_valve
 from custom_components.thermalaccountant.control.direct_valve import async_release_valve, async_set_valve
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
+    RHCController,
 )
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 from custom_components.thermalaccountant.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
@@ -69,7 +69,7 @@ def _valve_room(closing=True, **overrides):
 
 
 def _controller(hass, room, *, has_external_sensor=True):
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),

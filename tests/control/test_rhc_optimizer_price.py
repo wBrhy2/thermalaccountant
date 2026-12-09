@@ -1,4 +1,4 @@
-"""Price-weighted MPC: per-block tariff multipliers scale the energy cost.
+"""Price-weighted RHC: per-block tariff multipliers scale the energy cost.
 
 The energy term must stay byte-identical when no price series is given, and a
 PEAK multiplier must move consumption out of the expensive blocks.
@@ -6,15 +6,15 @@ PEAK multiplier must move consumption out of the expensive blocks.
 
 from __future__ import annotations
 
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 from custom_components.thermalaccountant.control.thermal_model import RCModel
 
 
-def _optimizer() -> MPCOptimizer:
+def _optimizer() -> RHCOptimizer:
     # Heavy thermal mass (UFH-like): the optimizer can bank heat in cheap
     # blocks and coast through expensive ones, which is what this tests.
     model = RCModel(C=200.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)
-    return MPCOptimizer(model, can_heat=True, can_cool=False, w_comfort=1.0, w_energy=1.0)
+    return RHCOptimizer(model, can_heat=True, can_cool=False, w_comfort=1.0, w_energy=1.0)
 
 
 def _run(prices: list[float] | None) -> list[str]:

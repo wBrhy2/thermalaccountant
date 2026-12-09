@@ -97,7 +97,7 @@ export class RsSettingsTou extends RsSettingsBase {
   @property({ type: Number }) public touCoolMax = 30;
   @property({ type: Number }) public touSwing = 3;
   @property({ type: Number }) public touStoreGap = 1;
-  /** Price-weighted MPC: energy cost competes with comfort in the plan. */
+  /** Price-weighted RHC: energy cost competes with comfort in the plan. */
   @property({ type: Boolean }) public touPriceWeighting = true;
   @state() private _fineTuneOpen = false;
 

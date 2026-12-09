@@ -1,4 +1,4 @@
-"""Tests for heat source plan application in MPC context."""
+"""Tests for heat source plan application in RHC context."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_HEATING,
-    MPCController,
+    RHCController,
     _last_commands,
 )
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
@@ -28,7 +28,7 @@ async def test_heat_source_plan_excluded_trv_skipped():
     _last_commands.clear()
     hass = build_hass()
     room = make_room(thermostats=["climate.trv1", "climate.trv2"], acs=[])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -96,7 +96,7 @@ async def test_heat_source_plan_active_trv_inactive_ac():
     _last_commands.clear()
     hass = build_hass()
     room = make_room(thermostats=["climate.trv1"], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -180,7 +180,7 @@ async def test_heat_source_plan_active_ac_inactive_trv():
     hass.states.get = MagicMock(side_effect=_states_get)
 
     room = make_room(thermostats=["climate.trv1"], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -264,7 +264,7 @@ async def test_heat_source_plan_inactive_trv_already_off_is_noop():
     hass.states.get = MagicMock(side_effect=_states_get)
 
     room = make_room(thermostats=["climate.trv1"], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -340,7 +340,7 @@ async def test_heat_source_plan_inactive_trv_with_setback():
         if d["entity_id"] == "climate.trv1":
             d["idle_action"] = "setback"
 
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -400,7 +400,7 @@ async def test_heat_source_plan_both_active_different_fractions():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=["climate.trv1"], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -459,7 +459,7 @@ async def test_heat_source_plan_excluded_eid_skipped():
     _last_commands.clear()
     hass = build_hass()
     room = make_room(thermostats=["climate.trv1", "climate.trv2"], acs=[])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -517,7 +517,7 @@ async def test_heat_source_plan_ac_cool_only_gets_off():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -569,7 +569,7 @@ async def test_heat_source_plan_ac_heat_cool_mode():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -621,7 +621,7 @@ async def test_heat_source_plan_ac_auto_mode():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac1"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -692,7 +692,7 @@ async def test_heat_source_plan_managed_mode_no_external_sensor():
         temperature_sensor="",
         climate_mode="heat_only",
     )
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -772,7 +772,7 @@ async def test_apply_orchestrated_forced_on_overrides_inactive():
     hass.states.get = MagicMock(return_value=trv_state)
 
     room = make_room()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -819,7 +819,7 @@ async def test_apply_orchestrated_forced_off_overrides_active():
     hass.states.get = MagicMock(return_value=trv_state)
 
     room = make_room()
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -874,7 +874,7 @@ async def test_apply_orchestrated_forced_on_ac():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -921,7 +921,7 @@ async def test_apply_orchestrated_forced_on_running_ac_keeps_setpoint():
     hass.states.get = MagicMock(return_value=ac_state)
 
     room = make_room(thermostats=[], acs=["climate.ac"])
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),
@@ -961,7 +961,7 @@ async def test_apply_orchestrated_forced_on_ac_sends_nothing_for_any_mode_set(hv
     ac_state.attributes = {"hvac_modes": hvac_modes, "min_temp": 16.0, "temperature": 28.0}
     hass.states.get = MagicMock(return_value=ac_state)
 
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         make_room(thermostats=[], acs=["climate.ac"]),
         model_manager=RoomModelManager(),
@@ -1003,7 +1003,7 @@ async def test_hso_direct_setpoint_trv():
             "setpoint_mode": "direct",
         },
     ]
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),

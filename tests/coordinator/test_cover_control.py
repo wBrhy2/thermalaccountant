@@ -72,8 +72,8 @@ class TestCoverageGaps:
         assert "bedroom_abc" not in coordinator._switch_entity_areas
 
     @pytest.mark.asyncio
-    async def test_is_mpc_active_exception_handled_gracefully(self, hass, mock_config_entry):
-        """Exception in is_mpc_active check in coordinator is caught, mpc_active=False."""
+    async def test_is_rhc_active_exception_handled_gracefully(self, hass, mock_config_entry):
+        """Exception in is_rhc_active check in coordinator is caught, rhc_active=False."""
         store = _make_store_mock({"living_room_abc12345": {**SAMPLE_ROOM}})
         store.get_settings.return_value = {
             "outdoor_temp_sensor": "sensor.outdoor_temp",
@@ -91,14 +91,14 @@ class TestCoverageGaps:
         coordinator = _create_coordinator(hass, mock_config_entry)
 
         with patch(
-            "custom_components.thermalaccountant.coordinator.is_mpc_active",
-            side_effect=RuntimeError("mpc check failed"),
+            "custom_components.thermalaccountant.coordinator.is_rhc_active",
+            side_effect=RuntimeError("rhc check failed"),
         ):
             result = await coordinator._async_update_data()
             assert result is not None
             room_state = result["rooms"]["living_room_abc12345"]
             assert room_state["mode"] in ("heating", "cooling", "idle")
-            assert room_state["mpc_active"] is False
+            assert room_state["rhc_active"] is False
             assert room_state["target_temp"] is not None
             assert room_state["current_temp"] == 18.0
 

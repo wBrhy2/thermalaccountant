@@ -100,7 +100,7 @@ class TestGhostHeatingGuard:
     async def test_guard_overrides_heating_to_idle_when_all_devices_idle(self, hass, mock_config_entry):
         """Full Control + commanded heating + observed idle → train as idle."""
         # temp 19.5 is clearly below heat_target-hysteresis (21 - 0.2 = 20.8)
-        # → bangbang MPC commands heating.  Observed hvac_action=idle means
+        # → bangbang RHC commands heating.  Observed hvac_action=idle means
         # the device didn't actually fire (ghost heating scenario).
         states_get = make_mock_states_get(
             temp="19.5",
@@ -314,7 +314,7 @@ class TestGhostHeatingGuard:
         room["thermostats"] = []
         room["acs"] = ["climate.living_room"]
         # temp 28 is clearly above cool_target+hysteresis (24 + 0.2 = 24.2)
-        # → bangbang MPC commands cooling.
+        # → bangbang RHC commands cooling.
         states_get = make_mock_states_get(
             temp="28.0",
             humidity="55.0",

@@ -2,7 +2,7 @@
 
 After heating stops, the thermal mass (floor screed, radiator body) continues
 releasing stored energy into the room.  This module provides functions to
-compute the decaying residual heat fraction so that the EKF and MPC can
+compute the decaying residual heat fraction so that the EKF and RHC can
 account for it instead of mis-attributing the continued warming to solar
 gain or insulation effects.
 
@@ -86,7 +86,7 @@ def build_residual_series(
     scale: float = 1.0,
     tau_minutes: float | None = None,
 ) -> list[float]:
-    """Build a decaying residual heat series for MPC lookahead.
+    """Build a decaying residual heat series for RHC lookahead.
 
     Each entry represents the q_residual at the start of the corresponding
     time block, evenly spaced by *dt_minutes*.
@@ -116,7 +116,7 @@ def residual_tau(system_type: str, learned: float | None = None) -> float:
 
 
 def get_min_run_blocks(system_type: str, dt_minutes: float = 5.0) -> int:
-    """Return the minimum number of MPC blocks for a given heating system.
+    """Return the minimum number of RHC blocks for a given heating system.
 
     Falls back to 2 blocks (the existing default) when the system type is
     unknown or empty.

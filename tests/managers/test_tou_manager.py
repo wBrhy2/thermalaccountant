@@ -1795,7 +1795,7 @@ def test_row_arrive_curve_derives_boundary_temperature() -> None:
         dt_hours = (b + 120 * 60.0 - ts) / 3600.0
         return 10.0 + (20.0 - 10.0) * math.exp(0.1 * dt_hours)
 
-    # Before the boundary: plain schedule target, the MPC plans the pre-charge.
+    # Before the boundary: plain schedule target, the RHC plans the pre-charge.
     assert adjust(b - 60.0, TargetTemps(heat=21.0, cool=None)).heat == 21.0
     # At the boundary the derived (indirect) target is above the arrival temp.
     at_boundary = adjust(b, TargetTemps(heat=21.0, cool=None)).heat
@@ -1874,7 +1874,7 @@ def test_row_arrive_clock_opens_at_observed_start_and_survives_the_flip() -> Non
     """The morning boost: "arrive 22 by 09:00" anchored on the ultra-low period.
 
     The window opens the moment the charge period is REPORTED (23:00 here, the
-    observed start anchor) - so the MPC plans the pre-heat during the cheap
+    observed start anchor) - so the RHC plans the pre-heat during the cheap
     hours - and it holds until the clock across the later, unannounced flip to
     mid-peak, instead of evaporating at the boundary or re-anchoring tonight.
     """
@@ -2236,7 +2236,7 @@ def test_schedule_arrive_then_coast_chain() -> None:
     }
     adjust = mgr.make_adjuster(_room(), settings)
     assert adjust is not None
-    # lead window [b-40m, b): floor raised to 23 so the MPC pre-heats,
+    # lead window [b-40m, b): floor raised to 23 so the RHC pre-heats,
     # despite the plain peak shaping wanting to cap heat at 18.
     assert adjust(b - 1800.0, TargetTemps(heat=21.0, cool=None)).heat == 23.0
     # at the boundary the arrival record ends and the coast floor applies.

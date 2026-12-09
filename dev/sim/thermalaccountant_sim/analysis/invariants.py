@@ -284,7 +284,7 @@ def setpoints_within_device_range(run: RunData) -> list[Violation]:
 def no_full_cooling_at_target(run: RunData, tolerance_k: float = 0.0, after_s: float = 35.0) -> list[Violation]:
     """No AC gets its lowest setpoint while the room is at or below its cool target (#450).
 
-    Only MPC rooms. With efficiency weights the plan's no-demand fallback did this inside
+    Only RHC rooms. With efficiency weights the plan's no-demand fallback did this inside
     a cooling min run. Not a default: with comfort weights a closed-form fraction that
     saturates on a badly learned model sends it too. The room state is read from the
     observer record right after the command (same cycle).
@@ -303,7 +303,7 @@ def no_full_cooling_at_target(run: RunData, tolerance_k: float = 0.0, after_s: f
         area, floor = dev
         room = ((run.observer_at(c["t"] + after_s) or {}).get("rooms") or {}).get(area) or {}
         temp, cool = room.get("current_temp"), room.get("cool_target")
-        if not room.get("mpc_active") or temp is None or cool is None:
+        if not room.get("rhc_active") or temp is None or cool is None:
             continue
         if float(sp) <= floor + 0.05 and temp <= cool + tolerance_k:
             out.append(Violation(c["t"], f"{c['entity_id']} set to {sp} with {area} at {temp} (cool target {cool})"))

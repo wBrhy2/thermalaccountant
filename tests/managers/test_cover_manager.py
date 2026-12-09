@@ -59,6 +59,7 @@ async def test_room_config_has_cover_defaults():
     store._data = {}
     store._settings = {}
     store._thermal_data = {}
+    store._zones = {}
     store._store.async_save = AsyncMock()
 
     await store.async_save_room("test_area", {})
@@ -560,7 +561,7 @@ async def test_async_apply_supported_features_none():
     )
 
 
-# ── MPC-Cover feedback convergence ────────────────────────────────────
+# ── RHC-Cover feedback convergence ────────────────────────────────────
 
 
 def test_oscillating_conditions_converge():

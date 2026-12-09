@@ -2,7 +2,7 @@ name: multisplit-setback-release
 extends: multisplit-compressor
 description: >
   Multi-split heating with idle action "setback" and "Turn off after an hour without
-  demand" on every indoor unit. Setback then only bridges short pauses: when the MPC
+  demand" on every indoor unit. Setback then only bridges short pauses: when the RHC
   plan expects no heating for an hour (evening cool-down into the eco block), the unit
   is switched off instead of staying in heat at the setback target all night (#255, #87).
 refs: [255, 87]
@@ -21,13 +21,13 @@ expect:
   - {invariant: no_heat_and_cool_same_group}
   - {invariant: no_rejected_commands}
   # v1.7.9 kept every unit in heat at the setback target all night. Without a plan (room not
-  # yet on MPC in the first night) the setback stays as before; by the second night all rooms plan.
-  - {check: "dev('climate.lr_split').mode == 'off' or not room.living_room.mpc_active", at: "+1d01h", label: living_room unit off in the first night}
-  - {check: "dev('climate.br_split').mode == 'off' or not room.bedroom.mpc_active", at: "+1d01h", label: bedroom unit off in the first night}
-  - {check: "dev('climate.office_split').mode == 'off' or not room.office.mpc_active", at: "+1d01h", label: office unit off in the first night}
-  - {check: "dev('climate.lr_split').mode == 'off' or not room.living_room.mpc_active", at: "+1d03h", label: living_room unit off in the first night}
-  - {check: "dev('climate.br_split').mode == 'off' or not room.bedroom.mpc_active", at: "+1d03h", label: bedroom unit off in the first night}
-  - {check: "dev('climate.office_split').mode == 'off' or not room.office.mpc_active", at: "+1d03h", label: office unit off in the first night}
+  # yet on RHC in the first night) the setback stays as before; by the second night all rooms plan.
+  - {check: "dev('climate.lr_split').mode == 'off' or not room.living_room.rhc_active", at: "+1d01h", label: living_room unit off in the first night}
+  - {check: "dev('climate.br_split').mode == 'off' or not room.bedroom.rhc_active", at: "+1d01h", label: bedroom unit off in the first night}
+  - {check: "dev('climate.office_split').mode == 'off' or not room.office.rhc_active", at: "+1d01h", label: office unit off in the first night}
+  - {check: "dev('climate.lr_split').mode == 'off' or not room.living_room.rhc_active", at: "+1d03h", label: living_room unit off in the first night}
+  - {check: "dev('climate.br_split').mode == 'off' or not room.bedroom.rhc_active", at: "+1d03h", label: bedroom unit off in the first night}
+  - {check: "dev('climate.office_split').mode == 'off' or not room.office.rhc_active", at: "+1d03h", label: office unit off in the first night}
   - {check: "dev('climate.lr_split').mode == 'off'", at: "+2d01h", label: living_room unit off in the second night}
   - {check: "dev('climate.br_split').mode == 'off'", at: "+2d01h", label: bedroom unit off in the second night}
   - {check: "dev('climate.office_split').mode == 'off'", at: "+2d01h", label: office unit off in the second night}

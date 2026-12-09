@@ -75,13 +75,13 @@ async def test_cooling_charges_the_tracker_and_reaches_training_and_controller(h
 
     coordinator._rebound_tracker._at[area] -= 600
     seen: dict = {}
-    real_controller = coordinator_module.MPCController
+    real_controller = coordinator_module.RHCController
 
     def _capture(*args, **kwargs):
         seen.update(kwargs)
         return real_controller(*args, **kwargs)
 
-    with patch("custom_components.thermalaccountant.coordinator.MPCController", side_effect=_capture):
+    with patch("custom_components.thermalaccountant.coordinator.RHCController", side_effect=_capture):
         await coordinator._async_update_data()
     assert seen["q_rebound"] > 0.5
     assert training.call_args.kwargs["q_rebound"] == pytest.approx(seen["q_rebound"])

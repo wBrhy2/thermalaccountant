@@ -26,7 +26,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     outdoor_cooling_min: 20
   rooms:
     bedroom:

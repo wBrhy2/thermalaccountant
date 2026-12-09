@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MODE_COOLING, MODE_HEATING, MODE_IDLE, TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import MPCController, clear_command_cache
+from custom_components.thermalaccountant.control.rhc_controller import RHCController, clear_command_cache
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 from custom_components.thermalaccountant.managers.head_offset_tracker import HeadOffsetTracker
 
@@ -38,7 +38,7 @@ def _ac_state(hvac="cool", **attrs):
 def _ctrl(state, tracker=None, *, room=None, has_external_sensor=True):
     hass = build_hass()
     hass.states.get = MagicMock(return_value=state)
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         room or make_room(thermostats=[], acs=[AC]),
         model_manager=RoomModelManager(),

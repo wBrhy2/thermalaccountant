@@ -1,4 +1,4 @@
-"""One-sided targets (cool-only / heat-only overrides) must still drive the MPC (#388, #408, #377)."""
+"""One-sided targets (cool-only / heat-only overrides) must still drive the RHC (#388, #408, #377)."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.analytics_simulator import _simulate_mpc
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.analytics_simulator import _simulate_rhc
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
+    RHCController,
     fill_missing_targets,
 )
 from custom_components.thermalaccountant.control.thermal_model import RCModel
@@ -32,7 +32,7 @@ def _trained_manager(model: RCModel) -> MagicMock:
 
 def _cool_only_controller(
     resolver=None, *, model: RCModel | None = None, settings: dict | None = None, **room_overrides
-) -> MPCController:
+) -> RHCController:
     room = make_room(
         climate_mode="cool_only",
         thermostats=[],
@@ -42,7 +42,7 @@ def _cool_only_controller(
         override_until=None,
         **room_overrides,
     )
-    return MPCController(
+    return RHCController(
         build_hass(),
         room,
         model_manager=_trained_manager(model or RCModel(C=1.0, U=0.0139, Q_heat=9.1, Q_cool=3.64)),
@@ -115,9 +115,9 @@ class TestCoolingOnlyOverride:
 class TestHeatingOnlyOverrideUnchanged:
     """``cool=None`` keeps its single-point behaviour (no overshoot allowed)."""
 
-    def _controller(self, targets: TargetTemps) -> MPCController:
+    def _controller(self, targets: TargetTemps) -> RHCController:
         room = make_room(climate_mode="heat_only", override_heat=21.0, override_cool=None, override_until=None)
-        return MPCController(
+        return RHCController(
             build_hass(),
             room,
             model_manager=_trained_manager(RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0)),
@@ -150,7 +150,7 @@ class TestSimulatorOneSidedTargets:
             "devices": [AC_DEVICE],
             "climate_mode": "cool_only",
         }
-        result = _simulate_mpc(
+        result = _simulate_rhc(
             model,
             forecast,
             [28.0] * 12,

@@ -83,7 +83,7 @@ export class ThermalAccountantPanel extends LitElement {
   @state() private _vacationUntil: number | null = null;
   @state() private _hiddenRooms: string[] = [];
   @state() private _outdoorTemp: number | null = null;
-  @state() private _controlMode: "mpc" | "bangbang" = "mpc";
+  @state() private _controlMode: "rhc" | "bangbang" = "rhc";
   @state() private _climateControlActive = true;
   @state() private _presenceEnabled = false;
   @state() private _touEnabled = false;
@@ -730,7 +730,7 @@ export class ThermalAccountantPanel extends LitElement {
         hidden_rooms: string[];
         room_order: string[];
         group_by_floor: boolean;
-        control_mode: "mpc" | "bangbang";
+        control_mode: "rhc" | "bangbang";
         climate_control_active: boolean;
         presence_enabled: boolean;
         tou_enabled?: boolean;
@@ -769,7 +769,7 @@ export class ThermalAccountantPanel extends LitElement {
         this._groupByFloor = result.group_by_floor ?? false;
       }
       this._outdoorTemp = result.outdoor_temp ?? null;
-      this._controlMode = result.control_mode ?? "mpc";
+      this._controlMode = result.control_mode ?? "rhc";
       this._climateControlActive = result.climate_control_active ?? true;
       this._presenceEnabled = result.presence_enabled ?? false;
       this._touEnabled = result.tou_enabled ?? false;

@@ -47,7 +47,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     tou_enabled: true
     tou_period_entity: sensor.tariff_period
     tou_rate_entity: sensor.tariff_price

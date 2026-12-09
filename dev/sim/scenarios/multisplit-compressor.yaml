@@ -38,7 +38,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - {id: outdoor, name: Outdoor unit, members: [climate.lr_split, climate.br_split, climate.office_split], min_run_minutes: 15, min_off_minutes: 5}
   rooms:

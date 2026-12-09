@@ -9,9 +9,9 @@ import pytest
 from homeassistant.const import UnitOfTemperature
 
 from custom_components.thermalaccountant.const import TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_HEATING,
-    MPCController,
+    RHCController,
     _last_commands,
 )
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
@@ -34,7 +34,7 @@ def _state(max_temp, *, min_temp=1.0, step=1.0, modes=("heat", "fan_only", "off"
 
 
 def _controller(hass, room):
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),

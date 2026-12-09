@@ -11,8 +11,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.thermalaccountant.control.mpc_controller import (
-    MPCController,
+from custom_components.thermalaccountant.control.rhc_controller import (
+    RHCController,
     ac_heating_excluded,
     check_acs_can_heat,
     get_can_heat_cool,
@@ -43,7 +43,7 @@ def _hass(ac_state="off"):
 
 
 def _ctrl(hass, room, *, external=True):
-    return MPCController(
+    return RHCController(
         hass,
         room,
         model_manager=RoomModelManager(),

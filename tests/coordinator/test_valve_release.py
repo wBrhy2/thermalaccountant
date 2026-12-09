@@ -254,7 +254,7 @@ async def test_held_valve_trv_shows_the_opening_it_is_held_at(hass, mock_config_
     """Min-run hold pins the valve at the minimum opening; the card must not show the last run (#452/#413)."""
     from custom_components.thermalaccountant.const import MIN_POWER_FRACTION, MODE_HEATING
     from custom_components.thermalaccountant.control import direct_valve
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
     area = "living_room_abc12345"
     group = {"id": "boiler", "name": "Boiler", "members": ["climate.living_room"], "min_run_minutes": 15}
@@ -272,7 +272,7 @@ async def test_held_valve_trv_shows_the_opening_it_is_held_at(hass, mock_config_
         hass.states.get = MagicMock(side_effect=lambda eid: trv if eid == "climate.living_room" else base(eid))
 
     wire("off", "18.0", temperature=5.0)
-    with patch.object(MPCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.8))):
+    with patch.object(RHCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.8))):
         data = await coordinator._async_update_data()
     assert data["rooms"][area]["heating_power"] == 80
 
@@ -290,7 +290,7 @@ async def test_mixed_hold_shows_the_ac_boost_not_the_valve_minimum(hass, mock_co
     """A held AC keeps its boost next to a held valve: the room shows the last run, not 15 % (#452/#413)."""
     from custom_components.thermalaccountant.const import MIN_POWER_FRACTION, MODE_HEATING
     from custom_components.thermalaccountant.control import direct_valve
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
     AREA = "living_room_abc12345"
     AC = "climate.living_room_ac"
@@ -330,7 +330,7 @@ async def test_mixed_hold_shows_the_ac_boost_not_the_valve_minimum(hass, mock_co
         hass.states.get = MagicMock(side_effect=lambda eid: devs.get(eid) or base(eid))
 
     wire("off", "18.0", temperature=5.0)
-    with patch.object(MPCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.8))):
+    with patch.object(RHCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.8))):
         await coordinator._async_update_data()
 
     wire("heat", "21.3", action="heating", temperature=25.0)
@@ -346,12 +346,12 @@ async def test_a_held_valve_stays_held_over_cycles(hass, mock_config_entry):
     """The closing mode in the valve config must not make every cycle see an orphan (#482)."""
     from custom_components.thermalaccountant.const import MODE_HEATING
     from custom_components.thermalaccountant.control import direct_valve
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
     _setup(hass, VALVE_ROOM, {})
     coordinator = _create_coordinator(hass, mock_config_entry)
 
-    with patch.object(MPCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.4))):
+    with patch.object(RHCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.4))):
         for _ in range(3):
             await coordinator._async_update_data()
 
@@ -374,12 +374,12 @@ async def test_disabled_climate_control_releases_an_idle_opening_valve_closed(ha
 async def test_a_mode_change_while_heating_reaches_the_valve_next_cycle(hass, mock_config_entry):
     from custom_components.thermalaccountant.const import MODE_HEATING
     from custom_components.thermalaccountant.control import direct_valve
-    from custom_components.thermalaccountant.control.mpc_controller import MPCController
+    from custom_components.thermalaccountant.control.rhc_controller import RHCController
 
     _setup(hass, VALVE_ROOM, {})
     coordinator = _create_coordinator(hass, mock_config_entry)
     store = hass.data["thermalaccountant"]["store"]
-    with patch.object(MPCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.4))):
+    with patch.object(RHCController, "async_evaluate", AsyncMock(return_value=(MODE_HEATING, 0.4))):
         await coordinator._async_update_data()
         assert direct_valve.held_opening("climate.living_room") == 0.4  # degrees already at 40/60
 

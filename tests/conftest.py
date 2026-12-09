@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from custom_components.thermalaccountant.control.mpc_controller import clear_command_cache
+from custom_components.thermalaccountant.control.rhc_controller import clear_command_cache
 from custom_components.thermalaccountant.store import ThermalAccountantStore
 
 

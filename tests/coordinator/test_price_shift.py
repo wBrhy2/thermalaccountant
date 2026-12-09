@@ -158,16 +158,16 @@ def test_band_in_force_takes_the_price_shift_off_again():
 async def test_controller_never_gets_the_legacy_resolver_under_tou(hass, mock_config_entry, monkeypatch, shift):
     """With TOU on the store layer is the only target mover: the controller must
     not receive the legacy price-shift resolver at any shift value."""
-    from custom_components.thermalaccountant.control import mpc_controller
+    from custom_components.thermalaccountant.control import rhc_controller
 
     seen: list = []
-    real_init = mpc_controller.MPCController.__init__
+    real_init = rhc_controller.RHCController.__init__
 
     def spy(self, *args, **kwargs):
         seen.append(kwargs.get("schedule_target_resolver"))
         real_init(self, *args, **kwargs)
 
-    monkeypatch.setattr(mpc_controller.MPCController, "__init__", spy)
+    monkeypatch.setattr(rhc_controller.RHCController, "__init__", spy)
     await _cycle(hass, mock_config_entry, {**SAMPLE_ROOM, "price_shift": shift}, ("on", None))
     assert seen
     assert seen[0] is None

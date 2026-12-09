@@ -21,7 +21,7 @@ house:
       windows: [{orientation: S, area_m2: 6, g_value: 0.6}]
       covers: [{entity_id: cover.living_room_blind, profile: venetian_blind}]
       # A small unit that cannot hold the room alone on a sunny afternoon, so both the solar
-      # load and the MPC plan (cooling included) ask for shade. covers-shade-before-cooling
+      # load and the RHC plan (cooling included) ask for shade. covers-shade-before-cooling
       # has the 3.5 kW unit that holds the room on its own.
       devices: [{entity_id: climate.lr_ac, profile: generic_split_ac, cool_capacity_w: 1500}]
       sensors:
@@ -33,7 +33,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
   rooms:
     living_room:
       devices: [{entity_id: climate.lr_ac, type: ac}]

@@ -14,7 +14,7 @@ from custom_components.thermalaccountant.const import (
     MODE_IDLE,
     TargetTemps,
 )
-from custom_components.thermalaccountant.control.mpc_controller import MPCController
+from custom_components.thermalaccountant.control.rhc_controller import RHCController
 from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
 
 from .conftest import build_hass, make_room
@@ -35,7 +35,7 @@ def _state(state, temperature=None):
 
 
 def _ctrl(hass):
-    return MPCController(
+    return RHCController(
         hass,
         make_room(thermostats=[], acs=[AC]),
         model_manager=RoomModelManager(),
@@ -126,7 +126,7 @@ async def test_cached_command_is_reasserted_once_after_the_ttl():
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state("unknown"))
     ctrl = _ctrl(hass)
-    module = "custom_components.thermalaccountant.control.mpc_controller._now"
+    module = "custom_components.thermalaccountant.control.rhc_controller._now"
     clock = {"t": 1000.0}
 
     with patch(module, side_effect=lambda: clock["t"]):
@@ -162,7 +162,7 @@ async def test_off_is_sent_once_for_a_device_without_state_however_long_it_idles
     clock = {"t": 1000.0}
     sent = []
 
-    with patch("custom_components.thermalaccountant.control.mpc_controller._now", side_effect=lambda: clock["t"]):
+    with patch("custom_components.thermalaccountant.control.rhc_controller._now", side_effect=lambda: clock["t"]):
         for _ in range(8 * 120):
             sent += await _tick(hass, ctrl, MODE_IDLE)
             clock["t"] += 30
@@ -179,7 +179,7 @@ async def test_valid_state_devices_ignore_the_ttl():
     ctrl = _ctrl(hass)
     clock = {"t": 1000.0}
 
-    with patch("custom_components.thermalaccountant.control.mpc_controller._now", side_effect=lambda: clock["t"]):
+    with patch("custom_components.thermalaccountant.control.rhc_controller._now", side_effect=lambda: clock["t"]):
         first = await _tick(hass, ctrl)
         clock["t"] += 10 * COMMAND_CACHE_REASSERT_SECONDS
         later = await _tick(hass, ctrl)
@@ -198,7 +198,7 @@ async def _drifting_room_sends(state, *, fahrenheit, direct=False):
         room["devices"][0]["setpoint_mode"] = "direct"
     sent = []
     for i in range(60):
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass, room, model_manager=RoomModelManager(), outdoor_temp=5.0, settings={}, has_external_sensor=True
         )
         hass.services.async_call.reset_mock()
@@ -253,7 +253,7 @@ async def test_direct_target_is_not_quantized():
     hass.states.get = MagicMock(return_value=_state("unknown"))
     room = make_room(thermostats=[], acs=[AC])
     room["devices"][0]["setpoint_mode"] = "direct"
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass, room, model_manager=RoomModelManager(), outdoor_temp=5.0, settings={}, has_external_sensor=True
     )
 
@@ -276,7 +276,7 @@ async def test_managed_mode_target_is_not_quantized():
     """Managed Mode sends the plain room target; it does not drift, so it is not rounded."""
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state("unknown"))
-    ctrl = MPCController(
+    ctrl = RHCController(
         hass,
         make_room(thermostats=[], acs=[AC]),
         model_manager=RoomModelManager(),

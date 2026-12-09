@@ -1,4 +1,4 @@
-"""MPC must not toggle a fast system heat/idle every cycle around the target.
+"""RHC must not toggle a fast system heat/idle every cycle around the target.
 
 Seen in the simulation with split ACs: the air node heats within a minute and
 relaxes into the walls right after a stop, so the optimizer (no memory, no
@@ -13,13 +13,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.thermalaccountant.const import MIN_POWER_FRACTION, TargetTemps
-from custom_components.thermalaccountant.control.mpc_controller import (
+from custom_components.thermalaccountant.control.rhc_controller import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
-    MPCController,
+    RHCController,
 )
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer, MPCPlan
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer, RHCPlan
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 
 from .conftest import build_hass, make_room
@@ -28,9 +28,9 @@ HEAT_ROOM = {"climate_mode": "heat_only"}
 COOL_ROOM = {"acs": ["climate.ac1"], "thermostats": [], "climate_mode": "cool_only"}
 
 
-def _controller(room_overrides=None, **kwargs) -> MPCController:
+def _controller(room_overrides=None, **kwargs) -> RHCController:
     room = make_room(**(room_overrides or HEAT_ROOM))
-    return MPCController(
+    return RHCController(
         build_hass(),
         room,
         model_manager=RoomModelManager(),
@@ -42,14 +42,14 @@ def _controller(room_overrides=None, **kwargs) -> MPCController:
 
 
 def _fake_plan(monkeypatch, action: str, pf: float = 0.6, lookahead_blocks: int = 6) -> None:
-    plan = MPCPlan(
+    plan = RHCPlan(
         actions=[action] * 24,
         temperatures=[21.0] * 25,
         power_fractions=[pf if action != MODE_IDLE else 0.0] * 24,
         lookahead_blocks=lookahead_blocks,
     )
     monkeypatch.setattr(
-        "custom_components.thermalaccountant.control.mpc_controller.MPCOptimizer.optimize",
+        "custom_components.thermalaccountant.control.rhc_controller.RHCOptimizer.optimize",
         lambda *a, **kw: plan,
     )
 
@@ -73,7 +73,7 @@ def _within_min_run(mode: str) -> dict:
 )
 def test_heating_starts_only_past_the_hysteresis(monkeypatch, temp, expected):
     _fake_plan(monkeypatch, MODE_HEATING)
-    mode, _ = _controller()._evaluate_mpc(temp, TargetTemps(heat=21.0, cool=24.0))
+    mode, _ = _controller()._evaluate_rhc(temp, TargetTemps(heat=21.0, cool=24.0))
     assert mode == expected
 
 
@@ -84,14 +84,14 @@ def test_ac_heated_room_uses_the_bang_bang_hysteresis(monkeypatch, temp, expecte
     _fake_plan(monkeypatch, MODE_HEATING)
     ctrl = _controller({"climate_mode": "heat_only", "acs": ["climate.ac1"], "thermostats": []})
     ctrl._get_can_heat_cool = lambda: (True, False)
-    mode, _ = ctrl._evaluate_mpc(temp, TargetTemps(heat=21.0, cool=24.0))
+    mode, _ = ctrl._evaluate_rhc(temp, TargetTemps(heat=21.0, cool=24.0))
     assert mode == expected
 
 
 def test_running_heat_is_not_stopped_by_the_start_hysteresis(monkeypatch):
     _fake_plan(monkeypatch, MODE_HEATING, pf=0.6)
     ctrl = _controller(previous_mode=MODE_HEATING, mode_on_since=time.time() - 3600)
-    assert ctrl._evaluate_mpc(20.9, TargetTemps(heat=21.0, cool=24.0)) == (MODE_HEATING, 0.6)
+    assert ctrl._evaluate_rhc(20.9, TargetTemps(heat=21.0, cool=24.0)) == (MODE_HEATING, 0.6)
 
 
 def test_preheat_for_a_rising_target_may_start_early(monkeypatch):
@@ -101,7 +101,7 @@ def test_preheat_for_a_rising_target_may_start_early(monkeypatch):
     ctrl = _controller(
         target_resolver=lambda ts: TargetTemps(heat=21.0 if ts >= rise_at else 18.0, cool=24.0),
     )
-    mode, pf = ctrl._evaluate_mpc(20.5, TargetTemps(heat=18.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(20.5, TargetTemps(heat=18.0, cool=24.0))
     assert (mode, pf) == (MODE_HEATING, 1.0)
 
 
@@ -118,7 +118,7 @@ def test_preheat_for_a_rising_target_may_start_early(monkeypatch):
 def test_cooling_starts_only_past_the_hysteresis(monkeypatch, temp, expected):
     """Cooling starts one sensor step past the target; a wider band let the sun push the room over it."""
     _fake_plan(monkeypatch, MODE_COOLING)
-    mode, _ = _controller(COOL_ROOM, outdoor_temp=30.0)._evaluate_mpc(temp, TargetTemps(heat=None, cool=24.0))
+    mode, _ = _controller(COOL_ROOM, outdoor_temp=30.0)._evaluate_rhc(temp, TargetTemps(heat=None, cool=24.0))
     assert mode == expected
 
 
@@ -130,7 +130,7 @@ def test_precool_for_a_falling_target_may_start_early(monkeypatch):
         outdoor_temp=30.0,
         target_resolver=lambda ts: TargetTemps(heat=None, cool=24.0 if ts >= drop_at else 27.0),
     )
-    assert ctrl._evaluate_mpc(25.0, TargetTemps(heat=None, cool=27.0)) == (MODE_COOLING, 1.0)
+    assert ctrl._evaluate_rhc(25.0, TargetTemps(heat=None, cool=27.0)) == (MODE_COOLING, 1.0)
 
 
 # --- stopping -------------------------------------------------------------------
@@ -139,7 +139,7 @@ def test_precool_for_a_falling_target_may_start_early(monkeypatch):
 def test_heating_run_survives_an_idle_plan_until_min_run_is_over(monkeypatch):
     _fake_plan(monkeypatch, MODE_IDLE)
     ctrl = _controller(**_within_min_run(MODE_HEATING))
-    mode, pf = ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=24.0))
     assert mode == MODE_HEATING
     assert MIN_POWER_FRACTION <= pf < 1.0
 
@@ -148,39 +148,39 @@ def test_gentle_power_follows_the_closed_form_below_target(monkeypatch):
     """Below the target the kept run uses the proportional power, not just the floor."""
     _fake_plan(monkeypatch, MODE_IDLE)
     ctrl = _controller(**_within_min_run(MODE_HEATING))
-    _, pf = ctrl._evaluate_mpc(19.0, TargetTemps(heat=21.0, cool=24.0))
+    _, pf = ctrl._evaluate_rhc(19.0, TargetTemps(heat=21.0, cool=24.0))
     assert pf > MIN_POWER_FRACTION
 
 
 def test_heating_run_ends_after_min_run(monkeypatch):
     _fake_plan(monkeypatch, MODE_IDLE)
     ctrl = _controller(previous_mode=MODE_HEATING, mode_on_since=time.time() - 3600)
-    assert ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
 
 
 def test_heating_run_ends_when_heating_is_no_longer_allowed(monkeypatch):
     """Outdoor gate (heating_max 22) closed: the min run does not force heat."""
     _fake_plan(monkeypatch, MODE_IDLE)
     ctrl = _controller(outdoor_temp=25.0, **_within_min_run(MODE_HEATING))
-    assert ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
 
 
 def test_hard_ceiling_still_ends_a_fast_run_inside_min_run(monkeypatch):
     _fake_plan(monkeypatch, MODE_HEATING, pf=1.0)
     ctrl = _controller(**_within_min_run(MODE_HEATING))
-    assert ctrl._evaluate_mpc(22.1, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(22.1, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
 
 
 def test_idle_plan_past_the_ceiling_is_not_reenabled(monkeypatch):
     _fake_plan(monkeypatch, MODE_IDLE)
     ctrl = _controller(**_within_min_run(MODE_HEATING))
-    assert ctrl._evaluate_mpc(22.1, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(22.1, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
 
 
 def test_cooling_run_survives_an_idle_plan_until_min_run_is_over(monkeypatch):
     _fake_plan(monkeypatch, MODE_IDLE)
     ctrl = _controller(COOL_ROOM, outdoor_temp=30.0, **_within_min_run(MODE_COOLING))
-    mode, pf = ctrl._evaluate_mpc(24.0, TargetTemps(heat=None, cool=24.0))
+    mode, pf = ctrl._evaluate_rhc(24.0, TargetTemps(heat=None, cool=24.0))
     assert mode == MODE_COOLING
     assert MIN_POWER_FRACTION <= pf < 1.0
 
@@ -191,7 +191,7 @@ def test_cooling_run_survives_an_idle_plan_until_min_run_is_over(monkeypatch):
 def test_slow_system_skips_the_hysteresis(monkeypatch):
     _fake_plan(monkeypatch, MODE_HEATING, pf=0.8, lookahead_blocks=24)
     ctrl = _controller({**HEAT_ROOM, "heating_system_type": "underfloor"}, heating_system_type="underfloor")
-    assert ctrl._evaluate_mpc(20.9, TargetTemps(heat=21.0, cool=24.0)) == (MODE_HEATING, 0.8)
+    assert ctrl._evaluate_rhc(20.9, TargetTemps(heat=21.0, cool=24.0)) == (MODE_HEATING, 0.8)
 
 
 # --- optimizer: candidates are judged at the power they would get ------------------
@@ -201,7 +201,7 @@ def test_strong_device_below_target_is_not_left_idle():
     """Large learned Q (AC heating the air node): full-power look-ahead overshot the
     cool side of the band, so idle won and the room sat ~0.7 K below target."""
     model = RCModel(C=1.0, U=0.01, Q_heat=32.0, Q_cool=4.0)
-    opt = MPCOptimizer(model=model, can_heat=True, can_cool=False, w_comfort=7.0, w_energy=3.0, min_run_blocks=2)
+    opt = RHCOptimizer(model=model, can_heat=True, can_cool=False, w_comfort=7.0, w_energy=3.0, min_run_blocks=2)
     n = 24
     plan = opt.optimize(
         T_room=20.4,
@@ -216,7 +216,7 @@ def test_strong_device_below_target_is_not_left_idle():
 
 def test_hypothesis_power_fraction():
     model = RCModel(C=1.0, U=0.05, Q_heat=10.0, Q_cool=10.0)
-    opt = MPCOptimizer(model=model, can_heat=True, can_cool=True)
+    opt = RHCOptimizer(model=model, can_heat=True, can_cool=True)
     kw = {"q_solar": 0.0, "q_residual": 0.0, "q_occupancy": 0.0}
     below = opt._hypothesis_power_fraction(MODE_HEATING, 20.8, 5.0, 21.0, 5.0, **kw)
     assert 0.0 < below < 1.0
@@ -235,13 +235,13 @@ def test_hybrid_ufh_and_ac_room_keeps_ufh_preheat(monkeypatch):
         heating_system_type="underfloor",
     )
     assert ctrl._predict_idle_drift(21.0, 30.0) < 20.8
-    assert ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=24.0)) == (MODE_HEATING, 0.8)
+    assert ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=24.0)) == (MODE_HEATING, 0.8)
 
 
 def test_radiator_counts_as_fast(monkeypatch):
     _fake_plan(monkeypatch, MODE_HEATING)
     ctrl = _controller({**HEAT_ROOM, "heating_system_type": "radiator"}, heating_system_type="radiator")
-    assert ctrl._evaluate_mpc(20.9, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(20.9, TargetTemps(heat=21.0, cool=24.0)) == (MODE_IDLE, 0.0)
 
 
 def _ac_state(modes):
@@ -260,7 +260,7 @@ def test_trv_room_with_a_heating_ac_uses_the_bang_bang_hysteresis(monkeypatch, a
     _fake_plan(monkeypatch, MODE_HEATING)
     ctrl = _controller({"climate_mode": "auto", "acs": ["climate.ac1"]})
     ctrl.hass.states.get = MagicMock(return_value=_ac_state(ac_modes))
-    mode, _ = ctrl._evaluate_mpc(20.8, TargetTemps(heat=21.0, cool=24.0))
+    mode, _ = ctrl._evaluate_rhc(20.8, TargetTemps(heat=21.0, cool=24.0))
     assert mode == expected
 
 
@@ -277,17 +277,17 @@ def test_cooling_min_run_is_the_ac_one_in_a_ufh_room():
 def test_optimizer_gets_the_ac_min_run_for_cooling(monkeypatch):
     """UFH + AC room: the optimizer plans cooling runs with the AC profile like the guard does."""
     seen: dict = {}
-    real_init = MPCOptimizer.__init__
+    real_init = RHCOptimizer.__init__
 
     def spy(self, *args, **kwargs):
         seen.update(kwargs)
         real_init(self, *args, **kwargs)
 
-    monkeypatch.setattr(MPCOptimizer, "__init__", spy)
+    monkeypatch.setattr(RHCOptimizer, "__init__", spy)
     _fake_plan(monkeypatch, MODE_IDLE)
     room = {"climate_mode": "auto", "acs": ["climate.ac1"], "heating_system_type": "underfloor"}
     ctrl = _controller(room, outdoor_temp=30.0, heating_system_type="underfloor")
-    ctrl._evaluate_mpc(25.0, TargetTemps(heat=21.0, cool=24.0))
+    ctrl._evaluate_rhc(25.0, TargetTemps(heat=21.0, cool=24.0))
     assert seen["min_run_blocks"] == 6
     assert seen["cool_min_run_blocks"] == 2
 
@@ -302,7 +302,7 @@ ORCH_UFH_ROOM = {
 }
 
 
-def _orchestrated(outdoor_temp: float, **kwargs) -> MPCController:
+def _orchestrated(outdoor_temp: float, **kwargs) -> RHCController:
     ctrl = _controller(ORCH_UFH_ROOM, outdoor_temp=outdoor_temp, heating_system_type="underfloor", **kwargs)
     ac = MagicMock()
     ac.state = "off"
@@ -318,9 +318,9 @@ def test_ac_heating_alone_gets_the_ac_start_hysteresis(monkeypatch):
     """Mild weather, small gap: the orchestrator routes to the AC, so the AC's start
     hysteresis applies, not the UFH 'start whenever the optimizer says so'."""
     _fake_plan(monkeypatch, MODE_HEATING, lookahead_blocks=24)
-    assert _orchestrated(10.0)._evaluate_mpc(20.9, TargetTemps(heat=21.0, cool=None)) == (MODE_IDLE, 0.0)
+    assert _orchestrated(10.0)._evaluate_rhc(20.9, TargetTemps(heat=21.0, cool=None)) == (MODE_IDLE, 0.0)
     # cold outside: the boiler/UFH side heats, UFH rules stay
-    assert _orchestrated(0.0)._evaluate_mpc(20.9, TargetTemps(heat=21.0, cool=None))[0] == MODE_HEATING
+    assert _orchestrated(0.0)._evaluate_rhc(20.9, TargetTemps(heat=21.0, cool=None))[0] == MODE_HEATING
 
 
 def test_ac_heating_alone_uses_the_ac_min_run():
@@ -338,10 +338,10 @@ def test_ac_heating_alone_does_not_preheat_on_drift(monkeypatch):
     _fake_plan(monkeypatch, MODE_HEATING, pf=0.8, lookahead_blocks=24)
     ctrl = _orchestrated(10.0, previous_heat_sources="secondary")
     monkeypatch.setattr(ctrl, "_predict_idle_drift", lambda *_: 20.0)
-    assert ctrl._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_IDLE, 0.0)
+    assert ctrl._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_IDLE, 0.0)
     ufh = _orchestrated(0.0)
     monkeypatch.setattr(ufh, "_predict_idle_drift", lambda *_: 20.0)
-    assert ufh._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_HEATING, 0.8)
+    assert ufh._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_HEATING, 0.8)
 
 
 def test_a_run_from_idle_at_the_target_follows_the_source_that_would_heat(monkeypatch):
@@ -351,10 +351,10 @@ def test_a_run_from_idle_at_the_target_follows_the_source_that_would_heat(monkey
     _fake_plan(monkeypatch, MODE_HEATING, pf=0.8, lookahead_blocks=24)
     mild = _orchestrated(10.0, previous_heat_sources="none")
     monkeypatch.setattr(mild, "_predict_idle_drift", lambda *_: 20.0)
-    assert mild._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_IDLE, 0.0)
+    assert mild._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_IDLE, 0.0)
     cold = _orchestrated(0.0, previous_heat_sources="none")
     monkeypatch.setattr(cold, "_predict_idle_drift", lambda *_: 20.0)
-    assert cold._evaluate_mpc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_HEATING, 0.8)
+    assert cold._evaluate_rhc(21.0, TargetTemps(heat=21.0, cool=None)) == (MODE_HEATING, 0.8)
 
 
 def test_ac_heating_alone_in_the_bang_bang_fallback():
@@ -372,14 +372,14 @@ def _preheat_only_on_floor_rules(monkeypatch) -> list[str]:
     def optimize(self, *args, **kwargs):
         systems.append(self.heating_system_type)
         action = MODE_HEATING if self.heating_system_type == "underfloor" else MODE_IDLE
-        return MPCPlan(
+        return RHCPlan(
             actions=[action] * 24,
             temperatures=[19.5] * 25,
             power_fractions=[1.0 if action == MODE_HEATING else 0.0] * 24,
             lookahead_blocks=24,
         )
 
-    monkeypatch.setattr(MPCOptimizer, "optimize", optimize)
+    monkeypatch.setattr(RHCOptimizer, "optimize", optimize)
     return systems
 
 
@@ -404,7 +404,7 @@ def test_preheat_follows_the_rules_of_the_sources_that_run_it(monkeypatch, outdo
     cycle (heat/off every 30 s)."""
     systems = _preheat_only_on_floor_rules(monkeypatch)
     ctrl = _orchestrated(outdoor, target_resolver=_eco_then_comfort())
-    assert ctrl._evaluate_mpc(19.5, TargetTemps(heat=18.0, cool=None))[0] == expected_mode
+    assert ctrl._evaluate_rhc(19.5, TargetTemps(heat=18.0, cool=None))[0] == expected_mode
     assert systems == expected_systems
     assert ctrl._run_system == expected_systems[-1]
 
@@ -416,13 +416,13 @@ def test_a_large_gap_to_the_lead_brings_back_the_floor_rules(monkeypatch):
 
     def optimize(self, *args, **kwargs):
         systems.append(self.heating_system_type)
-        return MPCPlan(
+        return RHCPlan(
             actions=[MODE_HEATING] * 24, temperatures=[17.0] * 25, power_fractions=[1.0] * 24, lookahead_blocks=24
         )
 
-    monkeypatch.setattr(MPCOptimizer, "optimize", optimize)
+    monkeypatch.setattr(RHCOptimizer, "optimize", optimize)
     ctrl = _orchestrated(10.0, target_resolver=_eco_then_comfort())
-    assert ctrl._evaluate_mpc(16.9, TargetTemps(heat=18.0, cool=None))[0] == MODE_HEATING
+    assert ctrl._evaluate_rhc(16.9, TargetTemps(heat=18.0, cool=None))[0] == MODE_HEATING
     assert systems == ["", "underfloor"]
     assert ctrl._run_system == "underfloor"
 
@@ -454,8 +454,8 @@ async def test_bangbang_min_run_continues_up_to_the_ceiling(temp, expected):
 )
 @pytest.mark.asyncio
 async def test_bangbang_cooling_min_run_continues_up_to_the_ceiling(temp, expected):
-    # Pins the bang-bang ceiling: prior-MPC stand-in control would plan this on the model.
-    ctrl = _controller({**COOL_ROOM, "prior_mpc_enabled": False}, outdoor_temp=30.0, **_within_min_run(MODE_COOLING))
+    # Pins the bang-bang ceiling: prior-RHC stand-in control would plan this on the model.
+    ctrl = _controller({**COOL_ROOM, "prior_rhc_enabled": False}, outdoor_temp=30.0, **_within_min_run(MODE_COOLING))
     assert await ctrl.async_evaluate(temp, TargetTemps(heat=None, cool=24.0)) == expected
 
 
@@ -463,7 +463,7 @@ async def test_bangbang_cooling_min_run_continues_up_to_the_ceiling(temp, expect
 async def test_simple_mode_keeps_the_plain_min_run():
     """control_mode bangbang (Simple): plain on/off, the capped min run cycled IR ACs 3x as often."""
     room = make_room(climate_mode="heat_only")
-    ctrl = MPCController(
+    ctrl = RHCController(
         build_hass(),
         room,
         model_manager=RoomModelManager(),
@@ -501,18 +501,18 @@ async def test_slow_heating_room_keeps_the_plain_min_run_while_learning():
 @pytest.mark.parametrize(("ac_modes", "expected"), [(["off", "heat", "cool"], True), (["off", "cool"], False)])
 def test_optimizer_knows_when_a_heating_ac_shares_the_model(monkeypatch, ac_modes, expected):
     seen: dict = {}
-    real_init = MPCOptimizer.__init__
+    real_init = RHCOptimizer.__init__
 
     def spy(self, *args, **kwargs):
         seen.update(kwargs)
         real_init(self, *args, **kwargs)
 
-    monkeypatch.setattr(MPCOptimizer, "__init__", spy)
+    monkeypatch.setattr(RHCOptimizer, "__init__", spy)
     _fake_plan(monkeypatch, MODE_IDLE)
     room = {"climate_mode": "auto", "acs": ["climate.ac1"], "heating_system_type": "underfloor"}
     ctrl = _controller(room, heating_system_type="underfloor")
     ctrl.hass.states.get = MagicMock(return_value=_ac_state(ac_modes))
-    ctrl._evaluate_mpc(20.0, TargetTemps(heat=21.0, cool=None))
+    ctrl._evaluate_rhc(20.0, TargetTemps(heat=21.0, cool=None))
     assert seen["fast_heater_shares_model"] is expected
 
 

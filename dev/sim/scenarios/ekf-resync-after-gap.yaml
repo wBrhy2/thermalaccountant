@@ -7,7 +7,7 @@ description: >
   which made pre-heating start hours early (#478). The model must come out of the gap
   as it went in.
 refs: [478]
-tags: [trv, mpc, model]
+tags: [trv, rhc, model]
 start: 2026-01-12T00:00
 duration: 5d04h30m
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -34,7 +34,7 @@ thermalaccountant:
   settings:
     outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
-    control_mode: mpc
+    control_mode: rhc
     compressor_groups:
       - {id: boiler, name: Boiler, members: [climate.bedroom_trv], master_entity: climate.heating_boiler, min_run_minutes: 5, min_off_minutes: 5}
   rooms:

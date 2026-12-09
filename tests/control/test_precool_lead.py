@@ -6,9 +6,9 @@ import types
 from unittest.mock import MagicMock
 
 from custom_components.thermalaccountant.const import MODE_COOLING, MODE_HEATING, MODE_IDLE, TargetTemps
-from custom_components.thermalaccountant.control import mpc_controller as mc
-from custom_components.thermalaccountant.control.mpc_controller import MPCController
-from custom_components.thermalaccountant.control.mpc_optimizer import MPCOptimizer
+from custom_components.thermalaccountant.control import rhc_controller as mc
+from custom_components.thermalaccountant.control.rhc_controller import RHCController
+from custom_components.thermalaccountant.control.rhc_optimizer import RHCOptimizer
 from custom_components.thermalaccountant.control.thermal_model import RCModel, RoomModelManager
 from tests.control.conftest import build_hass, make_room
 
@@ -34,7 +34,7 @@ def _closed_loop(monkeypatch, steps=36):
     prev, on_since, T = MODE_IDLE, None, 26.5
     log = []
     for _ in range(steps):
-        ctrl = MPCController(
+        ctrl = RHCController(
             hass,
             room,
             model_manager=mgr,
@@ -46,7 +46,7 @@ def _closed_loop(monkeypatch, steps=36):
             target_resolver=resolver,
         )
         monkeypatch.setattr(ctrl, "_build_solar_series", lambda n: [0.0] * n)
-        mode, pf = ctrl._evaluate_mpc(T, resolver(clock["now"]))
+        mode, pf = ctrl._evaluate_rhc(T, resolver(clock["now"]))
         Q = pf * WEAK_AC.Q_heat if mode == MODE_HEATING else -(pf * WEAK_AC.Q_cool) if mode == MODE_COOLING else 0.0
         T = WEAK_AC.predict(T, 32.0, Q, 5.0)
         log.append((mode, round(pf, 2), round(T, 2)))
@@ -71,7 +71,7 @@ def test_precool_reaches_the_comfort_target(monkeypatch):
 
 def test_hypothesis_and_applied_power_agree():
     """The greedy step judges COOLING at full power, optimize() then applies 0.15."""
-    opt = MPCOptimizer(WEAK_AC, can_heat=False, can_cool=True)
+    opt = RHCOptimizer(WEAK_AC, can_heat=False, can_cool=True)
     n = 48
     cool = [27.0] * 3 + [24.0] * (n - 3)
     plan = opt.optimize(

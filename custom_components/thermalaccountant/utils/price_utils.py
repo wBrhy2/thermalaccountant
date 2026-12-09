@@ -5,7 +5,7 @@ switch that is on while energy is cheap) and turns it into a level per hour: che
 expensive. Rooms that opted in shift their schedule targets by a small amount: charge the
 house while it is cheap and an expensive stretch is coming, coast while it is expensive. All
 of it is relative, so the unit (EUR/MWh, ct/kWh, p/kWh) does not matter and negative prices
-work. The shift is a pure function used by the coordinator, the MPC horizon and the analytics
+work. The shift is a pure function used by the coordinator, the RHC horizon and the analytics
 forecast alike.
 """
 
