@@ -43,22 +43,22 @@ demo:
 
 # Tariff sources for Settings -> Time-of-Use control:
 input_number:
-  strompreis:
-    name: Strompreis
+  power_price:
+    name: Electricity price
     min: 0.0
     max: 0.4
     step: 0.001
     initial: 0.22
 
 input_select:
-  tarifperiode:
-    name: Tarifperiode
+  tariff_period:
+    name: Tariff period
     options: ["On-Peak", "Mid-Peak", "Off-Peak", "Ultra-Low Overnight"]
     initial: "On-Peak"
 
 input_datetime:
-  naechster_wechsel:
-    name: Naechster Tarifwechsel
+  next_change:
+    name: Next tariff change
     has_date: true
     has_time: true
 YAML
@@ -108,8 +108,8 @@ case "$cmd" in
   2. The ThermalAccountant sidebar panel appears; add rooms bound to the demo
      climate/sensor entities in configuration.yaml.
   3. Settings -> Time-of-Use control: enable, then bind
-       cost sensor    input_number.strompreis   (thresholds 0.20/0.12/0.06)
-       period sensor  input_select.tarifperiode
+       cost sensor    input_number.power_price   (thresholds 0.20/0.12/0.06)
+       period sensor  input_select.tariff_period
      — the demo calendar.* entities cover the calendar source too.
   4. Per-room: Time-of-Use mode (setback / setback + boost), coast rules.
 

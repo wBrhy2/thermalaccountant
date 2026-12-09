@@ -227,7 +227,7 @@ export class RsAnalyticsChart extends LitElement {
             ? html`<div class="chart-info-panel">
                 ${this._renderMarkdown(
                   localize("analytics.chart_info_body", l, {
-                    tolerance: `${formatNumber(toDisplayDelta(0.5, this.hass), this.hass, 1)} ${tempUnit(this.hass)}`,
+                    tolerance: `${formatNumber(toDisplayDelta(0.5, this.hass), 1)} ${tempUnit(this.hass)}`,
                   }),
                 )}
               </div>`

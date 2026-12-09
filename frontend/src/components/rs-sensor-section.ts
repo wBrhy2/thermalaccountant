@@ -557,14 +557,13 @@ export class RsSensorSection extends LitElement {
     if (raw == null || raw === "" || !Number.isFinite(num)) {
       return st ? localize("detail.devices.unavailable", this.hass.language) : "";
     }
-    return `${formatNumber(num, this.hass, 1)}\u00a0${tempUnit(this.hass)}`;
+    return `${formatNumber(num, 1)}\u00a0${tempUnit(this.hass)}`;
   }
 
   private _humidityValue(entityId: string): string {
     const st = this.hass.states[entityId];
     const num = Number(st?.state);
-    if (st?.state != null && st.state !== "" && Number.isFinite(num))
-      return formatPercent(num, this.hass);
+    if (st?.state != null && st.state !== "" && Number.isFinite(num)) return formatPercent(num);
     return st ? localize("detail.devices.unavailable", this.hass.language) : "";
   }
 
@@ -576,9 +575,7 @@ export class RsSensorSection extends LitElement {
       return st ? localize("detail.devices.unavailable", this.hass.language) : "";
     }
     const unit = st.attributes?.unit_of_measurement as string | undefined;
-    return [formatNumber(num, this.hass, 0, Math.abs(num) < 10 ? 2 : 0), unit]
-      .filter(Boolean)
-      .join("\u00a0");
+    return [formatNumber(num, 0, Math.abs(num) < 10 ? 2 : 0), unit].filter(Boolean).join("\u00a0");
   }
 
   private _onOffValue(entityId: string): string {

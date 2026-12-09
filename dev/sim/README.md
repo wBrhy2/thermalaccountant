@@ -27,7 +27,7 @@ the integration: HACS ships only `custom_components/thermalaccountant`.
 dev/sim/bin/sim run smoke-ac-compressor        # batch run in turbo, prints PASS/FAIL + report path
 dev/sim/bin/sim suite -j 4                     # whole library
 dev/sim/bin/sim up main --scenario baseline-radiator-house --set start=now-3d --catch-up
-dev/sim/bin/sim shot main --path /thermalaccountant/room/wohnzimmer --viewport mobile
+dev/sim/bin/sim shot main --path /thermalaccountant/room/living_room --viewport mobile
 dev/sim/bin/sim down main
 ```
 
@@ -72,13 +72,13 @@ extends: smoke-ac-compressor        # optional base scenario
 start: 2026-01-12T00:00             # or now-3d (ends at real time, good for the UI)
 duration: 3d
 timeline:
-  - {at: "+1d07h", do: window.open, entity_id: binary_sensor.wohnzimmer_fenster, for: 15m}
-  - {at: "+2d", do: thermalaccountant.ws, type: thermalaccountant/override/set, area_id: wohnzimmer, override_type: boost, duration: 2}
+  - {at: "+1d07h", do: window.open, entity_id: binary_sensor.living_room_window, for: 15m}
+  - {at: "+2d", do: thermalaccountant.ws, type: thermalaccountant/override/set, area_id: living_room, override_type: boost, duration: 2}
   - {at: "+2d12h", do: ha.restart}
 expect:
   - {invariant: min_run_respected}
-  - {metric: device.commands_per_hour, entity_id: climate.wohnzimmer_ac, max: 4}
-  - {check: "room.wohnzimmer.override_active == true", at: "+2d00h10m"}
+  - {metric: device.commands_per_hour, entity_id: climate.living_room_ac, max: 4}
+  - {check: "room.living_room.override_active == true", at: "+2d00h10m"}
 known_failure: "candidate: ..."    # failing expectations count as XFAIL
 ```
 

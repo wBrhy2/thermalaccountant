@@ -20,6 +20,7 @@ import "./shared/rs-list-row";
 import "./shared/rs-info-icon";
 import "./schedule/rs-schedule-create";
 import "./schedule/rs-day-timeline";
+import { UI_LOCALE } from "../utils/constants";
 
 /** Mirrors _WEEKDAYS in the backend's schedule_utils.py. */
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -373,7 +374,7 @@ export class RsScheduleSettings extends RsScheduleBase {
     }
     if (this.occupancyEco) when.push(localize("detail.schedule.when_empty", l));
     if (!when.length) return localize("detail.schedule.eco_sub_manual", l);
-    const list = new Intl.ListFormat(l, { type: "disjunction" }).format(when);
+    const list = new Intl.ListFormat(UI_LOCALE, { type: "disjunction" }).format(when);
     return localize("detail.schedule.eco_sub", l, { when: list });
   }
 
@@ -560,7 +561,7 @@ export class RsScheduleSettings extends RsScheduleBase {
     if (index >= 0) {
       // 2024-01-01 was a Monday, so +index lands on the right weekday.
       const date = new Date(Date.UTC(2024, 0, 1 + index));
-      const weekday = new Intl.DateTimeFormat(this.hass.language, {
+      const weekday = new Intl.DateTimeFormat(UI_LOCALE, {
         weekday: "short",
         timeZone: "UTC",
       }).format(date);
@@ -608,7 +609,7 @@ export class RsScheduleSettings extends RsScheduleBase {
 
     const unit = tempUnit(this.hass);
     // Block temperatures are entity attributes (display units); comfort/eco are °C
-    const shown = (v: number) => formatNumber(v, this.hass, 0, 1);
+    const shown = (v: number) => formatNumber(v, 0, 1);
     const fmt = (c: number) => formatTempLocale(c, this.hass, 0, 1);
     const band = (heat: string, cool: string) =>
       this.climateMode === "auto"

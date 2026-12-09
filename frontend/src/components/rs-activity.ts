@@ -152,7 +152,7 @@ export class RsActivity extends LitElement {
         .icon=${meta?.icon ?? "mdi:information-outline"}
         .heading=${ev.message}
         .secondary=${parts.join(" · ")}
-        .value=${formatAgo(ev.ts, l)}
+        .value=${formatAgo(ev.ts)}
       ></rs-list-row>
     `;
   }

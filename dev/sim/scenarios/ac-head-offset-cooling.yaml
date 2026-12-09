@@ -15,19 +15,19 @@ tags: [ac]
 duration: 5d
 house:
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - {entity_id: climate.wz_ac, profile: generic_split_ac, cool_capacity_w: 3500, sensor_offset_cool_k: 1.0, sensor_offset_idle_k: 2.0}
+        - {entity_id: climate.lr_ac, profile: generic_split_ac, cool_capacity_w: 3500, sensor_offset_cool_k: 1.0, sensor_offset_idle_k: 2.0}
 thermalaccountant:
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_ac, type: ac, idle_action: setback}]
+    living_room:
+      devices: [{entity_id: climate.lr_ac, type: ac, idle_action: setback}]
 expect:
   - {invariant: no_rejected_commands}
   # seeds 1-3: 75.2-75.6 a day, as with a zero-offset unit (75.2); 102-103 without the offset (108-110 in v1.7.9)
-  - {metric: device.starts_per_day, entity_id: climate.wz_ac, max: 85, label: the unit stays off on its setback}
+  - {metric: device.starts_per_day, entity_id: climate.lr_ac, max: 85, label: the unit stays off on its setback}
   # seeds 1-3: 36.3-37.5 h, zero-offset unit 37.4 h; 50.0-51.2 h without the offset (51.7-53.2 h in v1.7.9)
-  - {metric: device.active_h, entity_id: climate.wz_ac, max: 42, label: no cooling through the idle phases}
+  - {metric: device.active_h, entity_id: climate.lr_ac, max: 42, label: no cooling through the idle phases}
   # seeds 1-3: 3.9-4.6 Kh, zero-offset unit 4.7 Kh (3.1-4.2 Kh without the offset: the unit cooled while idle)
-  - {metric: comfort.overshoot_kh, room: wohnzimmer, max: 9, label: cooling keeps the room near its target}
+  - {metric: comfort.overshoot_kh, room: living_room, max: 9, label: cooling keeps the room near its target}
   # learned offsets, seeds 1-3: cooling 1.06-1.08 K, idle 1.93-1.99 K (applied as 1.0 and 2.0)

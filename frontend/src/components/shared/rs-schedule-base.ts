@@ -24,7 +24,7 @@ export abstract class RsScheduleBase extends LitElement {
   /** Which list of the room this component edits. */
   protected abstract readonly _kind: ScheduleKind;
 
-  /** "Auch in Küche · Rollläden: Wohnzimmer" for a helper in this room's list, "" if only here. */
+  /** "Also in Kitchen · Covers: Living room" for a helper in this room's list, "" if only here. */
   protected _usage(entityId: string): string {
     return usageText(
       this.rooms,
@@ -36,7 +36,7 @@ export abstract class RsScheduleBase extends LitElement {
     );
   }
 
-  /** "Heizplan Bad · Bad" in the add list: where a helper not in this room is used. */
+  /** "Heat plan Bathroom · Bathroom" in the add list: where a helper not in this room is used. */
   protected _optionLabel(entityId: string): string {
     const name = this._getFriendlyName(entityId);
     const where = usageText(

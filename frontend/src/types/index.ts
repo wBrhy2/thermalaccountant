@@ -679,7 +679,7 @@ export interface HomeAssistant {
   config: { unit_system: { temperature: string }; time_zone?: string };
   user?: { is_admin: boolean; name?: string };
   connection?: HassConnection;
-  /** Translated state as Home Assistant shows it (e.g. "Heizen"); missing in old releases. */
+  /** Translated state as Home Assistant shows it (e.g. "Heating"); missing in old releases. */
   formatEntityState?: (stateObj: HassEntity) => string;
   formatEntityAttributeValue?: (stateObj: HassEntity, attribute: string, value?: unknown) => string;
   /** HA's own light/dark choice (may differ from the OS). */

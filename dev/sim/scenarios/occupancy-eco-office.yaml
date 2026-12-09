@@ -10,46 +10,46 @@ duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    buero:
-      name: Büro
+    office:
+      name: Office
       floor_area_m2: 12
       exterior_wall_m2: 8
       initial: {temperature: 19.0}
       windows: [{orientation: E, area_m2: 1.5}]
       devices:
-        - {entity_id: climate.buero_trv, profile: generic_trv}
-        - {entity_id: climate.kessel, profile: generic_boiler}
+        - {entity_id: climate.office_trv, profile: generic_trv}
+        - {entity_id: climate.boiler, profile: generic_boiler}
       sensors:
-        temperature: {entity_id: sensor.buero_temp}
-        occupancy: {entity_id: binary_sensor.buero_praesenz}
+        temperature: {entity_id: sensor.office_temp}
+        occupancy: {entity_id: binary_sensor.office_occupancy}
 people:
-  - {id: ben, profile: home_office, rooms: {office: buero}}
+  - {id: ben, profile: home_office, rooms: {office: office}}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     control_mode: mpc
     compressor_groups:
-      - {id: kessel, name: Kessel, members: [climate.buero_trv], master_entity: climate.kessel, min_run_minutes: 5, min_off_minutes: 5}
+      - {id: boiler, name: Boiler, members: [climate.office_trv], master_entity: climate.boiler, min_run_minutes: 5, min_off_minutes: 5}
   rooms:
-    buero:
-      devices: [{entity_id: climate.buero_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.buero_temp
-      occupancy_sensors: [binary_sensor.buero_praesenz]
+    office:
+      devices: [{entity_id: climate.office_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.office_temp
+      occupancy_sensors: [binary_sensor.office_occupancy]
       occupancy_eco_enabled: true
       occupancy_eco_delay: 15
       climate_mode: heat_only
       comfort_temp: 21.0
       eco_temp: 17.0
 timeline:
-  - {at: "+1d11h", do: occupancy.set, room: buero, count: 0, for: 10m}
+  - {at: "+1d11h", do: occupancy.set, room: office, count: 0, for: 10m}
 expect:
   - {invariant: no_rejected_commands}
   - {invariant: target_never_empty}
-  - {check: "room.buero.occupancy_vacant == true and room.buero.target_temp == 17.0", at: "+0d03h", label: empty at night -> eco}
-  - {check: "room.buero.occupancy_vacant == false and room.buero.target_temp == 21.0", at: "+0d10h", label: occupied -> comfort}
-  - {check: "room.buero.target_temp == 21.0", at: "+1d11h09m", label: short absence bridged by the delay}
-  - {check: "room.buero.occupancy_vacant == true and room.buero.target_temp == 17.0", at: "+1d18h", label: after work -> eco}
+  - {check: "room.office.occupancy_vacant == true and room.office.target_temp == 17.0", at: "+0d03h", label: empty at night -> eco}
+  - {check: "room.office.occupancy_vacant == false and room.office.target_temp == 21.0", at: "+0d10h", label: occupied -> comfort}
+  - {check: "room.office.target_temp == 21.0", at: "+1d11h09m", label: short absence bridged by the delay}
+  - {check: "room.office.occupancy_vacant == true and room.office.target_temp == 17.0", at: "+1d18h", label: after work -> eco}

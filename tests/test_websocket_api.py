@@ -405,13 +405,13 @@ async def test_save_room_display_name_roundtrip(ws_hass, store, connection):
         "type": "thermalaccountant/rooms/save",
         "area_id": "bedroom",
         "thermostats": ["climate.bedroom_trv"],
-        "display_name": "Schlafzimmer OG",
+        "display_name": "Bedroom upstairs",
     }
     await _save_room(ws_hass, connection, save_msg)
 
     call_args = connection.send_result.call_args
     room = call_args[0][1]["room"]
-    assert room["display_name"] == "Schlafzimmer OG"
+    assert room["display_name"] == "Bedroom upstairs"
     connection.send_result.reset_mock()
 
     # Verify it comes back in list_rooms
@@ -424,7 +424,7 @@ async def test_save_room_display_name_roundtrip(ws_hass, store, connection):
     await _list_rooms(ws_hass, connection, list_msg)
 
     rooms = connection.send_result.call_args[0][1]["rooms"]
-    assert rooms["bedroom"]["display_name"] == "Schlafzimmer OG"
+    assert rooms["bedroom"]["display_name"] == "Bedroom upstairs"
 
 
 @pytest.mark.asyncio
@@ -972,9 +972,9 @@ async def test_save_room_with_multiple_schedules_and_selector(ws_hass, store, co
     msg = {
         "id": 2,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "wohnzimmer",
-        "thermostats": ["climate.wz_trv"],
-        "temperature_sensor": "sensor.wz_temp",
+        "area_id": "living_room",
+        "thermostats": ["climate.lr_trv"],
+        "temperature_sensor": "sensor.lr_temp",
         "schedules": [
             {"entity_id": "schedule.morning"},
             {"entity_id": "schedule.evening"},
@@ -1001,10 +1001,10 @@ async def test_list_rooms_includes_active_schedule_index(ws_hass, store, connect
     save_msg = {
         "id": 2,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "buero",
-        "thermostats": ["climate.buero_trv"],
-        "temperature_sensor": "sensor.buero_temp",
-        "schedules": [{"entity_id": "schedule.buero"}],
+        "area_id": "office",
+        "thermostats": ["climate.office_trv"],
+        "temperature_sensor": "sensor.office_temp",
+        "schedules": [{"entity_id": "schedule.office"}],
     }
     await _save_room(ws_hass, connection, save_msg)
     connection.send_result.reset_mock()
@@ -1012,7 +1012,7 @@ async def test_list_rooms_includes_active_schedule_index(ws_hass, store, connect
     # Add coordinator mock with live data including active_schedule_index
     mock_coordinator = MagicMock()
     mock_coordinator.rooms = {
-        "buero": {
+        "office": {
             "current_temp": 20.0,
             "target_temp": 21.0,
             "mode": "heating",
@@ -1028,8 +1028,8 @@ async def test_list_rooms_includes_active_schedule_index(ws_hass, store, connect
     connection.send_result.assert_called_once()
     call_args = connection.send_result.call_args
     rooms = call_args[0][1]["rooms"]
-    assert "buero" in rooms
-    live = rooms["buero"]["live"]
+    assert "office" in rooms
+    live = rooms["office"]["live"]
     assert "active_schedule_index" in live
     assert live["active_schedule_index"] == 0
 
@@ -1049,16 +1049,16 @@ async def test_list_rooms_includes_compressor_protection_status(ws_hass, store, 
     save_msg = {
         "id": 2,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "kinderzimmer",
-        "thermostats": ["climate.kz_trv"],
-        "temperature_sensor": "sensor.kz_temp",
+        "area_id": "kids_room",
+        "thermostats": ["climate.kids_trv"],
+        "temperature_sensor": "sensor.kids_temp",
     }
     await _save_room(ws_hass, connection, save_msg)
     connection.send_result.reset_mock()
 
     mock_coordinator = MagicMock()
     mock_coordinator.rooms = {
-        "kinderzimmer": {
+        "kids_room": {
             "current_temp": 25.0,
             "target_temp": 25.0,
             "mode": "idle",
@@ -1075,7 +1075,7 @@ async def test_list_rooms_includes_compressor_protection_status(ws_hass, store, 
 
     connection.send_result.assert_called_once()
     call_args = connection.send_result.call_args
-    live = call_args[0][1]["rooms"]["kinderzimmer"]["live"]
+    live = call_args[0][1]["rooms"]["kids_room"]["live"]
     assert live["compressor_protection_active"] is True
     assert live["compressor_protection_reason"] == "min_off"
     assert live["compressor_protection_until"] == 1_700_000_300.0
@@ -1094,23 +1094,23 @@ async def test_list_rooms_includes_coil_dry_status(ws_hass, store, connection):
     save_msg = {
         "id": 2,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "kueche",
-        "acs": ["climate.kueche_ac"],
-        "temperature_sensor": "sensor.kueche_temp",
+        "area_id": "kitchen",
+        "acs": ["climate.kitchen_ac"],
+        "temperature_sensor": "sensor.kitchen_temp",
     }
     await _save_room(ws_hass, connection, save_msg)
     connection.send_result.reset_mock()
 
     mock_coordinator = MagicMock()
     mock_coordinator.rooms = {
-        "kueche": {
+        "kitchen": {
             "current_temp": 24.0,
             "target_temp": 24.0,
             "mode": "idle",
             "coil_dry_active": True,
             "coil_dry_phase": "blow",
             "coil_dry_until": 1700.0,
-            "coil_dry_entities": ["climate.kueche_ac"],
+            "coil_dry_entities": ["climate.kitchen_ac"],
         }
     }
     mock_coordinator.async_request_refresh = AsyncMock()
@@ -1120,11 +1120,11 @@ async def test_list_rooms_includes_coil_dry_status(ws_hass, store, connection):
     await _list_rooms(ws_hass, connection, list_msg)
 
     connection.send_result.assert_called_once()
-    live = connection.send_result.call_args[0][1]["rooms"]["kueche"]["live"]
+    live = connection.send_result.call_args[0][1]["rooms"]["kitchen"]["live"]
     assert live["coil_dry_active"] is True
     assert live["coil_dry_phase"] == "blow"
     assert live["coil_dry_until"] == 1700.0
-    assert live["coil_dry_entities"] == ["climate.kueche_ac"]
+    assert live["coil_dry_entities"] == ["climate.kitchen_ac"]
 
 
 @pytest.mark.asyncio
@@ -1136,8 +1136,8 @@ async def test_list_rooms_coil_dry_defaults_without_coordinator_state(ws_hass, s
         "id": 2,
         "type": "thermalaccountant/rooms/save",
         "area_id": "bad",
-        "acs": ["climate.bad_ac"],
-        "temperature_sensor": "sensor.bad_temp",
+        "acs": ["climate.bathroom_ac"],
+        "temperature_sensor": "sensor.bathroom_temp",
     }
     await _save_room(ws_hass, connection, save_msg)
     connection.send_result.reset_mock()
@@ -1165,17 +1165,17 @@ async def test_list_rooms_includes_cover_override_until(ws_hass, store, connecti
     save_msg = {
         "id": 2,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "schlafzimmer",
-        "thermostats": ["climate.sz_trv"],
-        "temperature_sensor": "sensor.sz_temp",
-        "covers": ["cover.sz_rollo"],
+        "area_id": "bedroom",
+        "thermostats": ["climate.br_trv"],
+        "temperature_sensor": "sensor.br_temp",
+        "covers": ["cover.br_blind"],
     }
     await _save_room(ws_hass, connection, save_msg)
     connection.send_result.reset_mock()
 
     mock_coordinator = MagicMock()
     mock_coordinator.rooms = {
-        "schlafzimmer": {
+        "bedroom": {
             "current_temp": 20.0,
             "target_temp": 21.0,
             "mode": "idle",
@@ -1191,7 +1191,7 @@ async def test_list_rooms_includes_cover_override_until(ws_hass, store, connecti
     await _list_rooms(ws_hass, connection, list_msg)
 
     connection.send_result.assert_called_once()
-    live = connection.send_result.call_args[0][1]["rooms"]["schlafzimmer"]["live"]
+    live = connection.send_result.call_args[0][1]["rooms"]["bedroom"]["live"]
     assert live["cover_auto_paused"] is True
     assert live["cover_override_until"] == 1751700000.0
     assert live["cover_reason"] == "window_hold"
@@ -1241,10 +1241,10 @@ async def test_list_rooms_includes_window_open(ws_hass, store, connection):
     save_msg = {
         "id": 2,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "wohnzimmer",
-        "thermostats": ["climate.wz_trv"],
-        "temperature_sensor": "sensor.wz_temp",
-        "window_sensors": ["binary_sensor.wz_window"],
+        "area_id": "living_room",
+        "thermostats": ["climate.lr_trv"],
+        "temperature_sensor": "sensor.lr_temp",
+        "window_sensors": ["binary_sensor.lr_window"],
     }
     await _save_room(ws_hass, connection, save_msg)
     connection.send_result.reset_mock()
@@ -1252,7 +1252,7 @@ async def test_list_rooms_includes_window_open(ws_hass, store, connection):
     # Add coordinator mock with live data including window_open
     mock_coordinator = MagicMock()
     mock_coordinator.rooms = {
-        "wohnzimmer": {
+        "living_room": {
             "current_temp": 20.0,
             "target_temp": 21.0,
             "mode": "idle",
@@ -1269,8 +1269,8 @@ async def test_list_rooms_includes_window_open(ws_hass, store, connection):
     connection.send_result.assert_called_once()
     call_args = connection.send_result.call_args
     rooms = call_args[0][1]["rooms"]
-    assert "wohnzimmer" in rooms
-    live = rooms["wohnzimmer"]["live"]
+    assert "living_room" in rooms
+    live = rooms["living_room"]["live"]
     assert "window_open" in live
     assert live["window_open"] is True
 
@@ -2467,7 +2467,7 @@ async def test_save_room_with_is_outdoor(ws_hass, store, connection):
     msg = {
         "id": 10,
         "type": "thermalaccountant/rooms/save",
-        "area_id": "terrasse",
+        "area_id": "terrace",
         "is_outdoor": True,
     }
     await _save_room(ws_hass, connection, msg)
@@ -2478,7 +2478,7 @@ async def test_save_room_with_is_outdoor(ws_hass, store, connection):
     assert room["is_outdoor"] is True
 
     # Verify it persists in the store
-    stored = store.get_room("terrasse")
+    stored = store.get_room("terrace")
     assert stored["is_outdoor"] is True
 
 
@@ -3619,10 +3619,10 @@ async def test_analytics_reports_the_price_unit(ws_hass, store, connection):
     """The price panel labels its axis with the source's unit (ct/kWh, EUR/kWh, ...)."""
     await store.async_load()
     await store.async_save_room("room_a", {"thermostats": ["climate.trv1"]})
-    await store.async_save_settings({"price_entity": "sensor.strompreis"})
+    await store.async_save_settings({"price_entity": "sensor.power_price"})
     price_state = MagicMock()
     price_state.attributes = {"unit_of_measurement": "ct/kWh"}
-    ws_hass.states.get = MagicMock(side_effect=lambda eid: price_state if eid == "sensor.strompreis" else None)
+    ws_hass.states.get = MagicMock(side_effect=lambda eid: price_state if eid == "sensor.power_price" else None)
     coordinator = _make_analytics_coordinator(history_rows=[])
     ws_hass.data[DOMAIN]["coordinator"] = coordinator
 
@@ -3807,7 +3807,7 @@ def test_air_quality_schema():
     assert result["co2_threshold"] == 1200
     assert result["voc_threshold"] == 250.0
     assert schema({**base, "voc_threshold": None})["voc_threshold"] is None
-    for eid in ("", "switch.kwl_boost", "input_boolean.luefter"):
+    for eid in ("", "switch.kwl_boost", "input_boolean.fan"):
         assert schema({**base, "ventilation_entity": eid})["ventilation_entity"] == eid
     for bad in (
         {"co2_threshold": 799},

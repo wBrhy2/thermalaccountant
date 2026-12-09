@@ -60,6 +60,7 @@ import "../shared/rs-menu";
 import "../shared/rs-pill";
 import "../shared/rs-icon-button";
 import "../shared/rs-edit-dialog";
+import { UI_LOCALE } from "../../utils/constants";
 
 /** Debounce of the auto-save; a drag or a few stepper taps end up in one update. */
 const SAVE_DELAY_MS = 800;
@@ -752,16 +753,16 @@ export class RsScheduleEditor extends LitElement {
   // ─── Look ───────────────────────────────────────────────────────────
 
   private _dayNames(style: "long" | "short"): string[] {
-    const fmt = new Intl.DateTimeFormat(this.hass.language, { weekday: style, timeZone: "UTC" });
+    const fmt = new Intl.DateTimeFormat(UI_LOCALE, { weekday: style, timeZone: "UTC" });
     // 2024-01-01 was a Monday.
     return [0, 1, 2, 3, 4, 5, 6].map((d) => fmt.format(new Date(Date.UTC(2024, 0, 1 + d))));
   }
 
   private _temp(v: number): string {
-    return formatNumber(v, this.hass, 0, 1);
+    return formatNumber(v, 0, 1);
   }
 
-  /** Text of a block's temperature: "Komfort", "21–24 °C" (long) or "21–24°" (short). */
+  /** Text of a block's temperature: "Comfort", "21–24 °C" (long) or "21–24°" (short). */
   private _tempText(block: ScheduleBlock, long: boolean): string {
     const l = this.hass.language;
     if (usesComfort(block)) return localize("override.comfort", l);
@@ -780,7 +781,7 @@ export class RsScheduleEditor extends LitElement {
     const pos = blockPosition(block) ?? COVER_CLOSED;
     if (pos <= COVER_CLOSED) return localize("schedule_editor.cover_closed", l);
     if (pos >= COVER_OPEN) return localize("schedule_editor.cover_open", l);
-    return formatPercent(pos, this.hass);
+    return formatPercent(pos);
   }
 
   /** Cover blocks: the more closed, the stronger the tint. */

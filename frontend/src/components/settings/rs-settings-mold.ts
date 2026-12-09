@@ -93,7 +93,7 @@ export class RsSettingsMold extends RsSettingsBase {
                     .options=${(["light", "medium", "strong"] as const).map((v, i) => ({
                       value: v,
                       label: localize(`mold.intensity_${v}`, l, {
-                        delta: formatNumber(toDisplayDelta(i + 1, this.hass), this.hass, 0, 1),
+                        delta: formatNumber(toDisplayDelta(i + 1, this.hass), 0, 1),
                         unit: tempUnit(this.hass),
                       }),
                     }))}

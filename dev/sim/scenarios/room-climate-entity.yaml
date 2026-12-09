@@ -10,41 +10,41 @@ duration: 2d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
+    living_room:
       floor_area_m2: 22
       initial: {temperature: 19.0}
-      devices: [{entity_id: climate.wz_trv, profile: generic_trv}]
-      sensors: {temperature: {entity_id: sensor.wz_temp}}
+      devices: [{entity_id: climate.lr_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.lr_temp}}
 helpers:
   schedule:
-    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+    living_schedule: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.wz_temp
+    living_room:
+      devices: [{entity_id: climate.lr_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.lr_temp
       climate_mode: heat_only
-      schedules: [{entity_id: schedule.plan_wohnen}]
+      schedules: [{entity_id: schedule.living_schedule}]
       comfort_temp: 21.0
       eco_temp: 18.0
 timeline:
-  - {at: "+0d10h", do: ha.service, service: climate.set_temperature, data: {entity_id: climate.thermalaccountant_wohnzimmer, temperature: 22.5}}
-  - {at: "+0d23h", do: ha.service, service: climate.set_preset_mode, data: {entity_id: climate.thermalaccountant_wohnzimmer, preset_mode: comfort}}
-  - {at: "+1d16h", do: ha.service, service: climate.set_hvac_mode, data: {entity_id: climate.thermalaccountant_wohnzimmer, hvac_mode: "off"}}
-  - {at: "+1d19h", do: ha.service, service: climate.set_hvac_mode, data: {entity_id: climate.thermalaccountant_wohnzimmer, hvac_mode: heat}}
+  - {at: "+0d10h", do: ha.service, service: climate.set_temperature, data: {entity_id: climate.thermalaccountant_living_room, temperature: 22.5}}
+  - {at: "+0d23h", do: ha.service, service: climate.set_preset_mode, data: {entity_id: climate.thermalaccountant_living_room, preset_mode: comfort}}
+  - {at: "+1d16h", do: ha.service, service: climate.set_hvac_mode, data: {entity_id: climate.thermalaccountant_living_room, hvac_mode: "off"}}
+  - {at: "+1d19h", do: ha.service, service: climate.set_hvac_mode, data: {entity_id: climate.thermalaccountant_living_room, hvac_mode: heat}}
 expect:
-  - {check: "room.wohnzimmer.override_active == true and room.wohnzimmer.heat_target == 22.5", at: "+0d10h05m", label: set temperature holds}
-  - {check: "room.wohnzimmer.override_active == true", at: "+0d16h25m", label: hold lasts until the schedule changes}
-  - {check: "room.wohnzimmer.override_active == false and room.wohnzimmer.heat_target == 21.0", at: "+0d16h35m", label: schedule takes over at its next change}
-  - {check: "room.wohnzimmer.override_active == true and room.wohnzimmer.heat_target == 21.0", at: "+1d00h", label: comfort preset during the eco period}
-  - {check: "room.wohnzimmer.override_active == false and room.wohnzimmer.heat_target == 21.0", at: "+1d06h05m", label: comfort preset ends at the next block}
-  - {check: "room.wohnzimmer.heat_target == 18.0", at: "+1d08h30m", label: back on schedule after the block}
-  - {check: "dev('climate.wz_trv').mode == 'heat'", at: "+1d15h55m", label: heating before the comfort block}
-  - {check: "dev('climate.wz_trv').mode == 'off'", at: "+1d16h05m", label: hvac off switches the device off}
-  - {check: "dev('climate.wz_trv').mode == 'off' and true_temp('wohnzimmer') < 20.0", at: "+1d18h55m", label: device stays off through the comfort block}
-  - {check: "dev('climate.wz_trv').mode == 'heat'", at: "+1d19h10m", label: hvac heat resumes control}
+  - {check: "room.living_room.override_active == true and room.living_room.heat_target == 22.5", at: "+0d10h05m", label: set temperature holds}
+  - {check: "room.living_room.override_active == true", at: "+0d16h25m", label: hold lasts until the schedule changes}
+  - {check: "room.living_room.override_active == false and room.living_room.heat_target == 21.0", at: "+0d16h35m", label: schedule takes over at its next change}
+  - {check: "room.living_room.override_active == true and room.living_room.heat_target == 21.0", at: "+1d00h", label: comfort preset during the eco period}
+  - {check: "room.living_room.override_active == false and room.living_room.heat_target == 21.0", at: "+1d06h05m", label: comfort preset ends at the next block}
+  - {check: "room.living_room.heat_target == 18.0", at: "+1d08h30m", label: back on schedule after the block}
+  - {check: "dev('climate.lr_trv').mode == 'heat'", at: "+1d15h55m", label: heating before the comfort block}
+  - {check: "dev('climate.lr_trv').mode == 'off'", at: "+1d16h05m", label: hvac off switches the device off}
+  - {check: "dev('climate.lr_trv').mode == 'off' and true_temp('living_room') < 20.0", at: "+1d18h55m", label: device stays off through the comfort block}
+  - {check: "dev('climate.lr_trv').mode == 'heat'", at: "+1d19h10m", label: hvac heat resumes control}

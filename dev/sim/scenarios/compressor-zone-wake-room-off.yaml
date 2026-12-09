@@ -12,54 +12,54 @@ duration: 1d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
+    living_room:
       floor_area_m2: 25
       initial: {temperature: 18.5}
       windows: [{orientation: S, area_m2: 3}]
       devices:
-        - entity_id: climate.wz_zone
+        - entity_id: climate.lr_zone
           profile: daikin_ac
           capabilities: {hvac_modes: ["off", "heat", "cool"]}
-      sensors: {temperature: {entity_id: sensor.wz_temp}}
-    schlafzimmer:
+      sensors: {temperature: {entity_id: sensor.lr_temp}}
+    bedroom:
       floor_area_m2: 14
       initial: {temperature: 18.0}
       windows: [{orientation: N, area_m2: 1.5}]
-      devices: [{entity_id: climate.sz_zone, profile: generic_split_ac}]
-      sensors: {temperature: {entity_id: sensor.sz_temp}}
-    technik:
+      devices: [{entity_id: climate.br_zone, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.br_temp}}
+    plant_room:
       floor_area_m2: 4
       initial: {temperature: 15.0}
-      devices: [{entity_id: climate.aussengeraet, profile: generic_split_ac}]
+      devices: [{entity_id: climate.outdoor_unit, profile: generic_split_ac}]
 helpers:
   schedule:
     tag: {daily: ["06:30-22:30"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     control_mode: mpc
     compressor_groups:
-      - id: aussen
-        name: Aussengeraet
-        members: [climate.wz_zone, climate.sz_zone]
-        master_entity: climate.aussengeraet
+      - id: outdoor
+        name: Outdoor unit
+        members: [climate.lr_zone, climate.br_zone]
+        master_entity: climate.outdoor_unit
         min_run_minutes: 10
         min_off_minutes: 5
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_zone, type: ac}]
-      temperature_sensor: sensor.wz_temp
+    living_room:
+      devices: [{entity_id: climate.lr_zone, type: ac}]
+      temperature_sensor: sensor.lr_temp
       climate_mode: heat_only
       schedules: [{entity_id: schedule.tag}]
       comfort_temp: 21.0
       eco_temp: 18.0
-    schlafzimmer:
-      devices: [{entity_id: climate.sz_zone, type: ac}]
-      temperature_sensor: sensor.sz_temp
+    bedroom:
+      devices: [{entity_id: climate.br_zone, type: ac}]
+      temperature_sensor: sensor.br_temp
       climate_mode: heat_only
       climate_control_enabled: false
       schedules: [{entity_id: schedule.tag}]
@@ -68,4 +68,4 @@ thermalaccountant:
 expect:
   - {invariant: no_commands_when_climate_off, label: bedroom zone (climate control off) never woken for the master}
   - {invariant: min_run_commanded}
-  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 80, label: living room still heats with its master}
+  - {metric: comfort.in_band_pct, room: living_room, min: 80, label: living room still heats with its master}

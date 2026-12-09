@@ -11,89 +11,89 @@ duration: 1d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
-      name: Wohnzimmer
+    living_room:
+      name: Living room
       floor_area_m2: 25
       initial: {temperature: 19.5}
-      windows: [{orientation: S, area_m2: 3, sensor: binary_sensor.wohnzimmer_fenster}]
+      windows: [{orientation: S, area_m2: 3, sensor: binary_sensor.living_room_window}]
       devices:
-        - {entity_id: climate.wohnzimmer_trv, profile: generic_trv}
-        - {entity_id: climate.wohnzimmer_ac, profile: generic_split_ac}
-      sensors: {temperature: {entity_id: sensor.wohnzimmer_temp}, humidity: {entity_id: sensor.wohnzimmer_feuchte}}
-    schlafzimmer:
-      name: Schlafzimmer
+        - {entity_id: climate.living_room_trv, profile: generic_trv}
+        - {entity_id: climate.living_room_ac, profile: generic_split_ac}
+      sensors: {temperature: {entity_id: sensor.living_room_temp}, humidity: {entity_id: sensor.living_room_humidity}}
+    bedroom:
+      name: Bedroom
       floor_area_m2: 14
       initial: {temperature: 18.0}
-      devices: [{entity_id: climate.schlafzimmer_trv, profile: generic_trv}]
-      sensors: {temperature: {entity_id: sensor.schlafzimmer_temp}}
-    buero:
-      name: Büro
+      devices: [{entity_id: climate.bedroom_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.bedroom_temp}}
+    office:
+      name: Office
       floor_area_m2: 12
       initial: {temperature: 22.0}
-      devices: [{entity_id: climate.buero_ac, profile: generic_split_ac}]
-      sensors: {temperature: {entity_id: sensor.buero_temp}}
-    bad:
-      name: Bad
+      devices: [{entity_id: climate.office_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.office_temp}}
+    bathroom:
+      name: Bathroom
       floor_area_m2: 8
       initial: {temperature: 20.0}
-      devices: [{entity_id: climate.bad_trv, profile: generic_trv}]
-    terrasse:
-      name: Terrasse
+      devices: [{entity_id: climate.bathroom_trv, profile: generic_trv}]
+    terrace:
+      name: Terrace
       floor_area_m2: 10
       initial: {temperature: 8.0}
-      sensors: {temperature: {entity_id: sensor.terrasse_temp}}
+      sensors: {temperature: {entity_id: sensor.terrace_temp}}
 people:
-  - {id: anna, profile: commuter, rooms: {sleeping: schlafzimmer, living: wohnzimmer}}
+  - {id: anna, profile: commuter, rooms: {sleeping: bedroom, living: living_room}}
 helpers:
   schedule:
-    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
-    plan_buero: {weekdays: ["08:00-17:30"]}
+    living_schedule: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+    office_schedule: {weekdays: ["08:00-17:30"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     presence_enabled: true
     presence_persons: [person.anna]
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - {entity_id: climate.wohnzimmer_trv, type: trv, heating_system_type: radiator}
-        - {entity_id: climate.wohnzimmer_ac, type: ac}
-      temperature_sensor: sensor.wohnzimmer_temp
-      humidity_sensor: sensor.wohnzimmer_feuchte
-      window_sensors: [binary_sensor.wohnzimmer_fenster]
+        - {entity_id: climate.living_room_trv, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.living_room_ac, type: ac}
+      temperature_sensor: sensor.living_room_temp
+      humidity_sensor: sensor.living_room_humidity
+      window_sensors: [binary_sensor.living_room_window]
       climate_mode: auto
-      schedules: [{entity_id: schedule.plan_wohnen}]
+      schedules: [{entity_id: schedule.living_schedule}]
       comfort_heat: 21.0
       comfort_cool: 24.0
       eco_heat: 18.0
       eco_cool: 27.0
-    schlafzimmer:
-      devices: [{entity_id: climate.schlafzimmer_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.schlafzimmer_temp
+    bedroom:
+      devices: [{entity_id: climate.bedroom_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bedroom_temp
       climate_mode: heat_only
       comfort_temp: 19.0
       eco_temp: 16.0
       ignore_presence: true
-    buero:
-      devices: [{entity_id: climate.buero_ac, type: ac}]
-      temperature_sensor: sensor.buero_temp
+    office:
+      devices: [{entity_id: climate.office_ac, type: ac}]
+      temperature_sensor: sensor.office_temp
       climate_mode: cool_only
-      schedules: [{entity_id: schedule.plan_buero}]
+      schedules: [{entity_id: schedule.office_schedule}]
       comfort_temp: 24.0
       eco_temp: 27.0
-    bad:
-      devices: [{entity_id: climate.bad_trv, type: trv, idle_action: low}]
+    bathroom:
+      devices: [{entity_id: climate.bathroom_trv, type: trv, idle_action: low}]
       climate_mode: heat_only
       comfort_temp: 22.0
       eco_temp: 19.0
       ignore_presence: true
-    terrasse:
-      temperature_sensor: sensor.terrasse_temp
+    terrace:
+      temperature_sensor: sensor.terrace_temp
       is_outdoor: true
 expect:
   - {invariant: target_never_empty}
   - {invariant: no_rejected_commands}
-  - {check: "room.wohnzimmer.override_active == false and room.schlafzimmer.override_active == false", label: no override without using the entity}
+  - {check: "room.living_room.override_active == false and room.bedroom.override_active == false", label: no override without using the entity}

@@ -41,7 +41,7 @@ def screenshot(
     path: str = "/thermalaccountant",
     viewport: str = "desktop",
     dark: bool = False,
-    lang: str = "de",
+    lang: str = "en",
     wait_s: float = 4.0,
     full_page: bool = False,
     out: Path | None = None,

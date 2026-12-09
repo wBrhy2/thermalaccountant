@@ -1,4 +1,4 @@
-name: ufh-direct-altbau
+name: ufh-direct-old-house
 extends: ufh-slow-response
 description: >
   Underfloor heating with a direct-mode thermostat in a poorly insulated old building.
@@ -9,15 +9,15 @@ description: >
 refs: [35, 131]
 tags: [ufh, mpc, direct]
 house:
-  building: altbau_unsaniert
+  building: old_unrenovated
   rooms:
-    wohnzimmer:
+    living_room:
       # Fixed 35 °C supply: this checks the direct lead target, and on the heating curve the
       # slab recovers so slowly in the old building that the undershoot no longer tells a
       # missing lead from a slow floor (47 -> 114 Kh with the lead in place).
-      devices: [{entity_id: climate.wohnzimmer_fbh, profile: ufh_zone, heating_curve: false}]
+      devices: [{entity_id: climate.living_room_ufh, profile: ufh_zone, heating_curve: false}]
 expect:
-  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 60, label: direct thermostat gets the comfort target while MPC pre-heats (84 Kh before)}
-  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 15}
-  - {metric: room.temp_max, room: wohnzimmer, max: 23.5}
+  - {metric: comfort.undershoot_kh, room: living_room, max: 60, label: direct thermostat gets the comfort target while MPC pre-heats (84 Kh before)}
+  - {metric: comfort.heat_overshoot_kh, room: living_room, max: 15}
+  - {metric: room.temp_max, room: living_room, max: 23.5}
   - {invariant: target_never_empty}

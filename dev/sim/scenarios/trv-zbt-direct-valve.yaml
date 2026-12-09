@@ -13,43 +13,43 @@ duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
+  building: partly_renovated
   outdoor:
     sensors:
-      temperature: sensor.aussen_temp
-      humidity: sensor.aussen_feuchte
+      temperature: sensor.outdoor_temp
+      humidity: sensor.outdoor_humidity
   rooms:
-    wohnzimmer:
-      name: Wohnzimmer
+    living_room:
+      name: Living room
       floor_area_m2: 28
       exterior_wall_m2: 16
       initial: {temperature: 20.0}
       windows: [{orientation: S, area_m2: 3.5}]
       devices:
-        - {entity_id: climate.wz_trv, profile: sonoff_trv_zbt, valve_flow_exponent: 0.6, heating_curve: false}
+        - {entity_id: climate.lr_trv, profile: sonoff_trv_zbt, valve_flow_exponent: 0.6, heating_curve: false}
       sensors:
-        temperature: {entity_id: sensor.wohnzimmer_temp, profile: sonoff_snzb02d}
+        temperature: {entity_id: sensor.living_room_temp, profile: sonoff_snzb02d}
 helpers:
   schedule:
-    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+    living_schedule: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
-    outdoor_humidity_sensor: sensor.aussen_feuchte
+    outdoor_temp_sensor: sensor.outdoor_temp
+    outdoor_humidity_sensor: sensor.outdoor_humidity
     weather_entity: weather.simhome
     control_mode: mpc
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - entity_id: climate.wz_trv
+        - entity_id: climate.lr_trv
           type: trv
           heating_system_type: radiator
-          valve_opening_entity: number.wz_trv_heating_valve_position
-          valve_closing_entity: number.wz_trv_idle_valve_position
+          valve_opening_entity: number.lr_trv_heating_valve_position
+          valve_closing_entity: number.lr_trv_idle_valve_position
           valve_closing_mode: idle_opening
-      temperature_sensor: sensor.wohnzimmer_temp
+      temperature_sensor: sensor.living_room_temp
       climate_mode: heat_only
-      schedules: [{entity_id: schedule.plan_wohnen}]
+      schedules: [{entity_id: schedule.living_schedule}]
       comfort_temp: 21.0
       eco_temp: 18.0
 expect:
@@ -58,8 +58,8 @@ expect:
   # check, the TRV in "off" kept the valve open: 34.8 °C max, in band 18.2 %. With
   # idle_opening: 23.7 °C max (March sun, heat only), in band 97.3 %, the same run as the
   # TRVZB with closing degree in this room (78 commands, 12 starts).
-  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 90}
-  - {metric: room.temp_max, room: wohnzimmer, max: 25}
-  - {metric: device.valve_commands_per_hour, entity_id: climate.wz_trv, max: 3}
+  - {metric: comfort.in_band_pct, room: living_room, min: 90}
+  - {metric: room.temp_max, room: living_room, max: 25}
+  - {metric: device.valve_commands_per_hour, entity_id: climate.lr_trv, max: 3}
   # Eco at night, room above 18 °C: the TRV idles and the valve must be closed
-  - {check: "dev('climate.wz_trv').valve < 0.05", at: "+1d01h", label: valve closed while the room idles}
+  - {check: "dev('climate.lr_trv').valve < 0.05", at: "+1d01h", label: valve closed while the room idles}

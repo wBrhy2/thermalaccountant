@@ -60,9 +60,9 @@ def test_trv_head_offset_closes_valve_before_room_reaches_setpoint():
 
 def test_underfloor_keeps_heating_after_switch_off():
     w = world(
-        {"r": {"initial": {"temperature": 19.0}, "devices": [{"entity_id": "climate.r_fbh", "profile": "ufh_zone"}]}}
+        {"r": {"initial": {"temperature": 19.0}, "devices": [{"entity_id": "climate.r_ufh", "profile": "ufh_zone"}]}}
     )
-    dev = w.devices["climate.r_fbh"]
+    dev = w.devices["climate.r_ufh"]
     dev.call("set_temperature", {"temperature": 23, "hvac_mode": "heat"}, w.now)
     run(w, 30 * 60)
     early = w.zones["r"].t_air
@@ -103,20 +103,20 @@ def test_solar_gain_noon_south_not_at_night():
 def test_shower_raises_humidity_and_airing_lowers_it():
     w = world(
         {
-            "bad": {
+            "bathroom": {
                 "floor_area_m2": 6,
                 "initial": {"temperature": 21.0, "humidity": 50.0},
-                "windows": [{"area_m2": 0.8, "sensor": "binary_sensor.bad_win"}],
+                "windows": [{"area_m2": 0.8, "sensor": "binary_sensor.bathroom_window"}],
             }
         }
     )
-    w.apply_action("humidity.event", {"room": "bad", "grams": 400, "for": 900}, w.now)
+    w.apply_action("humidity.event", {"room": "bathroom", "grams": 400, "for": 900}, w.now)
     run(w, 900)
-    peak = w.zones["bad"].rh
+    peak = w.zones["bathroom"].rh
     assert peak > 65
-    w.apply_action("window.open", {"entity_id": "binary_sensor.bad_win"}, w.now)
+    w.apply_action("window.open", {"entity_id": "binary_sensor.bathroom_window"}, w.now)
     run(w, 1800)
-    assert w.zones["bad"].rh < peak - 10
+    assert w.zones["bathroom"].rh < peak - 10
 
 
 def test_psychro_roundtrip():

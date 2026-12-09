@@ -12,14 +12,14 @@ duration: 5d
 weather: {profile: temperate}
 house:
   rooms:
-    wohnzimmer:
+    living_room:
       initial: {temperature: 22.0, mass_temperature: 22.0}
       windows: [{orientation: S, area_m2: 2.5, g_value: 0.6}]
-      devices: [{entity_id: climate.wz_trv, profile: generic_trv}]
+      devices: [{entity_id: climate.lr_trv, profile: generic_trv}]
 thermalaccountant:
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}]
+    living_room:
+      devices: [{entity_id: climate.lr_trv, type: trv, heating_system_type: radiator}]
       climate_mode: heat_only
       comfort_temp: 21.0
       eco_temp: 18.0
@@ -27,5 +27,5 @@ timeline: []
 expect:
   - {invariant: no_rejected_commands}
   # day 1 stays open on every version: no learned model yet, and the 1 h linear estimate stays below the threshold
-  - {metric: cover.sunny_days_unshaded, entity_id: cover.wohnzimmer_raffstore, max: 1, label: shades on sunny afternoons}
-  - {metric: cover.max_commands_per_day, entity_id: cover.wohnzimmer_raffstore, max: 6, label: few moves per day}
+  - {metric: cover.sunny_days_unshaded, entity_id: cover.living_room_blind, max: 1, label: shades on sunny afternoons}
+  - {metric: cover.max_commands_per_day, entity_id: cover.living_room_blind, max: 6, label: few moves per day}

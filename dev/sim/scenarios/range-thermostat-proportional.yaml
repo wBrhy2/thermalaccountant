@@ -9,18 +9,18 @@ refs: [317]
 tags: [commands, dwell]
 house:
   rooms:
-    schlafzimmer:
+    bedroom:
       devices:
-        - {entity_id: climate.schlafzimmer_thermostat, profile: range_only_thermostat}
+        - {entity_id: climate.bedroom_thermostat, profile: range_only_thermostat}
 thermalaccountant:
   settings:
     compressor_groups: []
   rooms:
-    schlafzimmer:
-      devices: [{entity_id: climate.schlafzimmer_thermostat, type: trv}]
+    bedroom:
+      devices: [{entity_id: climate.bedroom_thermostat, type: trv}]
 expect:
   - {invariant: no_rejected_commands}
   - {invariant: setpoints_within_device_range}
-  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 85}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85}
   # without the dwell the low setpoint followed every sensor step (19.3/h)
-  - {metric: device.commands_per_hour, entity_id: climate.schlafzimmer_thermostat, max: 16}
+  - {metric: device.commands_per_hour, entity_id: climate.bedroom_thermostat, max: 16}

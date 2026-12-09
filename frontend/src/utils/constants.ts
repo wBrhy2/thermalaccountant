@@ -1,3 +1,9 @@
+/**
+ * Locale for Intl number, date and time formatting. Only English ships, so the panel
+ * formats the same on every install: "1,100.5", "48%", 24-hour "18:00" (see hourCycle).
+ */
+export const UI_LOCALE = "en-GB";
+
 /** Far-future sentinel timestamp (year 3000): vacation active indefinitely. */
 export const VACATION_SENTINEL = 32503680000;
 

@@ -9,23 +9,23 @@ duration: 2d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: winter-cold}
 house:
-  building: altbau_unsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: old_unrenovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    arbeitszimmer:
+    study:
       floor_area_m2: 12
       initial: {temperature: 16.0}
       windows: [{orientation: E, area_m2: 1.5}]
       devices: [{entity_id: climate.dyson, profile: dyson_hp}]
-      sensors: {temperature: {entity_id: sensor.az_temp}}
+      sensors: {temperature: {entity_id: sensor.study_temp}}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     control_mode: mpc
   rooms:
-    arbeitszimmer:
+    study:
       devices: [{entity_id: climate.dyson, type: ac}]
-      temperature_sensor: sensor.az_temp
+      temperature_sensor: sensor.study_temp
       climate_mode: heat_only
       comfort_temp: 21.0
 expect:

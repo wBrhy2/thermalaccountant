@@ -300,7 +300,7 @@ export class ThermalAccountantRoomCard extends LitElement {
               live?.current_humidity != null
                 ? html`<div class="target-block">
                     ${localize("card.humidity", l, {
-                      value: formatPercent(live.current_humidity, { language: l }),
+                      value: formatPercent(live.current_humidity),
                     })}
                   </div>`
                 : nothing
@@ -361,7 +361,7 @@ export class ThermalAccountantRoomCard extends LitElement {
             ? html`<span class="mode-pill ${cls}">
                 <span class="mode-dot"></span>
                 ${localize(st.key, this._lang)}${
-                  st.power != null ? ` · ${formatPercent(st.power, { language: this._lang })}` : ""
+                  st.power != null ? ` · ${formatPercent(st.power)}` : ""
                 }
               </span>`
             : nothing
@@ -453,7 +453,7 @@ export class ThermalAccountantRoomCard extends LitElement {
               live.current_humidity != null
                 ? html`<span class="humidity"
                     >${localize("card.humidity", l, {
-                      value: formatPercent(live.current_humidity, { language: l }),
+                      value: formatPercent(live.current_humidity),
                     })}</span
                   >`
                 : nothing
@@ -807,7 +807,7 @@ export class ThermalAccountantRoomCard extends LitElement {
     const next = scheduleNextChange(room, this.hass.states);
     if (next != null && next > now) {
       chips.push({
-        label: localize("detail.override.until_change", l, { time: formatClock(next, l) }),
+        label: localize("detail.override.until_change", l, { time: formatClock(next) }),
         hours: "until",
       });
     }

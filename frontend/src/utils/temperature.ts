@@ -73,12 +73,12 @@ export function isPlausibleTargetTemp(displayValue: unknown, hass: HomeAssistant
   return celsius >= MIN_TARGET_TEMP_C && celsius <= MAX_TARGET_TEMP_C;
 }
 
-/** °C value converted to the display unit and formatted in the user's language. */
+/** °C value converted to the display unit and formatted with English grouping. */
 export function formatTempLocale(
   celsius: number,
   hass: HomeAssistant,
   minDecimals = 1,
   maxDecimals = minDecimals,
 ): string {
-  return formatNumber(toDisplay(celsius, hass), hass, minDecimals, maxDecimals);
+  return formatNumber(toDisplay(celsius, hass), minDecimals, maxDecimals);
 }

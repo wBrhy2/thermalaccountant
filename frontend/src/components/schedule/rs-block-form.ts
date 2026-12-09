@@ -52,7 +52,7 @@ export class RsBlockForm extends LitElement {
   @property({ attribute: false }) public sides = { heat: true, cool: true };
   /** Own temperature preset when switching from comfort (HA unit system). */
   @property({ attribute: false }) public defaults = { heat: 21, cool: 24 };
-  /** "Wohnzimmer 21–24 °C, Bad 22 °C" for the comfort hint. */
+  /** "Living room 21–24 °C, Bathroom 22 °C" for the comfort hint. */
   @property({ type: String }) public comfortText = "";
   @property({ type: String }) public nextDayName = "";
   /** Changes when another block is opened: the draft starts over. */
@@ -275,7 +275,7 @@ export class RsBlockForm extends LitElement {
     const step = usesFahrenheit(this.hass) ? 1 : 0.5;
     const min = Math.ceil(toDisplay(MIN_TARGET_TEMP_C, this.hass));
     const max = Math.floor(toDisplay(MAX_TARGET_TEMP_C, this.hass));
-    const fmt = (v: number) => `${formatNumber(v, this.hass, 0, 1)}\u00a0${tempUnit(this.hass)}`;
+    const fmt = (v: number) => `${formatNumber(v, 0, 1)}\u00a0${tempUnit(this.hass)}`;
     const both = this.sides.heat && this.sides.cool;
     return html`
       ${

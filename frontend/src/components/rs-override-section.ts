@@ -231,7 +231,7 @@ export class RsOverrideSection extends LitElement {
     if (next != null) {
       options.push({
         value: AUTO,
-        label: localize("detail.override.until_change", l, { time: formatClock(next, l) }),
+        label: localize("detail.override.until_change", l, { time: formatClock(next) }),
       });
     }
     for (const h of OVERRIDE_DURATIONS_H) {

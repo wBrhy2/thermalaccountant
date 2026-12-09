@@ -9,20 +9,20 @@ tags: [ac, ufh, mpc]
 duration: 4d
 house:
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - {entity_id: climate.wz_fbh, profile: ufh_zone}
-        - {entity_id: climate.wz_ac, profile: generic_split_ac, cool_capacity_w: 3500}
+        - {entity_id: climate.lr_ufh, profile: ufh_zone}
+        - {entity_id: climate.lr_ac, profile: generic_split_ac, cool_capacity_w: 3500}
 thermalaccountant:
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - {entity_id: climate.wz_fbh, type: trv, heating_system_type: underfloor, setpoint_mode: direct}
-        - {entity_id: climate.wz_ac, type: ac}
+        - {entity_id: climate.lr_ufh, type: trv, heating_system_type: underfloor, setpoint_mode: direct}
+        - {entity_id: climate.lr_ac, type: ac}
       climate_mode: auto
       comfort_heat: 21.0
       eco_heat: 18.0
 expect:
   - {invariant: no_rejected_commands}
   - {invariant: min_run_commanded}
-  - {metric: comfort.overshoot_kh, room: wohnzimmer, max: 9}
+  - {metric: comfort.overshoot_kh, room: living_room, max: 9}

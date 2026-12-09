@@ -3,6 +3,7 @@
  * cuts its days in (rhythm rows, "today"). One day format for the whole page.
  */
 import type { HomeAssistant } from "../types";
+import { UI_LOCALE } from "./constants";
 
 const DAY_MS = 86_400_000;
 
@@ -78,37 +79,42 @@ export function sameDayInZone(a: number, b: number, timeZone: string | undefined
   return isoDateInZone(a, timeZone) === isoDateInZone(b, timeZone);
 }
 
-/** "11. Nov." – the one day format of the analytics page. */
-export function formatDay(ms: number, language: string, timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", timeZone }).format(ms);
-}
-
-/** "14:20" */
-export function formatClock(ms: number, language: string, timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", timeZone }).format(
+/** "11 Nov" – the one day format of the analytics page. */
+export function formatDay(ms: number, timeZone: string | undefined): string {
+  return new Intl.DateTimeFormat(UI_LOCALE, { day: "numeric", month: "short", timeZone }).format(
     ms,
   );
 }
 
-/** "11. Nov., 14:20" */
-export function formatDayTime(ms: number, language: string, timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat(language, {
-    day: "numeric",
-    month: "short",
+/** "14:20" */
+export function formatClock(ms: number, timeZone: string | undefined): string {
+  return new Intl.DateTimeFormat(UI_LOCALE, {
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
     timeZone,
   }).format(ms);
 }
 
-/** A calendar date ("2026-11-11") in the user's language, independent of any zone. */
+/** "11 Nov, 14:20" */
+export function formatDayTime(ms: number, timeZone: string | undefined): string {
+  return new Intl.DateTimeFormat(UI_LOCALE, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(ms);
+}
+
+/** A calendar date ("2026-11-11") as "11 Nov", independent of any zone. */
 export function formatIsoDay(
   isoDate: string,
-  language: string,
   options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" },
 ): string {
   const [y, m, d] = isoDate.split("-").map(Number);
-  return new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" }).format(
+  return new Intl.DateTimeFormat(UI_LOCALE, { ...options, timeZone: "UTC" }).format(
     Date.UTC(y, m - 1, d, 12),
   );
 }

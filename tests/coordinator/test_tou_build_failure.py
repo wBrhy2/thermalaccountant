@@ -57,9 +57,9 @@ async def test_emergency_fallback_keeps_only_the_reported_period(hass, mock_conf
     rate = MagicMock()
     rate.state = "0.037"
     rate.attributes = {"unit_of_measurement": "CAD/kWh"}
-    hass.states.get = MagicMock(side_effect={"sensor.tarif": state, "sensor.rate": rate}.get)
+    hass.states.get = MagicMock(side_effect={"sensor.tariff": state, "sensor.rate": rate}.get)
     mgr = TouManager(hass)
-    mgr.emergency_timeline({"tou_period_entity": "sensor.tarif", "tou_rate_entity": "sensor.rate"})
+    mgr.emergency_timeline({"tou_period_entity": "sensor.tariff", "tou_rate_entity": "sensor.rate"})
     timeline = mgr.timeline
     assert timeline is not None
     assert timeline.current_tier == TOU_TIER_ULTRA_LOW

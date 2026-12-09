@@ -6,7 +6,7 @@ import { floorGroups, type AreaInfo } from "../../utils/dashboard";
 import { hasDevices } from "../../utils/room-state";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { formatTempLocale, tempUnit } from "../../utils/temperature";
-import { VACATION_SENTINEL } from "../../utils/constants";
+import { VACATION_SENTINEL, UI_LOCALE } from "../../utils/constants";
 import { tokens } from "../../styles/tokens";
 import { dashboardStyles } from "./dashboard-styles";
 import "./rs-room-card";
@@ -105,7 +105,7 @@ export class RsDashboard extends LitElement {
     const level = s.touLevel;
     const vacationUntil =
       s.vacationActive && s.vacationUntil && s.vacationUntil < VACATION_SENTINEL
-        ? new Intl.DateTimeFormat(l, { day: "numeric", month: "short" }).format(
+        ? new Intl.DateTimeFormat(UI_LOCALE, { day: "numeric", month: "short" }).format(
             new Date(s.vacationUntil * 1000),
           )
         : null;

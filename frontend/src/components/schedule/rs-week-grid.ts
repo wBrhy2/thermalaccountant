@@ -19,7 +19,7 @@ import type { RsMenuItem } from "../shared/rs-menu";
 import "../shared/rs-menu";
 
 export interface BlockLook {
-  /** Text inside a wide block ("Komfort", "21–24°"). */
+  /** Text inside a wide block ("Comfort", "21–24°"). */
   label: string;
   /** Text for narrow blocks ("21°"); empty shows nothing. */
   short: string;

@@ -13,9 +13,9 @@ thermalaccountant:
   settings:
     weather_entity-: ~
 timeline:
-  - {at: "+4d", do: entity.unavailable, entity_id: sensor.aussen_temp}
+  - {at: "+4d", do: entity.unavailable, entity_id: sensor.outdoor_temp}
 expect:
   - {invariant: no_rejected_commands}
-  - {check: "room.wohnzimmer.mode == 'cooling' or room.wohnzimmer.current_temp <= 25.0", at: "+4d14h", label: cools without an outdoor reading (14:00)}
-  - {check: "room.wohnzimmer.mode == 'cooling' or room.wohnzimmer.current_temp <= 25.0", at: "+4d16h", label: cools without an outdoor reading (16:00)}
-  - {check: "true_temp('wohnzimmer') < 26.0", at: "+4d17h", label: room stays near its target without an outdoor reading}
+  - {check: "room.living_room.mode == 'cooling' or room.living_room.current_temp <= 25.0", at: "+4d14h", label: cools without an outdoor reading (14:00)}
+  - {check: "room.living_room.mode == 'cooling' or room.living_room.current_temp <= 25.0", at: "+4d16h", label: cools without an outdoor reading (16:00)}
+  - {check: "true_temp('living_room') < 26.0", at: "+4d17h", label: room stays near its target without an outdoor reading}

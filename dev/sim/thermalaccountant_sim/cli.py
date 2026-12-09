@@ -792,13 +792,13 @@ def _parser() -> argparse.ArgumentParser:
     world.set_defaults(func=cmd_world)
 
     shot = sub.add_parser(
-        "shot", help="screenshot the UI, e.g. sim shot main --path /thermalaccountant/room/wohnzimmer --viewport mobile"
+        "shot", help="screenshot the UI, e.g. sim shot main --path /thermalaccountant/room/living_room --viewport mobile"
     )
     shot.add_argument("name", nargs="?", default="main")
     shot.add_argument("--path", default="/thermalaccountant")
     shot.add_argument("--viewport", default="desktop", choices=["desktop", "mobile", "tablet"])
     shot.add_argument("--dark", action="store_true")
-    shot.add_argument("--lang", default="de")
+    shot.add_argument("--lang", default="en")
     shot.add_argument("--wait", type=float, default=4.0, help="seconds to let the panel settle")
     shot.add_argument("--full", action="store_true", help="full page")
     shot.add_argument(

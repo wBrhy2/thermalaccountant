@@ -14,7 +14,7 @@ export class RsStepper extends LitElement {
   @property({ type: Number }) public min = -Infinity;
   @property({ type: Number }) public max = Infinity;
   @property({ type: Number }) public step = 1;
-  /** Accessible name of the group (e.g. "Heizen unter"). */
+  /** Accessible name of the group (e.g. "Heat to"). */
   @property({ type: String }) public label = "";
   @property({ type: String }) public display = "";
   @property({ type: Boolean, reflect: true }) public disabled = false;

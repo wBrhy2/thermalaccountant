@@ -140,7 +140,7 @@ def load_scenario_dict(data: dict[str, Any]) -> Scenario:
     start = parse_start(data.get("start"), loc.time_zone)
     duration = parse_duration(data.get("duration", "1d"), "duration")
     house = data.get("house") or {}
-    building = house.get("building", "bestand_teilsaniert")
+    building = house.get("building", "partly_renovated")
 
     floors = {str(k): str(v) for k, v in (house.get("floors") or {}).items()}
     rooms: dict[str, RoomSpec] = {}

@@ -3,9 +3,9 @@ import type { HomeAssistant } from "../types";
 /** Home Assistant's slugify as the mobile app uses it for its notify service name. */
 export function slugify(value: string): string {
   return value
-    .replace(/ß/g, "ss")
+    .replace(/\u00df/g, "ss")
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/['’]+/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")

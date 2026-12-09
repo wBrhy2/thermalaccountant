@@ -12,42 +12,42 @@ duration: 2d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate, fixed: {cloud: 30}}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    schlafzimmer:
+    bedroom:
       floor_area_m2: 16
       exterior_wall_m2: 11
       initial: {temperature: 21.0, mass_temperature: 21.0}
-      windows: [{orientation: W, area_m2: 1.8, sensor: binary_sensor.sz_fenster}]
-      covers: [{entity_id: cover.sz_rollo, profile: roller_shutter}]
-      devices: [{entity_id: climate.sz_trv, profile: generic_trv}]
+      windows: [{orientation: W, area_m2: 1.8, sensor: binary_sensor.br_window}]
+      covers: [{entity_id: cover.br_blind, profile: roller_shutter}]
+      devices: [{entity_id: climate.br_trv, profile: generic_trv}]
       sensors:
-        temperature: {entity_id: sensor.sz_temp}
+        temperature: {entity_id: sensor.br_temp}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
   rooms:
-    schlafzimmer:
-      devices: [{entity_id: climate.sz_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.sz_temp
-      window_sensors: [binary_sensor.sz_fenster]
+    bedroom:
+      devices: [{entity_id: climate.br_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.br_temp
+      window_sensors: [binary_sensor.br_window]
       climate_mode: heat_only
       comfort_temp: 19.0
-      covers: [cover.sz_rollo]
+      covers: [cover.br_blind]
       covers_auto_enabled: true
       covers_night_close: true
       covers_night_position: 0
       covers_window_hold: true
 timeline:
   # sunset ~21:33, sunrise ~04:43 local
-  - {at: "+0d20h", do: window.open, entity_id: binary_sensor.sz_fenster, for: 3h30m}
-  - {at: "+1d04h", do: window.open, entity_id: binary_sensor.sz_fenster, for: 2h}
+  - {at: "+0d20h", do: window.open, entity_id: binary_sensor.br_window, for: 3h30m}
+  - {at: "+1d04h", do: window.open, entity_id: binary_sensor.br_window, for: 2h}
 expect:
   - {invariant: no_rejected_commands}
   - {invariant: no_cover_lowered_over_open_window}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+0d23h00m", label: open window keeps the blind up after sunset}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+0d23h45m", label: night close follows once the window is shut}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+1d05h30m", label: blind opens at sunrise with the window open}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+1d22h30m", label: night close as usual with the window shut}
+  - {check: "cover('cover.br_blind').position > 90", at: "+0d23h00m", label: open window keeps the blind up after sunset}
+  - {check: "cover('cover.br_blind').position < 10", at: "+0d23h45m", label: night close follows once the window is shut}
+  - {check: "cover('cover.br_blind').position > 90", at: "+1d05h30m", label: blind opens at sunrise with the window open}
+  - {check: "cover('cover.br_blind').position < 10", at: "+1d22h30m", label: night close as usual with the window shut}

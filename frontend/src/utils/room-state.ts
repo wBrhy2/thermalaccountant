@@ -13,7 +13,7 @@ import type {
 import { localize, type TranslationKey } from "./localize";
 import type { EffectiveOverride } from "./override";
 import { formatMinutes, formatNumber, formatRemaining } from "./format";
-import { VACATION_SENTINEL } from "./constants";
+import { VACATION_SENTINEL, UI_LOCALE } from "./constants";
 import { serverNow } from "./server-clock";
 
 /**
@@ -212,14 +212,15 @@ const OVERRIDE_TYPE_KEYS: Record<OverrideType, TranslationKey> = {
   custom: "override.custom",
 };
 
-/** "18:00", or "Fr 18:00" when the time is not today. */
-export function formatClock(unixS: number, language: string, now = Date.now()): string {
+/** "18:00", or "Fri 18:00" when the time is not today. */
+export function formatClock(unixS: number, now = Date.now()): string {
   const d = new Date(unixS * 1000);
   const sameDay = new Date(now).toDateString() === d.toDateString();
-  return new Intl.DateTimeFormat(language, {
+  return new Intl.DateTimeFormat(UI_LOCALE, {
     ...(sameDay ? {} : { weekday: "short" }),
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
   }).format(d);
 }
 
@@ -246,7 +247,7 @@ export function roomHints(
       key: critical ? "card.mold_critical" : "card.mold_warning",
     });
   }
-  const air = airQualityHint(live, ctx.language);
+  const air = airQualityHint(live);
   if (air) hints.push(air);
   if (kind !== "controlled") return hints;
 
@@ -296,7 +297,7 @@ export function roomHints(
         icon,
         severity: "info",
         key: "card.hint.override_until",
-        params: { type, time: formatClock(live.override_until, ctx.language, ctx.now) },
+        params: { type, time: formatClock(live.override_until, ctx.now) },
       });
     } else {
       hints.push({
@@ -342,7 +343,7 @@ export function roomHints(
       severity: "info",
       key: "card.mold_prevention",
       params: {
-        delta: `${formatNumber(ctx.displayDelta(live.mold_prevention_delta), { language: ctx.language })} ${ctx.unit}`,
+        delta: `${formatNumber(ctx.displayDelta(live.mold_prevention_delta))} ${ctx.unit}`,
       },
     });
   }
@@ -354,7 +355,7 @@ export function roomHints(
       severity: "info",
       key: price.charging ? "card.hint.price_cheap" : "card.hint.price_expensive",
       params: {
-        delta: `${new Intl.NumberFormat(ctx.language, { signDisplay: "always", maximumFractionDigits: 1 }).format(ctx.displayDelta(price.delta))} ${ctx.unit}`,
+        delta: `${new Intl.NumberFormat(UI_LOCALE, { signDisplay: "always", maximumFractionDigits: 1 }).format(ctx.displayDelta(price.delta))} ${ctx.unit}`,
       },
     });
   }
@@ -369,7 +370,7 @@ export function roomHints(
       key: cooling ? "card.hint.precool" : "card.hint.preheat",
       params: {
         temp: `${ctx.formatTemp(live.preheat.target)}\u00a0${ctx.unit}`,
-        time: formatClock(live.preheat.at, ctx.language, ctx.now),
+        time: formatClock(live.preheat.at, ctx.now),
       },
     });
   }
@@ -412,7 +413,7 @@ export function setbackHint(live: RoomLiveData, language: string): RoomHint | nu
 }
 
 /** Stale or polluted air (#267): the CO2 reading when that is the reason, and whether ThermalAccountant ventilates. */
-function airQualityHint(live: NonNullable<RoomConfig["live"]>, language: string): RoomHint | null {
+function airQualityHint(live: NonNullable<RoomConfig["live"]>): RoomHint | null {
   if (!live.air_quality_bad) return null;
   const venting = !!live.ventilation_active;
   if (live.air_quality_reason === "co2" && live.co2 != null) {
@@ -421,7 +422,7 @@ function airQualityHint(live: NonNullable<RoomConfig["live"]>, language: string)
       icon: "mdi:molecule-co2",
       severity: "warn",
       key: venting ? "card.hint.air_co2_venting" : "card.hint.air_co2",
-      params: { value: formatNumber(Math.round(live.co2), { language }) },
+      params: { value: formatNumber(Math.round(live.co2)) },
     };
   }
   return {
@@ -526,10 +527,10 @@ export function targetReason(
       const left = formatRemaining(until, l, nowMs / 1000);
       detail = left
         ? localize("detail.reason.until_left", l, {
-            time: formatClock(until, l, nowMs),
+            time: formatClock(until, nowMs),
             left,
           })
-        : localize("detail.reason.until", l, { time: formatClock(until, l, nowMs) });
+        : localize("detail.reason.until", l, { time: formatClock(until, nowMs) });
     }
     return {
       icon: OVERRIDE_ICONS[override.type],
@@ -545,7 +546,7 @@ export function targetReason(
       detail:
         until && until < VACATION_SENTINEL
           ? localize("detail.reason.until", l, {
-              time: new Intl.DateTimeFormat(l, {
+              time: new Intl.DateTimeFormat(UI_LOCALE, {
                 day: "numeric",
                 month: "short",
                 hour: "2-digit",
@@ -594,7 +595,7 @@ export function targetReason(
     : localize(on && !vacant ? "override.comfort" : "override.eco", l);
   const next = scheduleNextChange(config, ctx.states);
   let detail = next
-    ? localize("detail.reason.phase_until", l, { phase, time: formatClock(next, l, nowMs) })
+    ? localize("detail.reason.phase_until", l, { phase, time: formatClock(next, nowMs) })
     : phase;
   if (vacant && on) detail = `${localize("card.hint.vacant", l)} · ${detail}`;
   return { icon: "mdi:calendar-clock", label: name, detail };

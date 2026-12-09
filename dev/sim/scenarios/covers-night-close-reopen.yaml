@@ -17,51 +17,51 @@ duration: 4d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate, fixed: {cloud: 60}}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    schlafzimmer:
+    bedroom:
       floor_area_m2: 16
       exterior_wall_m2: 11
       initial: {temperature: 19.0, mass_temperature: 19.0}
       windows: [{orientation: S, area_m2: 1.8}, {orientation: S, area_m2: 1.6}]
-      covers: [{entity_id: cover.sz_rollo, profile: roller_shutter}, {entity_id: cover.sz_tuer, profile: roller_shutter}]
-      devices: [{entity_id: climate.sz_trv, profile: generic_trv}]
+      covers: [{entity_id: cover.br_blind, profile: roller_shutter}, {entity_id: cover.br_door, profile: roller_shutter}]
+      devices: [{entity_id: climate.br_trv, profile: generic_trv}]
       sensors:
-        temperature: {entity_id: sensor.sz_temp}
+        temperature: {entity_id: sensor.br_temp}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
   rooms:
-    schlafzimmer:
-      devices: [{entity_id: climate.sz_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.sz_temp
+    bedroom:
+      devices: [{entity_id: climate.br_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.br_temp
       climate_mode: heat_only
       comfort_temp: 19.0
-      covers: [cover.sz_rollo, cover.sz_tuer]
-      cover_min_positions: {cover.sz_tuer: 30}
+      covers: [cover.br_blind, cover.br_door]
+      cover_min_positions: {cover.br_door: 30}
       covers_auto_enabled: true
       covers_night_close: true
       covers_night_position: 0
       covers_night_close_offset_minutes: 60
 timeline:
   - {at: "+1d14h", do: thermalaccountant.reload}
-  - {at: "+2d18h", do: thermalaccountant.ws, type: thermalaccountant/override/set, area_id: schlafzimmer, override_type: boost, duration: 6}
+  - {at: "+2d18h", do: thermalaccountant.ws, type: thermalaccountant/override/set, area_id: bedroom, override_type: boost, duration: 6}
   - {at: "+3d14h", do: ha.restart}
 expect:
   - {invariant: no_rejected_commands}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+0d04h50m", label: still open before sunset plus offset}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+0d06h00m", label: night close after sunset plus offset}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+0d20h00m", label: still closed at sunrise (offset +60)}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+0d22h00m", label: opens in the morning}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+1d06h00m", label: second night close}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+1d22h00m", label: opens after a reload in the night}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+2d06h00m", label: third night close}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+2d22h00m", label: opens with a room override running}
-  - {check: "cover('cover.sz_rollo').position < 10", at: "+3d06h00m", label: fourth night close}
-  - {check: "cover('cover.sz_rollo').position > 90", at: "+3d22h00m", label: opens after a restart in the night}
-  - {metric: cover.max_commands_per_day, entity_id: cover.sz_rollo, max: 3, label: cover moves per day}
-  - {check: "cover('cover.sz_tuer').position > 25 and cover('cover.sz_tuer').position < 35", at: "+0d06h00m", label: door shutter stops at its minimum}
-  - {check: "cover('cover.sz_tuer').position > 90", at: "+0d22h00m", label: door shutter opens in the morning}
-  - {metric: cover.max_commands_per_day, entity_id: cover.sz_tuer, max: 3, label: door shutter not resent every cycle}
+  - {check: "cover('cover.br_blind').position > 90", at: "+0d04h50m", label: still open before sunset plus offset}
+  - {check: "cover('cover.br_blind').position < 10", at: "+0d06h00m", label: night close after sunset plus offset}
+  - {check: "cover('cover.br_blind').position < 10", at: "+0d20h00m", label: still closed at sunrise (offset +60)}
+  - {check: "cover('cover.br_blind').position > 90", at: "+0d22h00m", label: opens in the morning}
+  - {check: "cover('cover.br_blind').position < 10", at: "+1d06h00m", label: second night close}
+  - {check: "cover('cover.br_blind').position > 90", at: "+1d22h00m", label: opens after a reload in the night}
+  - {check: "cover('cover.br_blind').position < 10", at: "+2d06h00m", label: third night close}
+  - {check: "cover('cover.br_blind').position > 90", at: "+2d22h00m", label: opens with a room override running}
+  - {check: "cover('cover.br_blind').position < 10", at: "+3d06h00m", label: fourth night close}
+  - {check: "cover('cover.br_blind').position > 90", at: "+3d22h00m", label: opens after a restart in the night}
+  - {metric: cover.max_commands_per_day, entity_id: cover.br_blind, max: 3, label: cover moves per day}
+  - {check: "cover('cover.br_door').position > 25 and cover('cover.br_door').position < 35", at: "+0d06h00m", label: door shutter stops at its minimum}
+  - {check: "cover('cover.br_door').position > 90", at: "+0d22h00m", label: door shutter opens in the morning}
+  - {metric: cover.max_commands_per_day, entity_id: cover.br_door, max: 3, label: door shutter not resent every cycle}

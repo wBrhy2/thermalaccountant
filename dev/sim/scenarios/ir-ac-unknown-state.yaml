@@ -7,11 +7,11 @@ description: >
 refs: [416]
 house:
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - entity_id: climate.wz_ir_ac
+        - entity_id: climate.lr_ir_ac
           profile: broadlink_ir_ac
           quirks: [{type: no_state_feedback, state: unknown}]
 expect:
-  - {metric: device.redundant_commands, entity_id: climate.wz_ir_ac, max: 120, label: unchanged frames stay at the 30 min reassert rate}
+  - {metric: device.redundant_commands, entity_id: climate.lr_ir_ac, max: 120, label: unchanged frames stay at the 30 min reassert rate}
   - {invariant: no_rejected_commands}

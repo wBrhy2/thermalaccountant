@@ -16,18 +16,18 @@ tags: [preview, tou]
 
 helpers:
   input_number:
-    strompreis: {name: Strompreis, min: 0.0, max: 0.4, step: 0.001, initial: 0.22}
+    power_price: {name: Electricity price, min: 0.0, max: 0.4, step: 0.001, initial: 0.22}
   input_select:
-    tarifperiode:
-      name: Tarifperiode
+    tariff_period:
+      name: Tariff period
       options: ["On-Peak", "Mid-Peak", "Off-Peak", "Ultra-Low Overnight"]
       initial: "On-Peak"
 
 thermalaccountant:
   settings:
     tou_enabled: true
-    tou_rate_entity: input_number.strompreis
-    tou_period_entity: input_select.tarifperiode
+    tou_rate_entity: input_number.power_price
+    tou_period_entity: input_select.tariff_period
     tou_price_weighting: true
     tou_peak_threshold: 0.20
     tou_mid_threshold: 0.12
@@ -35,40 +35,40 @@ thermalaccountant:
     tou_coast_rules:
       - id: peak-coast
         name: Coast through peaks
-        rooms: [wohnzimmer, kueche]
+        rooms: [living_room, kitchen]
         trigger: {from_tier: "", to_tier: peak}
         coast_temp: 18.5
         end: {mode: duration, value: 300}
         post_hold: schedule
       - id: morning-carry
         name: Carry the pre-charge until 07:00
-        rooms: [schlafzimmer]
+        rooms: [bedroom]
         trigger: {from_tier: ultra_low, to_tier: mid}
         coast_temp: 19.0
         end: {mode: clock, value: "07:00"}
         post_hold: stay
   rooms:
-    wohnzimmer: {tou_mode: setback_boost, tou_max_boost: 23.0}
-    kueche: {tou_mode: setback}
-    schlafzimmer: {tou_mode: setback}
-    buero: {tou_mode: setback_boost, tou_max_boost: 22.0, tou_boost_unoccupied: true}
+    living_room: {tou_mode: setback_boost, tou_max_boost: 23.0}
+    kitchen: {tou_mode: setback}
+    bedroom: {tou_mode: setback}
+    office: {tou_mode: setback_boost, tou_max_boost: 22.0, tou_boost_unoccupied: true}
 
 timeline:
   # Day 1 of the catch-up: full tariff cycle ...
-  - {at: "+5h",  do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "Mid-Peak"}}
-  - {at: "+5h",  do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.13}}
-  - {at: "+11h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "Off-Peak"}}
-  - {at: "+11h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.08}}
-  - {at: "+17h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "Ultra-Low Overnight"}}
-  - {at: "+17h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.04}}
+  - {at: "+5h",  do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "Mid-Peak"}}
+  - {at: "+5h",  do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.13}}
+  - {at: "+11h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "Off-Peak"}}
+  - {at: "+11h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.08}}
+  - {at: "+17h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "Ultra-Low Overnight"}}
+  - {at: "+17h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.04}}
   # ... and day 2, ending in a fresh peak ~2 h before real "now".
-  - {at: "+24h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "On-Peak"}}
-  - {at: "+24h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.22}}
-  - {at: "+29h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "Mid-Peak"}}
-  - {at: "+29h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.13}}
-  - {at: "+35h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "Off-Peak"}}
-  - {at: "+35h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.08}}
-  - {at: "+41h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "Ultra-Low Overnight"}}
-  - {at: "+41h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.04}}
-  - {at: "+46h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tarifperiode, option: "On-Peak"}}
-  - {at: "+46h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.strompreis, value: 0.22}}
+  - {at: "+24h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "On-Peak"}}
+  - {at: "+24h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.22}}
+  - {at: "+29h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "Mid-Peak"}}
+  - {at: "+29h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.13}}
+  - {at: "+35h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "Off-Peak"}}
+  - {at: "+35h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.08}}
+  - {at: "+41h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "Ultra-Low Overnight"}}
+  - {at: "+41h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.04}}
+  - {at: "+46h", do: ha.service, service: input_select.select_option, data: {entity_id: input_select.tariff_period, option: "On-Peak"}}
+  - {at: "+46h", do: ha.service, service: input_number.set_value, data: {entity_id: input_number.power_price, value: 0.22}}

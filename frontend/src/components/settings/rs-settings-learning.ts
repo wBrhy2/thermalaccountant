@@ -119,7 +119,7 @@ export class RsSettingsLearning extends RsSettingsBase {
     const l = this.hass.language;
     const paused = this.learningDisabledRooms.includes(areaId);
     const state = learningState(config, paused, this.controlMode);
-    const confidence = formatPercent(Math.round((config.live?.confidence ?? 0) * 100), this.hass);
+    const confidence = formatPercent(Math.round((config.live?.confidence ?? 0) * 100));
     const stateText = localize(STATE_KEYS[state], l, { confidence });
     const hours = paused
       ? null

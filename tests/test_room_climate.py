@@ -99,10 +99,10 @@ def _written(store) -> dict:
 
 def test_ids_and_name(setup):
     make, *_ = setup
-    entity = make(_room(display_name="Wohnzimmer"))
+    entity = make(_room(display_name="Living room"))
     assert entity.unique_id == "thermalaccountant_living_room_climate"
     assert entity.entity_id == "climate.thermalaccountant_living_room"
-    assert entity.name == "Wohnzimmer"
+    assert entity.name == "Living room"
 
 
 def test_name_falls_back_to_area_name(setup):

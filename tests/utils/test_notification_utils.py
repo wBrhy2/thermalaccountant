@@ -100,7 +100,7 @@ async def test_notify_entity_gets_message_and_title_only():
     targets = [{"entity_id": "notify.pixel_9", "person_entity": "", "notify_when": "always"}]
 
     with patch("custom_components.thermalaccountant.utils.notification_utils.async_create") as mock_create:
-        await _send(hass, "living_room", "Wohnzimmer", targets, "Alert", "ThermalAccountant")
+        await _send(hass, "living_room", "Living room", targets, "Alert", "ThermalAccountant")
 
     hass.services.async_call.assert_awaited_once_with(
         "notify",
@@ -119,7 +119,7 @@ async def test_unavailable_notify_entity_counts_as_failed():
     targets = [{"entity_id": "notify.pixel_9", "person_entity": "", "notify_when": "always"}]
 
     with patch("custom_components.thermalaccountant.utils.notification_utils.async_create") as mock_create:
-        await _send(hass, "living_room", "Wohnzimmer", targets, "Alert", "ThermalAccountant")
+        await _send(hass, "living_room", "Living room", targets, "Alert", "ThermalAccountant")
 
     hass.services.async_call.assert_not_awaited()
     mock_create.assert_called_once()
@@ -131,7 +131,7 @@ async def test_other_legacy_services_get_no_data():
     hass = _notify_hass(legacy=frozenset({"signal_home"}))
     targets = [{"entity_id": "notify.signal_home", "person_entity": "", "notify_when": "always"}]
 
-    await _send(hass, "living_room", "Wohnzimmer", targets, "Alert", "ThermalAccountant")
+    await _send(hass, "living_room", "Living room", targets, "Alert", "ThermalAccountant")
 
     hass.services.async_call.assert_awaited_once_with(
         "notify", "signal_home", {"message": "Alert", "title": "ThermalAccountant"}, blocking=True
@@ -152,7 +152,7 @@ async def test_delivery_waits_in_the_background_and_a_hanging_push_falls_back(mo
     targets = [{"entity_id": "notify.pixel_9", "person_entity": "", "notify_when": "always"}]
 
     with patch("custom_components.thermalaccountant.utils.notification_utils.async_create") as mock_create:
-        task = await async_send_mold_notification(hass, "living_room", "Wohnzimmer", targets, "Alert", "ThermalAccountant")
+        task = await async_send_mold_notification(hass, "living_room", "Living room", targets, "Alert", "ThermalAccountant")
         assert task is not None and not task.done()
         mock_create.assert_not_called()
         await task
@@ -167,7 +167,7 @@ async def test_legacy_notify_service_keeps_tag_and_group():
     targets = [{"entity_id": "notify.mobile_app_phone_a", "person_entity": "", "notify_when": "always"}]
 
     with patch("custom_components.thermalaccountant.utils.notification_utils.async_create") as mock_create:
-        await _send(hass, "bedroom", "Schlafzimmer", targets, "Prevention active", "ThermalAccountant", tag_suffix="prevention")
+        await _send(hass, "bedroom", "Bedroom", targets, "Prevention active", "ThermalAccountant", tag_suffix="prevention")
 
     hass.services.async_call.assert_awaited_once_with(
         "notify",
@@ -192,7 +192,7 @@ async def test_unknown_notify_target_falls_back_to_persistent():
         patch("custom_components.thermalaccountant.utils.notification_utils.async_create") as mock_create,
         patch("custom_components.thermalaccountant.utils.notification_utils._LOGGER") as log,
     ):
-        await _send(hass, "living_room", "Wohnzimmer", targets, "Alert", "ThermalAccountant")
+        await _send(hass, "living_room", "Living room", targets, "Alert", "ThermalAccountant")
 
     hass.services.async_call.assert_not_awaited()
     mock_create.assert_called_once()
@@ -213,7 +213,7 @@ async def test_one_target_failing_does_not_drop_the_others():
         patch("custom_components.thermalaccountant.utils.notification_utils.async_create") as mock_create,
         patch("custom_components.thermalaccountant.utils.notification_utils._LOGGER") as log,
     ):
-        await _send(hass, "living_room", "Wohnzimmer", targets, "Alert", "ThermalAccountant")
+        await _send(hass, "living_room", "Living room", targets, "Alert", "ThermalAccountant")
 
     assert hass.services.async_call.await_count == 2
     mock_create.assert_not_called()
@@ -233,7 +233,7 @@ async def test_send_notification_with_targets():
     await _send(
         hass,
         "living_room",
-        "Wohnzimmer",
+        "Living room",
         targets,
         message="Test mold alert",
         title="ThermalAccountant: Test",
@@ -265,7 +265,7 @@ async def test_send_notification_home_only_skips_away():
         await _send(
             hass,
             "living_room",
-            "Wohnzimmer",
+            "Living room",
             targets,
             message="Test",
             title="Test",
@@ -294,7 +294,7 @@ async def test_send_notification_home_only_sends_when_home():
     await _send(
         hass,
         "living_room",
-        "Wohnzimmer",
+        "Living room",
         targets,
         message="Test",
         title="Test",
@@ -312,7 +312,7 @@ async def test_send_notification_no_targets_persistent():
         await _send(
             hass,
             "living_room",
-            "Wohnzimmer",
+            "Living room",
             [],
             message="Test mold alert",
             title="ThermalAccountant: Test",
@@ -345,7 +345,7 @@ async def test_send_notification_person_unavailable_treated_as_home():
     await _send(
         hass,
         "living_room",
-        "Wohnzimmer",
+        "Living room",
         targets,
         message="Test",
         title="Test",
@@ -390,7 +390,7 @@ async def test_send_notification_skips_target_with_empty_entity_id():
         await _send(
             hass,
             "living_room",
-            "Wohnzimmer",
+            "Living room",
             targets,
             message="Test",
             title="Test",
@@ -412,7 +412,7 @@ async def test_send_notification_service_exception_triggers_fallback():
         await _send(
             hass,
             "living_room",
-            "Wohnzimmer",
+            "Living room",
             targets,
             message="Test",
             title="Test",

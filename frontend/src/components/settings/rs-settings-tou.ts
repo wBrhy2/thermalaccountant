@@ -45,6 +45,7 @@ import {
 } from "../../utils/temperature";
 import { RsSettingsBase } from "./rs-settings-base";
 import "../shared/rs-duration-field";
+import { UI_LOCALE } from "../../utils/constants";
 
 const TOU_TIERS: TouTier[] = ["peak", "mid", "off", "ultra_low"];
 const ANY_TIER = "__any";
@@ -913,7 +914,7 @@ export class RsSettingsTou extends RsSettingsBase {
   // ---- Tier dictionary: what the bound sources actually feed ----
 
   private _num(n: number): string {
-    return new Intl.NumberFormat(this.hass.language, { maximumFractionDigits: 4 }).format(n);
+    return new Intl.NumberFormat(UI_LOCALE, { maximumFractionDigits: 4 }).format(n);
   }
 
   private _rateText(info: TouTierInfoTier | undefined, unit: string, l: string): string {
@@ -936,7 +937,7 @@ export class RsSettingsTou extends RsSettingsBase {
   }
 
   private _clock(ts: number): string {
-    return new Date(ts * 1000).toLocaleTimeString(this.hass.language || undefined, {
+    return new Date(ts * 1000).toLocaleTimeString(UI_LOCALE, {
       hour: "2-digit",
       minute: "2-digit",
     });

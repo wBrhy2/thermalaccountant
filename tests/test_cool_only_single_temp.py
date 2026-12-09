@@ -34,25 +34,25 @@ def test_cap_cool_only_heat(heat, cool, mode, expected):
 
 @pytest.mark.asyncio
 async def test_api_create_with_single_temps_sets_the_cool_side(store):
-    room = await store.async_save_room("buero", {"climate_mode": "cool_only", "comfort_temp": 24.5, "eco_temp": 28.0})
+    room = await store.async_save_room("office", {"climate_mode": "cool_only", "comfort_temp": 24.5, "eco_temp": 28.0})
     assert room["comfort_cool"] == 24.5
     assert room["eco_cool"] == 28.0
 
 
 @pytest.mark.asyncio
 async def test_api_update_with_single_temps_sets_the_cool_side(store):
-    await store.async_save_room("buero", {"climate_mode": "cool_only", "comfort_cool": 23.0})
-    room = await store.async_save_room("buero", {"comfort_temp": 25.0})
+    await store.async_save_room("office", {"climate_mode": "cool_only", "comfort_cool": 23.0})
+    room = await store.async_save_room("office", {"comfort_temp": 25.0})
     assert room["comfort_cool"] == 25.0
 
 
 @pytest.mark.asyncio
 async def test_panel_values_and_other_modes_are_untouched(store):
     panel = await store.async_save_room(
-        "buero", {"climate_mode": "cool_only", "comfort_temp": 21.0, "comfort_cool": 24.5}
+        "office", {"climate_mode": "cool_only", "comfort_temp": 21.0, "comfort_cool": 24.5}
     )
     assert panel["comfort_cool"] == 24.5
-    auto = await store.async_save_room("wohnzimmer", {"climate_mode": "auto", "comfort_temp": 22.0})
+    auto = await store.async_save_room("living_room", {"climate_mode": "auto", "comfort_temp": 22.0})
     assert auto["comfort_heat"] == 22.0
     assert auto["comfort_cool"] == DEFAULT_COMFORT_COOL
     heat = await store.async_save_room("bad", {"climate_mode": "heat_only", "eco_temp": 18.0})
@@ -64,8 +64,8 @@ async def test_old_cool_only_room_without_split_fields_migrates_to_the_cool_side
     store._store.async_load = AsyncMock(
         return_value={
             "rooms": {
-                "buero": {
-                    "area_id": "buero",
+                "office": {
+                    "area_id": "office",
                     "climate_mode": "cool_only",
                     "comfort_temp": 24.5,
                     "eco_temp": 28.0,
@@ -77,7 +77,7 @@ async def test_old_cool_only_room_without_split_fields_migrates_to_the_cool_side
         }
     )
     await store.async_load()
-    room = store.get_room("buero")
+    room = store.get_room("office")
     assert room["comfort_cool"] == 24.5
     assert room["eco_cool"] == 28.0
 

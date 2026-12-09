@@ -10,6 +10,7 @@ import type { HomeAssistant } from "../types";
 import { HUMIDITY_LEVELS, humidityAxis, humidityLevel } from "./humidity";
 import { REASON_LABELS, TARGET_REASON_GROUPS, targetReasons } from "./target-reason";
 import { MAX_SAMPLE_GAP_MS } from "./analytics-spans";
+import { UI_LOCALE } from "./constants";
 
 const FORECAST_MS = 3 * 3600_000;
 const HUMIDITY_COLOR = "rgb(233, 30, 99)";
@@ -780,8 +781,7 @@ export function buildChartOptions(
     tooltip: {
       trigger: "axis",
       axisPointer: { snap: false },
-      valueFormatter: (v: number | null) =>
-        v == null ? "" : `${formatNumber(v, hass, 1)}\u00A0${unit}`,
+      valueFormatter: (v: number | null) => (v == null ? "" : `${formatNumber(v, 1)}\u00A0${unit}`),
       formatter: (
         params: Array<{
           seriesName: string;
@@ -795,7 +795,6 @@ export function buildChartOptions(
         // Over more than one day the time alone is ambiguous
         const time = (sameDayInZone(rangeStart, rangeEnd, zone) ? formatClock : formatDayTime)(
           params[0].value[0],
-          l,
           zone,
         );
         const hidden = ctx.hidden ?? new Set<string>();
@@ -830,15 +829,15 @@ export function buildChartOptions(
           }
           const v = p.value?.[1];
           if (v == null) continue;
-          let value = `${formatNumber(v, hass, 1)}\u00A0${unit}`;
+          let value = `${formatNumber(v, 1)}\u00A0${unit}`;
           if (sid === "humidity") {
             const level = humidityLevel(v);
             value = `${Math.round(v)}\u00A0%`;
             if (level !== "good") value += ` (${localize(`analytics.humidity_${level}`, l)})`;
           }
-          if (sid === "co2") value = `${formatNumber(v, hass, 0)} ppm`;
+          if (sid === "co2") value = `${formatNumber(v, 0)} ppm`;
           if (sid === "price") {
-            value = new Intl.NumberFormat(l, { maximumSignificantDigits: 4 }).format(v);
+            value = new Intl.NumberFormat(UI_LOCALE, { maximumSignificantDigits: 4 }).format(v);
             if (ctx.priceUnit) value += `\u00A0${ctx.priceUnit}`;
             const level = closest?.price_level;
             if (level === "cheap" || level === "normal" || level === "expensive") {
@@ -862,7 +861,7 @@ export function buildChartOptions(
         if (roomVal !== null && predVal !== null) {
           const delta = roomVal - predVal;
           const sign = delta >= 0 ? "+" : "";
-          markup += `<div style="border-top:1px solid rgba(128,128,128,0.3);margin-top:4px;padding-top:4px">${localize("analytics.backtest_delta", l)}: ${sign}${formatNumber(delta, hass, 2)}\u00A0${unit}</div>`;
+          markup += `<div style="border-top:1px solid rgba(128,128,128,0.3);margin-top:4px;padding-top:4px">${localize("analytics.backtest_delta", l)}: ${sign}${formatNumber(delta, 2)}\u00A0${unit}</div>`;
         }
         for (const panel of SUB_PANEL_ORDER) {
           const rows = groups.get(panel);
@@ -875,7 +874,7 @@ export function buildChartOptions(
           if (closest.mode === "heating") {
             const hp = closest.heating_power;
             if (hp != null && hp > 0 && hp < 100) {
-              parts.push(`${localize("analytics.heating_period", l)} ${formatPercent(hp, hass)}`);
+              parts.push(`${localize("analytics.heating_period", l)} ${formatPercent(hp)}`);
             } else {
               parts.push(localize("analytics.heating_period", l));
             }
@@ -888,7 +887,7 @@ export function buildChartOptions(
           }
           if (closest.blind_position != null) {
             // Home Assistant's position (100 = open), as on the room page
-            markup += `<div style="opacity:0.75">${localize("analytics.blind_position", l)} ${formatPercent(closest.blind_position, hass)}</div>`;
+            markup += `<div style="opacity:0.75">${localize("analytics.blind_position", l)} ${formatPercent(closest.blind_position)}</div>`;
           }
         }
         // HA 2026.6's ha-chart-base pipes the tooltip formatter result through
@@ -906,7 +905,7 @@ export function buildChartOptions(
 
 /** Axis numbers with their unit, in the user's number format. */
 function unitLabel(unit: string, hass: HomeAssistant, digits: Intl.NumberFormatOptions = {}) {
-  const fmt = new Intl.NumberFormat(hass.language, { maximumFractionDigits: 1, ...digits });
+  const fmt = new Intl.NumberFormat(UI_LOCALE, { maximumFractionDigits: 1, ...digits });
   return {
     formatter: (v: number) => (unit ? `${fmt.format(v)}\u00A0${unit}` : fmt.format(v)),
   };

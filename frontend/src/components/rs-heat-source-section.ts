@@ -48,7 +48,7 @@ export class RsHeatSourceSection extends LitElement {
   }
 
   private _delta(k: number): string {
-    return `${formatNumber(toDisplayDelta(k, this.hass), this.hass, 0, 1)}\u00a0${tempUnit(this.hass)}`;
+    return `${formatNumber(toDisplayDelta(k, this.hass), 0, 1)}\u00a0${tempUnit(this.hass)}`;
   }
 
   /** What decides the source now, in one line. */

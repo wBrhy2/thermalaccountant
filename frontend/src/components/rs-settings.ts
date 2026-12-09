@@ -25,7 +25,7 @@ import type {
 import { localize, type TranslationKey } from "../utils/localize";
 import { errorText } from "../utils/errors";
 import { fireSaveStatus } from "../utils/events";
-import { VACATION_SENTINEL } from "../utils/constants";
+import { VACATION_SENTINEL, UI_LOCALE } from "../utils/constants";
 import { formatMinutes, formatNumber, formatPercent } from "../utils/format";
 import { learningRoomIds } from "../utils/learning";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../utils/temperature";
@@ -705,7 +705,7 @@ export class RsSettings extends LitElement {
   private _summary(id: SettingsCategoryId): { text: string; on?: boolean } {
     const l = this.hass.language;
     const off = localize("settings.summary.off", l);
-    const count = (n: number) => formatNumber(n, this.hass);
+    const count = (n: number) => formatNumber(n);
     switch (id) {
       case "orphans": {
         const names = this._visibleOrphans().map((r) => r.display_name || r.area_id);
@@ -713,7 +713,7 @@ export class RsSettings extends LitElement {
           text: localize(
             names.length === 1 ? "settings.summary.orphans_one" : "settings.summary.orphans",
             l,
-            { count: count(names.length), names: new Intl.ListFormat(l).format(names) },
+            { count: count(names.length), names: new Intl.ListFormat(UI_LOCALE).format(names) },
           ),
         };
       }
@@ -743,7 +743,7 @@ export class RsSettings extends LitElement {
             until && !isNaN(until.getTime())
               ? localize("settings.summary.vacation_until", l, {
                   temp,
-                  date: new Intl.DateTimeFormat(l, {
+                  date: new Intl.DateTimeFormat(UI_LOCALE, {
                     weekday: "short",
                     day: "numeric",
                     month: "short",
@@ -787,13 +787,13 @@ export class RsSettings extends LitElement {
             v === null
               ? localize("settings.summary.outdoor_waiting", l)
               : localize("settings.summary.outdoor", l, {
-                  value: `${formatNumber(v, this.hass, 1)}\u00a0${tempUnit(this.hass)}`,
+                  value: `${formatNumber(v, 1)}\u00a0${tempUnit(this.hass)}`,
                 }),
           );
         }
         if (this._outdoorHumiditySensor) {
           const v = this._sensorValue(this._outdoorHumiditySensor);
-          if (v !== null) parts.push(formatPercent(v, this.hass));
+          if (v !== null) parts.push(formatPercent(v));
         }
         if (this._weatherEntity) {
           const name =
@@ -808,7 +808,7 @@ export class RsSettings extends LitElement {
         if (!this._touEnabled) return { text: off, on: false };
         const cur = this.touTierInfo?.current;
         const text = cur
-          ? `${localize(`tou.tier.${cur.tier}`, l)} · ${formatNumber(cur.rate, this.hass, 0, 4)}${
+          ? `${localize(`tou.tier.${cur.tier}`, l)} · ${formatNumber(cur.rate, 0, 4)}${
               this.touTierInfo?.unit ? ` ${this.touTierInfo.unit}` : ""
             }`
           : localize("settings.summary.tou_enabled", l);
@@ -846,7 +846,7 @@ export class RsSettings extends LitElement {
         if (this._moldDetectionEnabled) {
           parts.push(
             localize("settings.summary.mold_detect", l, {
-              value: formatPercent(this._moldHumidityThreshold, this.hass),
+              value: formatPercent(this._moldHumidityThreshold),
             }),
           );
         }
@@ -854,7 +854,7 @@ export class RsSettings extends LitElement {
           const k = { light: 1, medium: 2, strong: 3 }[this._moldPreventionIntensity] ?? 2;
           parts.push(
             localize("settings.summary.mold_prevent", l, {
-              delta: `${formatNumber(toDisplayDelta(k, this.hass), this.hass, 0, 1)}\u00a0${tempUnit(this.hass)}`,
+              delta: `${formatNumber(toDisplayDelta(k, this.hass), 0, 1)}\u00a0${tempUnit(this.hass)}`,
             }),
           );
         }

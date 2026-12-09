@@ -11,70 +11,70 @@ duration: 2d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: winter-cold}
 house:
-  building: altbau_unsaniert
+  building: old_unrenovated
   outdoor:
-    sensors: {temperature: sensor.aussen_temp, humidity: sensor.aussen_feuchte}
+    sensors: {temperature: sensor.outdoor_temp, humidity: sensor.outdoor_humidity}
   rooms:
-    bad:
-      name: Bad
+    bathroom:
+      name: Bathroom
       floor_area_m2: 6
       exterior_wall_m2: 7
       initial: {temperature: 20.0, humidity: 60}
-      devices: [{entity_id: climate.bad_trv, profile: generic_trv}]
+      devices: [{entity_id: climate.bathroom_trv, profile: generic_trv}]
       sensors:
-        temperature: {entity_id: sensor.bad_temp}
-        humidity: {entity_id: sensor.bad_feuchte}
-    wohnzimmer:
-      name: Wohnzimmer
+        temperature: {entity_id: sensor.bathroom_temp}
+        humidity: {entity_id: sensor.bathroom_humidity}
+    living_room:
+      name: Living room
       floor_area_m2: 22
       exterior_wall_m2: 14
       initial: {temperature: 20.0}
-      devices: [{entity_id: climate.wohnzimmer_trv, profile: generic_trv}]
-      sensors: {temperature: {entity_id: sensor.wohnzimmer_temp}}
-    flur:
-      name: Flur
+      devices: [{entity_id: climate.living_room_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.living_room_temp}}
+    hallway:
+      name: Hallway
       floor_area_m2: 8
       exterior_wall_m2: 4
       initial: {temperature: 16.0, humidity: 70}
-      neighbors: {bad: open_door, wohnzimmer: closed_door}
+      neighbors: {bathroom: open_door, living_room: closed_door}
       sensors:
-        temperature: {entity_id: sensor.flur_temp}
-        humidity: {entity_id: sensor.flur_feuchte}
+        temperature: {entity_id: sensor.hallway_temp}
+        humidity: {entity_id: sensor.hallway_humidity}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
-    outdoor_humidity_sensor: sensor.aussen_feuchte
+    outdoor_temp_sensor: sensor.outdoor_temp
+    outdoor_humidity_sensor: sensor.outdoor_humidity
     mold_detection_enabled: true
     mold_prevention_enabled: true
     mold_prevention_intensity: medium
     mold_prevention_notify_enabled: true
     mold_sustained_minutes: 5
   rooms:
-    bad:
-      devices: [{entity_id: climate.bad_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.bad_temp
-      humidity_sensor: sensor.bad_feuchte
+    bathroom:
+      devices: [{entity_id: climate.bathroom_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bathroom_temp
+      humidity_sensor: sensor.bathroom_humidity
       climate_mode: heat_only
       comfort_temp: 21.0
       eco_temp: 19.0
-    wohnzimmer:
-      devices: [{entity_id: climate.wohnzimmer_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.wohnzimmer_temp
+    living_room:
+      devices: [{entity_id: climate.living_room_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.living_room_temp
       climate_mode: heat_only
       comfort_temp: 21.0
       eco_temp: 20.0
-    flur:
-      temperature_sensor: sensor.flur_temp
-      humidity_sensor: sensor.flur_feuchte
+    hallway:
+      temperature_sensor: sensor.hallway_temp
+      humidity_sensor: sensor.hallway_humidity
 timeline:
-  - {at: "+0d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
-  - {at: "+0d07h", do: humidity.event, room: flur, grams: 400, for: 2h}
-  - {at: "+1d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
-  - {at: "+1d07h", do: humidity.event, room: flur, grams: 400, for: 2h}
+  - {at: "+0d07h", do: humidity.event, room: bathroom, grams: 450, for: 15m}
+  - {at: "+0d07h", do: humidity.event, room: hallway, grams: 400, for: 2h}
+  - {at: "+1d07h", do: humidity.event, room: bathroom, grams: 450, for: 15m}
+  - {at: "+1d07h", do: humidity.event, room: hallway, grams: 400, for: 2h}
 expect:
-  - {check: "room.flur.mold_risk_level != 'ok'", at: "+0d08h30m", label: the unheated hallway still reports the risk}
+  - {check: "room.hallway.mold_risk_level != 'ok'", at: "+0d08h30m", label: the unheated hallway still reports the risk}
   # before the fix: 10.6 h prevention and 6 switches (3 "prevention active" notifications) in 2 days
-  - {metric: room.mold_prevention_h, room: flur, max: 0, label: no prevention without a heating device}
-  - {metric: room.mold_prevention_switches, room: flur, max: 0, label: prevention never switches on in the hallway}
-  - {metric: room.mold_prevention_h, room: bad, min: 0.5, label: the heated bathroom still gets prevention}
+  - {metric: room.mold_prevention_h, room: hallway, max: 0, label: no prevention without a heating device}
+  - {metric: room.mold_prevention_switches, room: hallway, max: 0, label: prevention never switches on in the hallway}
+  - {metric: room.mold_prevention_h, room: bathroom, min: 0.5, label: the heated bathroom still gets prevention}
   - {invariant: target_never_empty}

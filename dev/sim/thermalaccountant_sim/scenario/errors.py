@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 class ScenarioError(ValueError):
-    """Invalid scenario; ``where`` names the location (e.g. ``rooms.bad.devices[0]``)."""
+    """Invalid scenario; ``where`` names the location (e.g. ``rooms.bathroom.devices[0]``)."""
 
     def __init__(self, message: str, where: str = "") -> None:
         self.where = where

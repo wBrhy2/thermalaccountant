@@ -99,9 +99,7 @@ export class RsAnalyticsModel extends LitElement {
           <div class="top">
             <div class="status">
               <div class="confidence">
-                <span class="confidence-value"
-                  >${formatPercent(Math.round(confidence * 100), this.hass)}</span
-                >
+                <span class="confidence-value">${formatPercent(Math.round(confidence * 100))}</span>
                 <span class="confidence-label"
                   >${localize("analytics.confidence", l)}
                   <rs-info-icon
@@ -112,13 +110,13 @@ export class RsAnalyticsModel extends LitElement {
                 ></span>
               </div>
               <div class="points">
-                ${formatNumber(observations, this.hass)} ${localize("analytics.data_points", l)}
+                ${formatNumber(observations)} ${localize("analytics.data_points", l)}
                 <rs-info-icon .text=${localize("analytics.info.data_points", l)}></rs-info-icon>
               </div>
               ${
                 hasModel && m?.last_update_at
                   ? html`<div class="updated">
-                      ${localize("analytics.last_learned", l, { time: formatAgo(m.last_update_at, l) })}
+                      ${localize("analytics.last_learned", l, { time: formatAgo(m.last_update_at) })}
                     </div>`
                   : nothing
               }
@@ -299,7 +297,7 @@ export class RsAnalyticsModel extends LitElement {
             : "analytics.now_drift_cool",
           l,
         ),
-        value: `${sign}${formatNumber(Math.abs(drift), this.hass, 1)} ${unit}/h`,
+        value: `${sign}${formatNumber(Math.abs(drift), 1)} ${unit}/h`,
       });
     }
     return facts;
@@ -367,7 +365,7 @@ export class RsAnalyticsModel extends LitElement {
                     ? html`<ha-icon .icon=${s.icon}></ha-icon>`
                     : s.state === "off"
                       ? html`<ha-icon icon="mdi:minus"></ha-icon>`
-                      : formatNumber(i + 1, this.hass)
+                      : formatNumber(i + 1)
               }
             </span>
             <div class="step-text">
@@ -394,7 +392,7 @@ export class RsAnalyticsModel extends LitElement {
     const hasIdle = (m?.n_samples ?? 0) - heating - cooling >= MIN_TILE_SAMPLES;
     const unit = tempUnit(this.hass);
     const delta = (k: number, decimals: number) =>
-      formatNumber(toDisplayDelta(k, this.hass), this.hass, decimals);
+      formatNumber(toDisplayDelta(k, this.hass), decimals);
     const rate = (k: number) => `${delta(k, 1)} ${unit}/h`;
     const tiles: Tile[] = [
       {
@@ -410,7 +408,7 @@ export class RsAnalyticsModel extends LitElement {
             ? `${delta(model.U * HEAT_LOSS_REFERENCE_K, 2)} ${unit}/h`
             : null,
         detail: localize("analytics.heat_loss_sub", l, {
-          delta: `${formatNumber(toDisplayDelta(HEAT_LOSS_REFERENCE_K, this.hass), this.hass)} ${unit}`,
+          delta: `${formatNumber(toDisplayDelta(HEAT_LOSS_REFERENCE_K, this.hass))} ${unit}`,
         }),
       },
     ];
@@ -494,7 +492,7 @@ export class RsAnalyticsModel extends LitElement {
   private _deviationTile(id: string, icon: string, f: BacktestFigures): Tile {
     const l = this.language;
     const unit = tempUnit(this.hass);
-    const delta = (k: number) => formatNumber(toDisplayDelta(k, this.hass), this.hass, 2);
+    const delta = (k: number) => formatNumber(toDisplayDelta(k, this.hass), 2);
     let detail: string | undefined;
     if (f.mae == null) {
       detail = localize("analytics.deviation_collecting", l);
@@ -534,7 +532,7 @@ export class RsAnalyticsModel extends LitElement {
 
   /** A temperature difference in the user's unit ("0,5 °C", "0.9 °F"). */
   private _delta(kelvin: number): string {
-    return `${formatNumber(toDisplayDelta(kelvin, this.hass), this.hass, 1)} ${tempUnit(this.hass)}`;
+    return `${formatNumber(toDisplayDelta(kelvin, this.hass), 1)} ${tempUnit(this.hass)}`;
   }
 
   private _afterglowValue(kelvin: number): string {
@@ -542,8 +540,8 @@ export class RsAnalyticsModel extends LitElement {
     const unit = tempUnit(this.hass);
     // Rounded to "+0.0" it read like a broken value: light radiators store almost nothing
     return value < 0.05
-      ? `< ${formatNumber(0.1, this.hass, 1)} ${unit}`
-      : `+${formatNumber(value, this.hass, 1)} ${unit}`;
+      ? `< ${formatNumber(0.1, 1)} ${unit}`
+      : `+${formatNumber(value, 1)} ${unit}`;
   }
 
   static styles = [

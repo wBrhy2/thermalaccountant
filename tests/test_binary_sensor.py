@@ -143,10 +143,10 @@ def test_air_quality_sensor_reads_the_live_state():
         "air_quality_reason": "co2",
         "ventilation_active": True,
     }
-    sensor = ThermalAccountantAirQualitySensor(_aq_coordinator(live, {"display_name": "Schlafzimmer"}), "bed")
+    sensor = ThermalAccountantAirQualitySensor(_aq_coordinator(live, {"display_name": "Bedroom"}), "bed")
     assert sensor.unique_id == "thermalaccountant_bed_air_quality"
     assert sensor.entity_id == "binary_sensor.thermalaccountant_bed_air_quality"
-    assert sensor.translation_placeholders == {"room": "Schlafzimmer"}
+    assert sensor.translation_placeholders == {"room": "Bedroom"}
     assert sensor.is_on is True
     assert sensor.available is True
     assert sensor.extra_state_attributes == {"co2": 1250.0, "voc": None, "reason": "co2", "ventilation_active": True}
@@ -175,7 +175,7 @@ async def test_async_setup_entry_creates_the_air_quality_sensor_next_to_the_cove
         "living_room": {"covers": ["cover.blinds"], "co2_sensor": "sensor.co2"},
         "garden": {"co2_sensor": "sensor.garden_co2", "is_outdoor": True},
     }
-    store.get_room.return_value = {"display_name": "Wohnzimmer"}
+    store.get_room.return_value = {"display_name": "Living room"}
     entry = MagicMock()
     entry.entry_id = "test_entry"
     hass = MagicMock()

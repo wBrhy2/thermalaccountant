@@ -81,16 +81,14 @@ export class RsAnalyticsToolbar extends LitElement {
     const zone = haTimeZone(this.hass);
     // Within one day the end needs its time only ("11. Nov., 00:00 – 14:20")
     const sameDay = sameDayInZone(this.rangeStart, this.rangeEnd, zone);
-    const end = sameDay
-      ? formatClock(this.rangeEnd, l, zone)
-      : formatDayTime(this.rangeEnd, l, zone);
+    const end = sameDay ? formatClock(this.rangeEnd, zone) : formatDayTime(this.rangeEnd, zone);
     // A start at midnight (every quick range) reads as the date alone, keeps the line short
     const midnight =
       startOfDayInZone(isoDateInZone(this.rangeStart, zone), zone) === this.rangeStart;
     const start =
       !sameDay && midnight
-        ? formatDay(this.rangeStart, l, zone)
-        : formatDayTime(this.rangeStart, l, zone);
+        ? formatDay(this.rangeStart, zone)
+        : formatDayTime(this.rangeStart, zone);
     const quick: RsSegmentOption[] = QUICK_RANGES.map((r) => ({
       value: r.key,
       label: localize(r.labelKey, l),

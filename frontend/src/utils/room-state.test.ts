@@ -5,9 +5,9 @@ import { hintText, roomHints, type RoomHintContext } from "./room-state";
 const ctx: RoomHintContext = {
   climateControlActive: true,
   controlMode: "mpc",
-  language: "de",
+  language: "en",
   displayDelta: (d) => d,
-  formatTemp: (c) => c.toFixed(1).replace(".", ","),
+  formatTemp: (c) => c.toFixed(1),
   unit: "°C",
   now: new Date(2026, 10, 12, 5, 0).getTime(),
 };
@@ -30,7 +30,7 @@ describe("roomHints pre-heat", () => {
     );
     const hint = hints.find((h) => h.id === "preheat");
     expect(hint).toBeDefined();
-    expect(hintText(hint!, "en")).toBe("Heating ahead for 21,5\u00a0°C from 06:00");
+    expect(hintText(hint!, "en")).toBe("Heating ahead for 21.5\u00a0°C from 06:00");
   });
 
   test("pre-cooling has its own text", () => {
@@ -44,7 +44,7 @@ describe("roomHints pre-heat", () => {
         hints.find((h) => h.id === "preheat")!,
         "en",
       ),
-    ).toBe("Cooling ahead for 24,0 °C from 06:00");
+    ).toBe("Cooling ahead for 24.0 °C from 06:00");
   });
 
   test("no hint without a pre-heat or once the room stopped", () => {
@@ -123,7 +123,7 @@ describe("roomHints air quality (#267)", () => {
       ctx,
     );
     expect(hints.map((h) => h.id).slice(0, 3)).toEqual(["mold_risk", "air_quality", "window_open"]);
-    expect(hintText(hints[1], "en")).toBe("CO₂ 1.350 ppm, air the room");
+    expect(hintText(hints[1], "en")).toBe("CO₂ 1,350 ppm, air the room");
   });
 
   test("says when ThermalAccountant ventilates, and VOC has no figure", () => {
@@ -137,15 +137,15 @@ describe("roomHints air quality (#267)", () => {
       "controlled",
       ctx,
     );
-    expect(hintText(venting[0], "en")).toBe("CO₂ 1.100 ppm, ventilation on");
+    expect(hintText(venting[0], "en")).toBe("CO₂ 1,100 ppm, ventilation on");
     const voc = roomHints(
       room({ voc: 300, air_quality_bad: true, air_quality_reason: "voc" }),
       "sensor",
       ctx,
     );
     expect(voc.map((h) => h.id)).toEqual(["air_quality"]);
-    // de/fr/it no longer ship: any other language falls back to English.
-    expect(hintText(voc[0], "de")).toBe("Poor air quality, air the room");
+    // Only English ships: an unknown language falls back to it.
+    expect(hintText(voc[0], "xx")).toBe("Poor air quality, air the room");
   });
 
   test("no hint while the air is good", () => {

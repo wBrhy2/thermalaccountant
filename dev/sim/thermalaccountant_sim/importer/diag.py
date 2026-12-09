@@ -28,7 +28,7 @@ from ..paths import REPO_ROOT, sim_home
 from ..physics.zone import ZoneParams
 from ..scenario.loader import load_profile
 
-DEFAULT_BUILDING = "bestand_teilsaniert"
+DEFAULT_BUILDING = "partly_renovated"
 NAME_HINTS: list[tuple[str, str]] = [
     (r"sonoff|trvzb", "sonoff_trvzb"),
     (r"hmip|homematic", "homematic_ip_trv"),

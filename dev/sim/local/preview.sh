@@ -26,7 +26,7 @@ cat <<EOF
 
   Panel (TOU is enabled and already shaped by the tariff):
     http://127.0.0.1:${port:-<port>}/thermalaccountant/settings    Settings -> Time-of-Use control (sources, shaping, coast rules)
-    http://127.0.0.1:${port:-<port>}/thermalaccountant/room/wohnzimmer   per-room section (setback + boost)
+    http://127.0.0.1:${port:-<port>}/thermalaccountant/room/living_room   per-room section (setback + boost)
     http://127.0.0.1:${port:-<port>}/thermalaccountant            rooms + tariff sensors
 
   Clock: live tier = peak (coast rule active), driven by the input helpers.

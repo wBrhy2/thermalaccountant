@@ -186,13 +186,13 @@ async def test_failed_command_is_retried_next_cycle():
 
 @pytest.mark.asyncio
 async def test_ownership_survives_a_restart():
-    hass = _Hass({"input_boolean.luefter": "off"})
+    hass = _Hass({"input_boolean.fan": "off"})
     v = VentilationController(hass)
-    await v.async_reconcile({"input_boolean.luefter": True}, 0)
+    await v.async_reconcile({"input_boolean.fan": True}, 0)
     restarted = VentilationController(hass)
     restarted.load_state(v.get_state())
-    await restarted.async_reconcile({"input_boolean.luefter": False}, VENTILATION_MIN_RUN_S)
-    assert hass.calls[-1] == ("input_boolean", "turn_off", "input_boolean.luefter")
+    await restarted.async_reconcile({"input_boolean.fan": False}, VENTILATION_MIN_RUN_S)
+    assert hass.calls[-1] == ("input_boolean", "turn_off", "input_boolean.fan")
 
 
 def test_load_state_ignores_garbage():

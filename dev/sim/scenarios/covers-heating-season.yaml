@@ -12,35 +12,35 @@ duration: 7d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate, fixed: {cloud: 10}}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
+    living_room:
       floor_area_m2: 26
       exterior_wall_m2: 14
       initial: {temperature: 20.5, mass_temperature: 20.5}
       windows: [{orientation: S, area_m2: 4, g_value: 0.6}]
-      covers: [{entity_id: cover.wohnzimmer_raffstore, profile: venetian_blind}]
-      devices: [{entity_id: climate.wz_ac, profile: generic_split_ac}]
+      covers: [{entity_id: cover.living_room_blind, profile: venetian_blind}]
+      devices: [{entity_id: climate.lr_ac, profile: generic_split_ac}]
       sensors:
-        temperature: {entity_id: sensor.wz_temp}
+        temperature: {entity_id: sensor.lr_temp}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     control_mode: mpc
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_ac, type: ac}]
-      temperature_sensor: sensor.wz_temp
+    living_room:
+      devices: [{entity_id: climate.lr_ac, type: ac}]
+      temperature_sensor: sensor.lr_temp
       climate_mode: auto
       comfort_heat: 21.0
       comfort_cool: 24.5
-      covers: [cover.wohnzimmer_raffstore]
+      covers: [cover.living_room_blind]
       covers_auto_enabled: true
       covers_outdoor_min_temp: 0
 expect:
   - {invariant: no_rejected_commands}
-  - {metric: cover.shaded_while_heating_h, entity_id: cover.wohnzimmer_raffstore, max: 0, label: no shading while the room heats}
-  - {metric: cover.max_commands_per_day, entity_id: cover.wohnzimmer_raffstore, max: 6, label: cover moves per day}
-  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 10}
+  - {metric: cover.shaded_while_heating_h, entity_id: cover.living_room_blind, max: 0, label: no shading while the room heats}
+  - {metric: cover.max_commands_per_day, entity_id: cover.living_room_blind, max: 6, label: cover moves per day}
+  - {metric: comfort.undershoot_kh, room: living_room, max: 10}

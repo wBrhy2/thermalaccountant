@@ -13,6 +13,7 @@ import { floatingStyles } from "../../styles/floating-styles";
 import { formatIsoDay, haTimeZone, isoDateInZone } from "../../utils/analytics-time";
 import "../shared/rs-list-card";
 import "../shared/rs-segmented";
+import { UI_LOCALE } from "../../utils/constants";
 
 type RhythmView = "activity" | "comfort";
 
@@ -191,7 +192,7 @@ export class RsAnalyticsRhythm extends LitElement {
     }
     if (day.within == null) return "";
     // Floor: 99.6 % on target must not read as 100 %
-    return formatPercent(Math.floor(day.within * 100), this.hass);
+    return formatPercent(Math.floor(day.within * 100));
   }
 
   private _renderLegend(view: RhythmView, days: RhythmDay[]) {
@@ -247,7 +248,7 @@ export class RsAnalyticsRhythm extends LitElement {
     const day = days[row];
     if (!day) return nothing;
     const unit = tempUnit(this.hass);
-    const percent = (v: number) => formatPercent(v * 100, this.hass);
+    const percent = (v: number) => formatPercent(v * 100);
     const temp = (v: number) => `${formatTempLocale(v, this.hass)}\u00A0${unit}`;
     const lines: Array<[string, string]> = [];
     const add = (label: string, value: number | null, format: (v: number) => string) => {
@@ -260,7 +261,7 @@ export class RsAnalyticsRhythm extends LitElement {
     share(localize("analytics.heating_period", l), day.heat[hour]);
     share(localize("analytics.cooling_period", l), day.cool[hour]);
     share(localize("analytics.window_open_period", l), day.window[hour]);
-    add(localize("analytics.humidity", l), day.humidity[hour], (v) => formatPercent(v, this.hass));
+    add(localize("analytics.humidity", l), day.humidity[hour], (v) => formatPercent(v));
     add(localize("analytics.outdoor", l), day.outdoor[hour], temp);
     return html`
       <div
@@ -304,11 +305,11 @@ export class RsAnalyticsRhythm extends LitElement {
   }
 
   private _formatDay(date: string, options: Intl.DateTimeFormatOptions): string {
-    return formatIsoDay(date, this.language, options);
+    return formatIsoDay(date, options);
   }
 
   private _formatHour(hour: number): string {
-    return new Intl.DateTimeFormat(this.language, { hour: "numeric" }).format(
+    return new Intl.DateTimeFormat(UI_LOCALE, { hour: "numeric" }).format(
       new Date(2026, 0, 1, hour),
     );
   }

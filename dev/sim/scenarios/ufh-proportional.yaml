@@ -9,12 +9,12 @@ refs: [429, 131]
 tags: [ufh, mpc]
 thermalaccountant:
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wohnzimmer_fbh, type: trv, heating_system_type: underfloor, setpoint_mode: proportional}]
+    living_room:
+      devices: [{entity_id: climate.living_room_ufh, type: trv, heating_system_type: underfloor, setpoint_mode: proportional}]
 expect:
-  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 10}
-  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 15}
-  - {metric: device.shortest_run_min, entity_id: climate.wohnzimmer_fbh, min: 15, label: no heat/idle toggling at the target (0.5 min runs before)}
-  - {metric: device.device_starts, entity_id: climate.wohnzimmer_fbh, max: 22, label: fewer slab starts (27 before)}
-  - {metric: room.temp_max, room: wohnzimmer, max: 23.5}
+  - {metric: comfort.undershoot_kh, room: living_room, max: 10}
+  - {metric: comfort.heat_overshoot_kh, room: living_room, max: 15}
+  - {metric: device.shortest_run_min, entity_id: climate.living_room_ufh, min: 15, label: no heat/idle toggling at the target (0.5 min runs before)}
+  - {metric: device.device_starts, entity_id: climate.living_room_ufh, max: 22, label: fewer slab starts (27 before)}
+  - {metric: room.temp_max, room: living_room, max: 23.5}
   - {invariant: target_never_empty}

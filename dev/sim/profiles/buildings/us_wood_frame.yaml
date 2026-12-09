@@ -1,5 +1,5 @@
 description: North American wood-frame house, light, moderately insulated.
-extends: altbau_unsaniert
+extends: old_unrenovated
 height_m: 2.4
 u_wall: 0.45
 u_window: 2.0

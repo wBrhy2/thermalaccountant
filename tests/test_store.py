@@ -14,9 +14,9 @@ async def test_save_room_creates_new(store):
     """Saving a room with a new area_id creates it with defaults."""
     await store.async_load()
 
-    room = await store.async_save_room("wohnzimmer", {})
+    room = await store.async_save_room("living_room", {})
 
-    assert room["area_id"] == "wohnzimmer"
+    assert room["area_id"] == "living_room"
     assert room["thermostats"] == []
     assert room["acs"] == []
     assert room["temperature_sensor"] == ""
@@ -34,11 +34,11 @@ async def test_save_room_updates_existing(store):
     """Saving a room twice updates the existing room."""
     await store.async_load()
 
-    await store.async_save_room("wohnzimmer", {"thermostats": ["climate.wz_trv"]})
-    updated = await store.async_save_room("wohnzimmer", {"thermostats": ["climate.wz_trv", "climate.wz_trv2"]})
+    await store.async_save_room("living_room", {"thermostats": ["climate.lr_trv"]})
+    updated = await store.async_save_room("living_room", {"thermostats": ["climate.lr_trv", "climate.lr_trv2"]})
 
-    assert updated["area_id"] == "wohnzimmer"
-    assert updated["thermostats"] == ["climate.wz_trv", "climate.wz_trv2"]
+    assert updated["area_id"] == "living_room"
+    assert updated["thermostats"] == ["climate.lr_trv", "climate.lr_trv2"]
 
 
 @pytest.mark.asyncio
@@ -47,16 +47,16 @@ async def test_save_room_with_all_fields(store):
     await store.async_load()
 
     room = await store.async_save_room(
-        "schlafzimmer",
+        "bedroom",
         {
-            "thermostats": ["climate.sz_trv"],
-            "acs": ["climate.sz_ac"],
+            "thermostats": ["climate.br_trv"],
+            "acs": ["climate.br_ac"],
             "devices": [
-                {"entity_id": "climate.sz_trv", "type": "trv", "role": "auto", "heating_system_type": ""},
-                {"entity_id": "climate.sz_ac", "type": "ac", "role": "auto", "heating_system_type": ""},
+                {"entity_id": "climate.br_trv", "type": "trv", "role": "auto", "heating_system_type": ""},
+                {"entity_id": "climate.br_ac", "type": "ac", "role": "auto", "heating_system_type": ""},
             ],
-            "temperature_sensor": "sensor.sz_temp",
-            "humidity_sensor": "sensor.sz_humidity",
+            "temperature_sensor": "sensor.br_temp",
+            "humidity_sensor": "sensor.br_humidity",
             "climate_mode": "heat_only",
             "schedules": [{"entity_id": "schedule.bedroom_heating"}],
             "schedule_selector_entity": "",
@@ -65,11 +65,11 @@ async def test_save_room_with_all_fields(store):
         },
     )
 
-    assert room["area_id"] == "schlafzimmer"
-    assert room["thermostats"] == ["climate.sz_trv"]
-    assert room["acs"] == ["climate.sz_ac"]
-    assert room["temperature_sensor"] == "sensor.sz_temp"
-    assert room["humidity_sensor"] == "sensor.sz_humidity"
+    assert room["area_id"] == "bedroom"
+    assert room["thermostats"] == ["climate.br_trv"]
+    assert room["acs"] == ["climate.br_ac"]
+    assert room["temperature_sensor"] == "sensor.br_temp"
+    assert room["humidity_sensor"] == "sensor.br_humidity"
     assert room["climate_mode"] == "heat_only"
     assert room["schedules"] == [{"entity_id": "schedule.bedroom_heating"}]
     assert room["schedule_selector_entity"] == ""
@@ -82,11 +82,11 @@ async def test_get_rooms(store):
     """After saving a room it appears in get_rooms()."""
     await store.async_load()
 
-    await store.async_save_room("wohnzimmer", {"thermostats": ["climate.wz_trv"]})
+    await store.async_save_room("living_room", {"thermostats": ["climate.lr_trv"]})
 
     rooms = store.get_rooms()
-    assert "wohnzimmer" in rooms
-    assert rooms["wohnzimmer"]["thermostats"] == ["climate.wz_trv"]
+    assert "living_room" in rooms
+    assert rooms["living_room"]["thermostats"] == ["climate.lr_trv"]
 
 
 @pytest.mark.asyncio
@@ -94,12 +94,12 @@ async def test_get_room(store):
     """get_room returns the correct room or None."""
     await store.async_load()
 
-    await store.async_save_room("kueche", {"temperature_sensor": "sensor.kueche_temp"})
+    await store.async_save_room("kitchen", {"temperature_sensor": "sensor.kitchen_temp"})
 
-    result = store.get_room("kueche")
+    result = store.get_room("kitchen")
     assert result is not None
-    assert result["area_id"] == "kueche"
-    assert result["temperature_sensor"] == "sensor.kueche_temp"
+    assert result["area_id"] == "kitchen"
+    assert result["temperature_sensor"] == "sensor.kitchen_temp"
 
     assert store.get_room("nonexistent_id") is None
 
@@ -109,8 +109,8 @@ async def test_delete_room(store):
     """Deleting a room removes it from the store."""
     await store.async_load()
 
-    await store.async_save_room("badezimmer", {})
-    await store.async_delete_room("badezimmer")
+    await store.async_save_room("bathroom", {})
+    await store.async_delete_room("bathroom")
 
     assert store.get_rooms() == {}
 
@@ -129,14 +129,14 @@ async def test_load_restores_data(store):
     """Loading from store restores room data correctly."""
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
-                "thermostats": ["climate.wz_trv"],
+            "living_room": {
+                "area_id": "living_room",
+                "thermostats": ["climate.lr_trv"],
                 "acs": [],
-                "devices": [{"entity_id": "climate.wz_trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
-                "temperature_sensor": "sensor.wz_temp",
+                "devices": [{"entity_id": "climate.lr_trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
+                "temperature_sensor": "sensor.lr_temp",
                 "climate_mode": "auto",
-                "schedules": [{"entity_id": "schedule.wz_heating"}],
+                "schedules": [{"entity_id": "schedule.lr_heating"}],
                 "schedule_selector_entity": "",
                 "comfort_temp": 21.0,
                 "eco_temp": 17.0,
@@ -148,12 +148,12 @@ async def test_load_restores_data(store):
     await store.async_load()
 
     rooms = store.get_rooms()
-    assert "wohnzimmer" in rooms
-    assert rooms["wohnzimmer"]["thermostats"] == ["climate.wz_trv"]
-    assert rooms["wohnzimmer"]["schedules"] == [{"entity_id": "schedule.wz_heating"}]
-    assert rooms["wohnzimmer"]["schedule_selector_entity"] == ""
-    assert rooms["wohnzimmer"]["comfort_temp"] == 21.0
-    assert rooms["wohnzimmer"]["eco_temp"] == 17.0
+    assert "living_room" in rooms
+    assert rooms["living_room"]["thermostats"] == ["climate.lr_trv"]
+    assert rooms["living_room"]["schedules"] == [{"entity_id": "schedule.lr_heating"}]
+    assert rooms["living_room"]["schedule_selector_entity"] == ""
+    assert rooms["living_room"]["comfort_temp"] == 21.0
+    assert rooms["living_room"]["eco_temp"] == 17.0
 
 
 @pytest.mark.asyncio
@@ -161,7 +161,7 @@ async def test_get_rooms_returns_copy(store):
     """get_rooms returns a copy, not the internal dict."""
     await store.async_load()
 
-    await store.async_save_room("wohnzimmer", {})
+    await store.async_save_room("living_room", {})
 
     rooms = store.get_rooms()
     rooms.clear()
@@ -174,7 +174,7 @@ async def test_save_room_with_multiple_schedules(store):
     await store.async_load()
 
     room = await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "schedules": [
                 {"entity_id": "schedule.morning"},
@@ -282,8 +282,8 @@ async def test_migrate_room_temps_adds_split_fields(store):
 
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
+            "living_room": {
+                "area_id": "living_room",
                 "comfort_temp": 22.0,
                 "eco_temp": 18.0,
                 "thermostats": [],
@@ -295,7 +295,7 @@ async def test_migrate_room_temps_adds_split_fields(store):
     store._store.async_load = AsyncMock(return_value=stored_data)
     await store.async_load()
 
-    room = store.get_room("wohnzimmer")
+    room = store.get_room("living_room")
     assert room is not None
     assert room["comfort_heat"] == 22.0
     assert room["comfort_cool"] == DEFAULT_COMFORT_COOL  # 24.0
@@ -308,8 +308,8 @@ async def test_migrate_room_temps_preserves_existing(store):
     """Room that already has split fields is not overwritten by migration."""
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
+            "living_room": {
+                "area_id": "living_room",
                 "comfort_temp": 22.0,
                 "eco_temp": 18.0,
                 "comfort_heat": 20.0,
@@ -325,7 +325,7 @@ async def test_migrate_room_temps_preserves_existing(store):
     store._store.async_load = AsyncMock(return_value=stored_data)
     await store.async_load()
 
-    room = store.get_room("wohnzimmer")
+    room = store.get_room("living_room")
     assert room is not None
     # Migration must NOT overwrite existing split fields
     assert room["comfort_heat"] == 20.0
@@ -345,10 +345,10 @@ async def test_save_comfort_temp_reverse_syncs_comfort_heat(store):
     await store.async_load()
 
     # Create a room first (so it has comfort_heat from defaults)
-    await store.async_save_room("wohnzimmer", {"thermostats": ["climate.wz_trv"]})
+    await store.async_save_room("living_room", {"thermostats": ["climate.lr_trv"]})
 
     # Now update with only comfort_temp (no comfort_heat in the dict)
-    updated = await store.async_save_room("wohnzimmer", {"comfort_temp": 22.0})
+    updated = await store.async_save_room("living_room", {"comfort_temp": 22.0})
 
     assert updated["comfort_heat"] == 22.0
 
@@ -359,10 +359,10 @@ async def test_save_eco_temp_reverse_syncs_eco_heat(store):
     await store.async_load()
 
     # Create a room first
-    await store.async_save_room("wohnzimmer", {"thermostats": ["climate.wz_trv"]})
+    await store.async_save_room("living_room", {"thermostats": ["climate.lr_trv"]})
 
     # Now update with only eco_temp (no eco_heat in the dict)
-    updated = await store.async_save_room("wohnzimmer", {"eco_temp": 16.0})
+    updated = await store.async_save_room("living_room", {"eco_temp": 16.0})
 
     assert updated["eco_heat"] == 16.0
 
@@ -371,8 +371,8 @@ async def test_save_eco_temp_reverse_syncs_eco_heat(store):
 async def test_save_room_syncs_comfort_heat_to_comfort_temp_on_update(store):
     """Updating an existing room with comfort_heat should sync comfort_temp."""
     await store.async_load()
-    await store.async_save_room("wohnzimmer", {})
-    updated = await store.async_save_room("wohnzimmer", {"comfort_heat": 23.0})
+    await store.async_save_room("living_room", {})
+    updated = await store.async_save_room("living_room", {"comfort_heat": 23.0})
     assert updated["comfort_temp"] == 23.0
 
 
@@ -380,8 +380,8 @@ async def test_save_room_syncs_comfort_heat_to_comfort_temp_on_update(store):
 async def test_save_room_syncs_eco_heat_to_eco_temp_on_update(store):
     """Updating an existing room with eco_heat should sync eco_temp."""
     await store.async_load()
-    await store.async_save_room("wohnzimmer", {})
-    updated = await store.async_save_room("wohnzimmer", {"eco_heat": 15.0})
+    await store.async_save_room("living_room", {})
+    updated = await store.async_save_room("living_room", {"eco_heat": 15.0})
     assert updated["eco_temp"] == 15.0
 
 
@@ -398,7 +398,7 @@ async def test_is_outdoor_default(store):
     """Saving without is_outdoor defaults to False; explicit True persists."""
     await store.async_load()
 
-    room = await store.async_save_room("terrasse", {})
+    room = await store.async_save_room("terrace", {})
     assert room["is_outdoor"] is False
 
     outdoor = await store.async_save_room("balkon", {"is_outdoor": True})
@@ -410,7 +410,7 @@ async def test_save_room_defaults_valve_protection_exclude(store):
     """Saving a room without valve_protection_exclude defaults to empty list."""
     await store.async_load()
 
-    room = await store.async_save_room("wohnzimmer", {"thermostats": ["climate.wz_trv"]})
+    room = await store.async_save_room("living_room", {"thermostats": ["climate.lr_trv"]})
 
     assert room["valve_protection_exclude"] == []
 
@@ -420,7 +420,7 @@ async def test_save_room_defaults_heat_source_orchestration(store):
     """Saving a room without heat source fields defaults correctly."""
     await store.async_load()
 
-    room = await store.async_save_room("wohnzimmer", {})
+    room = await store.async_save_room("living_room", {})
 
     assert room["heat_source_orchestration"] is False
     assert room["heat_source_primary_delta"] == 1.5
@@ -434,7 +434,7 @@ async def test_save_room_heat_source_explicit_values(store):
     await store.async_load()
 
     room = await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "heat_source_orchestration": True,
             "heat_source_primary_delta": 2.0,
@@ -453,8 +453,8 @@ async def test_save_room_heat_source_explicit_values(store):
 async def test_save_room_heat_source_update_merges(store):
     """Updating an existing room with heat source fields merges them."""
     await store.async_load()
-    await store.async_save_room("wohnzimmer", {})
-    updated = await store.async_save_room("wohnzimmer", {"heat_source_orchestration": True})
+    await store.async_save_room("living_room", {})
+    updated = await store.async_save_room("living_room", {"heat_source_orchestration": True})
     assert updated["heat_source_orchestration"] is True
     # Other heat source defaults should remain from creation
     assert updated["heat_source_primary_delta"] == 1.5
@@ -470,8 +470,8 @@ async def test_migration_legacy_room_gets_devices(store):
     """Room loaded without 'devices' key gets it via migration."""
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
+            "living_room": {
+                "area_id": "living_room",
                 "thermostats": ["climate.trv1", "climate.trv2"],
                 "acs": ["climate.ac1"],
                 "heating_system_type": "radiator",
@@ -485,7 +485,7 @@ async def test_migration_legacy_room_gets_devices(store):
     # Migration should have persisted
     assert store._store.async_save.called
 
-    room = store.get_room("wohnzimmer")
+    room = store.get_room("living_room")
     assert "devices" in room
     assert len(room["devices"]) == 3
     # TRVs get the room-level heating_system_type
@@ -525,8 +525,8 @@ async def test_migration_room_with_devices_not_saved(store):
     """Room already having 'devices' key does not trigger migration save."""
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
+            "living_room": {
+                "area_id": "living_room",
                 "thermostats": ["climate.trv1"],
                 "acs": [],
                 "devices": [{"entity_id": "climate.trv1", "type": "trv", "role": "auto", "heating_system_type": ""}],
@@ -546,7 +546,7 @@ async def test_save_room_with_devices_syncs_legacy(store):
     """Saving with 'devices' regenerates thermostats/acs from devices."""
     await store.async_load()
     room = await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "devices": [
                 {"entity_id": "climate.trv1", "type": "trv", "role": "auto", "heating_system_type": "underfloor"},
@@ -564,7 +564,7 @@ async def test_save_room_with_legacy_syncs_devices(store):
     """Saving with thermostats/acs (no devices) regenerates devices."""
     await store.async_load()
     room = await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "thermostats": ["climate.trv1"],
             "acs": ["climate.ac1"],
@@ -585,9 +585,9 @@ async def test_save_room_with_legacy_syncs_devices(store):
 async def test_update_existing_with_devices_syncs_legacy(store):
     """Updating an existing room with 'devices' regenerates legacy keys."""
     await store.async_load()
-    await store.async_save_room("wohnzimmer", {"thermostats": ["climate.trv1"]})
+    await store.async_save_room("living_room", {"thermostats": ["climate.trv1"]})
     updated = await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "devices": [
                 {"entity_id": "climate.trv1", "type": "trv", "role": "auto", "heating_system_type": ""},
@@ -605,14 +605,14 @@ async def test_update_existing_with_legacy_syncs_devices(store):
     await store.async_load()
     # Create room with devices
     await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "devices": [{"entity_id": "climate.trv1", "type": "trv", "role": "auto", "heating_system_type": ""}],
         },
     )
     # Update with legacy format (old frontend) — no devices key
     updated = await store.async_save_room(
-        "wohnzimmer",
+        "living_room",
         {
             "thermostats": ["climate.trv1", "climate.trv2"],
             "acs": ["climate.ac1"],
@@ -632,8 +632,8 @@ async def test_migration_heat_pump_to_ac(store):
     """Rooms with heat_pump devices get migrated to ac on load."""
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
+            "living_room": {
+                "area_id": "living_room",
                 "thermostats": ["climate.trv1"],
                 "acs": ["climate.hp1"],
                 "devices": [
@@ -650,7 +650,7 @@ async def test_migration_heat_pump_to_ac(store):
     # Migration should have persisted
     assert store._store.async_save.called
 
-    room = store.get_room("wohnzimmer")
+    room = store.get_room("living_room")
     # heat_pump should be migrated to ac
     assert room["devices"][1]["type"] == "ac"
     assert room["acs"] == ["climate.hp1"]
@@ -718,8 +718,8 @@ async def test_migration_override_temp_on_load(store):
     """Rooms with legacy override_temp get migrated and persisted on load."""
     stored_data = {
         "rooms": {
-            "wohnzimmer": {
-                "area_id": "wohnzimmer",
+            "living_room": {
+                "area_id": "living_room",
                 "climate_mode": "auto",
                 "comfort_cool": 24.0,
                 "override_temp": 21.0,
@@ -734,7 +734,7 @@ async def test_migration_override_temp_on_load(store):
 
     assert store._store.async_save.called
 
-    room = store.get_room("wohnzimmer")
+    room = store.get_room("living_room")
     assert "override_temp" not in room
     assert room["override_heat"] == 21.0
     assert room["override_cool"] == 24.0
@@ -746,16 +746,16 @@ async def test_price_entity_migrates_to_the_tou_engine(store):
     tariff settings (engine on — that is what the old feature was), the old
     key is pruned and persisted pruned, and the migration is remembered."""
     store._store.async_load = AsyncMock(
-        return_value={"rooms": {}, "settings": {"price_entity": "sensor.strompreis", "comfort_weight": 70}}
+        return_value={"rooms": {}, "settings": {"price_entity": "sensor.power_price", "comfort_weight": 70}}
     )
     await store.async_load()
 
     settings = store.get_settings()
-    assert settings["tou_rate_entity"] == "sensor.strompreis"
+    assert settings["tou_rate_entity"] == "sensor.power_price"
     assert settings["tou_enabled"] is True
     assert "price_entity" not in settings
     assert "comfort_weight" not in settings  # the slider is gone; its stored value is pruned too
-    assert store.migrated_price_source == "sensor.strompreis"
+    assert store.migrated_price_source == "sensor.power_price"
     saved_data = store._store.async_save.call_args[0][0]
     assert "price_entity" not in saved_data["settings"]
 

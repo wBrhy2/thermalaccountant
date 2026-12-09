@@ -101,7 +101,7 @@ export class RsCoverSchedule extends RsScheduleBase {
     const secondary = [
       count >= 2 ? `#${index + 1}` : "",
       this._statusText(state, l),
-      pos !== null ? formatPercent(pos, this.hass) : "",
+      pos !== null ? formatPercent(pos) : "",
       this._usage(entry.entity_id),
     ]
       .filter(Boolean)

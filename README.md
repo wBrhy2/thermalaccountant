@@ -5,7 +5,7 @@
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wBrhy2&repository=thermalaccountant&category=integration)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.5%2B-blue.svg)](https://www.home-assistant.io/)
 
-Current work in progress: MPC sophisitcation with internal heat transfers, time of use + quadratic gains and losses, more flexible dynamic power pricing accounting.
+Current work in progress: MPC renameand sophisitcation with internal heat transfers, time of use + quadratic gains and losses, more flexible dynamic power pricing accounting. Exploring possibility of changing to a joule model that tracks energy in and out rather than simple temp tracking.
 
 This fork is maintained separately from the original RoomMind project. My focus is multiple energy sources and energy cost optimization. The fork occurred at v2.0. Integrating my energy management entities created too many changes in the original program, and the pull to bring them in was far too sweeping and broke his progress. Without knowing the original creator's plans, I can't account for them, so I maintain my own version here.
 

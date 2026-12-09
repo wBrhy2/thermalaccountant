@@ -28,6 +28,7 @@ import { tokens } from "../../styles/tokens";
 import "../shared/rs-hint-chip";
 import "../shared/rs-icon-button";
 import "../shared/rs-info-icon";
+import { UI_LOCALE } from "../../utils/constants";
 
 const CURVE_W = 400;
 const CURVE_H = 72;
@@ -504,7 +505,7 @@ export class RsRoomHero extends LitElement {
     const st = roomStateInfo(this.config, true);
     const tone = st.tone === "heat" || st.tone === "cool" ? st.tone : "";
     return html`<span class=${tone}
-        >${localize(st.key, l)}${st.power != null ? ` · ${formatPercent(st.power, this.hass)}` : ""}</span
+        >${localize(st.key, l)}${st.power != null ? ` · ${formatPercent(st.power)}` : ""}</span
       ><span>·</span>${modeInfo}`;
   }
 
@@ -518,7 +519,7 @@ export class RsRoomHero extends LitElement {
           ><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon>${localize(
             "detail.hero.humidity",
             l,
-            { value: formatPercent(live.current_humidity, this.hass) },
+            { value: formatPercent(live.current_humidity) },
           )}</span
         >`,
       );
@@ -574,7 +575,7 @@ export class RsRoomHero extends LitElement {
             ><ha-icon icon="mdi:water-alert" aria-hidden="true"></ha-icon>${localize(
               "room.mold_surface_rh",
               l,
-              { value: formatPercent(live.mold_surface_rh, this.hass) },
+              { value: formatPercent(live.mold_surface_rh) },
             )}${
               live.mold_surface_temp != null
                 ? ` · ${localize("room.mold_surface_temp", l, {
@@ -764,7 +765,7 @@ export class RsRoomHero extends LitElement {
     const adjustments: string[] = [];
     const price = inactive ? null : priceShiftInfo(this.config);
     if (price) {
-      const shiftValue = `${new Intl.NumberFormat(l, {
+      const shiftValue = `${new Intl.NumberFormat(UI_LOCALE, {
         signDisplay: "always",
         maximumFractionDigits: 1,
       }).format(toDisplayDelta(price.delta, this.hass))} ${unit}`;
@@ -778,7 +779,7 @@ export class RsRoomHero extends LitElement {
     if (live.mold_prevention_active && !inactive) {
       adjustments.push(
         localize("card.mold_prevention", l, {
-          delta: `${formatNumber(toDisplayDelta(live.mold_prevention_delta, this.hass), this.hass)} ${unit}`,
+          delta: `${formatNumber(toDisplayDelta(live.mold_prevention_delta, this.hass))} ${unit}`,
         }),
       );
     }

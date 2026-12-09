@@ -441,7 +441,7 @@ export class RsRoomCard extends LitElement {
             st
               ? html`<span class="state ${st.tone}">
                   <ha-icon .icon=${st.icon}></ha-icon>${localize(st.key, this._lang)}${
-                    st.power != null ? ` · ${formatPercent(st.power, this.hass)}` : ""
+                    st.power != null ? ` · ${formatPercent(st.power)}` : ""
                   }
                 </span>`
               : kind === "outdoor"
@@ -520,11 +520,10 @@ export class RsRoomCard extends LitElement {
           ? html`<span
               class="hum"
               aria-label=${localize("card.humidity", this._lang, {
-                value: formatPercent(hum, { language: this._lang }),
+                value: formatPercent(hum),
               })}
               ><ha-icon icon="mdi:water-percent" aria-hidden="true"></ha-icon>${formatPercent(
                 hum,
-                this.hass,
               )}</span
             >`
           : nothing

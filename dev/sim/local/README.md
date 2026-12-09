@@ -25,10 +25,10 @@ re-seed):
 
 - `demo:` — a fake house: climate/weather/calendar/sensor/cover entities to
   create rooms from, so ThermalAccountant has something to control.
-- `input_number.strompreis` + `input_select.tarifperiode` + 
-  `input_datetime.naechster_wechsel` — the TOU sources: bind them in
+- `input_number.power_price` + `input_select.tariff_period` + 
+  `input_datetime.next_change` — the TOU sources: bind them in
   **Settings → Time-of-Use control** (cost thresholds 0.20 / 0.12 / 0.06).
-  Flip `input_select.tarifperiode` in the UI (or with
+  Flip `input_select.tariff_period` in the UI (or with
   `dev/sim/bin/sim`-style `ha.service` calls / dev-tools → Actions) and watch
   tier shaping, coast-rule windows and the `sensor.thermalaccountant_tou_*` entities
   follow. The demo `calendar.*` entities also work as calendar sources.
@@ -62,12 +62,12 @@ dev/sim/local/preview.sh down     # stop and delete it
 What you see:
 
 - **Settings → Time-of-Use control** — enabled, cost sensor
-  (`input_number.strompreis`, threshold-classified) + period sensor
-  (`input_select.tarifperiode`), price-weighted planning on, two coast rules
-  ("Coast through peaks" 18.5 °C / 300 min for wohnzimmer+kueche,
-  "Carry the pre-charge until 07:00" for schlafzimmer).
-- **Room detail → Time-of-Use** — wohnzimmer/büro on `setback + boost`,
-  kueche/schlafzimmer on `setback`.
+  (`input_number.power_price`, threshold-classified) + period sensor
+  (`input_select.tariff_period`), price-weighted planning on, two coast rules
+  ("Coast through peaks" 18.5 °C / 300 min for living_room+kitchen,
+  "Carry the pre-charge until 07:00" for bedroom).
+- **Room detail → Time-of-Use** — living_room/office on `setback + boost`,
+  kitchen/bedroom on `setback`.
 - **Global tariff sensors** (`sensor.thermalaccountant_tou_*`) with the current tier.
 
 After catch-up the simulated clock runs in real time and sits in a fresh
@@ -83,7 +83,7 @@ Tweaks:
 - Watch the tariff move faster: `dev/sim/bin/sim clock tou speed 60`,
   or jump: `sim clock tou ff 6h --then realtime`.
 - Push a tier change by hand:
-  `sim do tou ha.service service=input_select.select_option data={entity_id:input_select.tarifperiode,option:Off-Peak}`
+  `sim do tou ha.service service=input_select.select_option data={entity_id:input_select.tariff_period,option:Off-Peak}`
   (or in the HA UI: Settings → Entities).
 - Screenshots: `dev/sim/bin/sim shot tou --path /thermalaccountant/settings --full`.
 

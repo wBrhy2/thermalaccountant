@@ -101,7 +101,7 @@ export class RsAnalyticsSummary extends LitElement {
           ([kind, label, value]) =>
             html`<div class="legend-row">
               <i class="key ${kind}"></i><span>${label}</span
-              ><b>${formatPercent(kind === "within" ? value : Math.round(value), this.hass)}</b>
+              ><b>${formatPercent(kind === "within" ? value : Math.round(value))}</b>
             </div>`,
         )}
         ${
@@ -154,7 +154,7 @@ export class RsAnalyticsSummary extends LitElement {
       ${
         within != null
           ? html`<div class="ring-center">
-              <span class="ring-value">${formatPercent(within, this.hass)}</span>
+              <span class="ring-value">${formatPercent(within)}</span>
               <span class="ring-label">${localize("analytics.comfort_within", this.language)}</span>
             </div>`
           : nothing
@@ -174,7 +174,7 @@ export class RsAnalyticsSummary extends LitElement {
       starts > 0 || hours <= 0
         ? [
             localize(starts === 1 ? "analytics.run" : "analytics.runs", l, {
-              count: formatNumber(starts, this.hass),
+              count: formatNumber(starts),
             }),
           ]
         : [];
@@ -243,7 +243,7 @@ export class RsAnalyticsSummary extends LitElement {
       const total = PRICE_LEVELS.reduce((sum, lv) => sum + (hours[lv] ?? 0), 0);
       // Shares of the run time: "3 min cheap" read as if the room had hardly heated
       const share = (lv: PriceLevel) =>
-        `${formatPercent((100 * (hours[lv] ?? 0)) / total, this.hass)} ${localize(`settings.price_level_${lv}`, l)}`;
+        `${formatPercent((100 * (hours[lv] ?? 0)) / total)} ${localize(`settings.price_level_${lv}`, l)}`;
       const present = PRICE_LEVELS.filter((lv) => (hours[lv] ?? 0) > 0);
       const others = present.filter((lv) => lv !== "cheap").map(share);
       if (i === 0 && shifted) others.push(shifted);
@@ -291,14 +291,13 @@ export class RsAnalyticsSummary extends LitElement {
           )}
       </div>
       <div class="axis">
-        <span>${format(start, this.language, zone)}</span
-        ><span>${format(this.rangeEnd, this.language, zone)}</span>
+        <span>${format(start, zone)}</span><span>${format(this.rangeEnd, zone)}</span>
       </div>
     </div>`;
   }
 
   private _delta(kelvin: number): string {
-    return `${formatNumber(toDisplayDelta(kelvin, this.hass), this.hass, 1)} ${tempUnit(this.hass)}`;
+    return `${formatNumber(toDisplayDelta(kelvin, this.hass), 1)} ${tempUnit(this.hass)}`;
   }
 
   static styles = [

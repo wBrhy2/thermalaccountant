@@ -10,36 +10,36 @@ duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: winter-cold}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    schlafzimmer:
-      name: Schlafzimmer
+    bedroom:
+      name: Bedroom
       floor_area_m2: 16
       initial: {temperature: 17.0}
       windows: [{orientation: N, area_m2: 1.8}]
       devices:
-        - {entity_id: climate.schlafzimmer_trv, profile: homematic_ip_trv}
-        - {entity_id: climate.kessel, profile: generic_boiler}
-      sensors: {temperature: {entity_id: sensor.schlafzimmer_temp}}
+        - {entity_id: climate.bedroom_trv, profile: homematic_ip_trv}
+        - {entity_id: climate.boiler, profile: generic_boiler}
+      sensors: {temperature: {entity_id: sensor.bedroom_temp}}
 helpers:
   schedule:
     plan: {daily: ["05:30-07:00", "20:30-22:30"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     control_mode: mpc
     compressor_groups:
-      - {id: kessel, name: Kessel, members: [climate.schlafzimmer_trv], master_entity: climate.kessel, min_run_minutes: 5, min_off_minutes: 5}
+      - {id: boiler, name: Boiler, members: [climate.bedroom_trv], master_entity: climate.boiler, min_run_minutes: 5, min_off_minutes: 5}
   rooms:
-    schlafzimmer:
-      devices: [{entity_id: climate.schlafzimmer_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.schlafzimmer_temp
+    bedroom:
+      devices: [{entity_id: climate.bedroom_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bedroom_temp
       climate_mode: heat_only
       schedules: [{entity_id: schedule.plan}]
       comfort_temp: 19.5
       eco_temp: 17.0
 expect:
   - {invariant: no_rejected_commands}
-  - {invariant: max_commands_per_hour, entity_id: climate.schlafzimmer_trv, limit: 20}
+  - {invariant: max_commands_per_hour, entity_id: climate.bedroom_trv, limit: 20}

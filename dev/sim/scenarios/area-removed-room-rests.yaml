@@ -13,41 +13,41 @@ duration: 1d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
+    living_room:
       floor_area_m2: 22
       initial: {temperature: 19.0}
-      devices: [{entity_id: climate.wz_trv, profile: generic_trv}]
-      sensors: {temperature: {entity_id: sensor.wz_temp}}
-    gaestezimmer:
+      devices: [{entity_id: climate.lr_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.lr_temp}}
+    guest_room:
       floor_area_m2: 12
       initial: {temperature: 18.0}
-      devices: [{entity_id: climate.gz_trv, profile: generic_trv}]
-      sensors: {temperature: {entity_id: sensor.gz_temp}}
+      devices: [{entity_id: climate.guest_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.guest_temp}}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.wz_temp
+    living_room:
+      devices: [{entity_id: climate.lr_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.lr_temp
       climate_mode: heat_only
       comfort_temp: 21.0
-    gaestezimmer:
-      devices: [{entity_id: climate.gz_trv, type: trv, heating_system_type: radiator}]
-      temperature_sensor: sensor.gz_temp
+    guest_room:
+      devices: [{entity_id: climate.guest_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.guest_temp
       climate_mode: heat_only
       comfort_temp: 20.0
 timeline:
-  - {at: "+6h", do: thermalaccountant.ws, type: config/area_registry/delete, area_id: gaestezimmer}
-  - {at: "+10h", do: thermalaccountant.ws, type: config/area_registry/create, name: Gaestezimmer}
+  - {at: "+6h", do: thermalaccountant.ws, type: config/area_registry/delete, area_id: guest_room}
+  - {at: "+10h", do: thermalaccountant.ws, type: config/area_registry/create, name: Guest room}
 expect:
-  - {check: "room.gaestezimmer != null and room.wohnzimmer != null", at: "+5h", label: both rooms run before the area is deleted}
-  - {check: "room.gaestezimmer == null", at: "+7h", label: room rests while its area is gone}
-  - {check: "dev('climate.gz_trv').mode == 'off'", at: "+7h", label: its thermostat is switched off instead of left at the boost}
-  - {check: "room.gaestezimmer == null and dev('climate.gz_trv').mode == 'off'", at: "+9h", label: still resting and off before the area is back}
-  - {check: "room.gaestezimmer != null and room.gaestezimmer.n_observations >= 100", at: "+10h05m", label: room is back with its learned model}
-  - {check: "room.wohnzimmer != null", at: "+23h", label: the other room keeps running}
+  - {check: "room.guest_room != null and room.living_room != null", at: "+5h", label: both rooms run before the area is deleted}
+  - {check: "room.guest_room == null", at: "+7h", label: room rests while its area is gone}
+  - {check: "dev('climate.guest_trv').mode == 'off'", at: "+7h", label: its thermostat is switched off instead of left at the boost}
+  - {check: "room.guest_room == null and dev('climate.guest_trv').mode == 'off'", at: "+9h", label: still resting and off before the area is back}
+  - {check: "room.guest_room != null and room.guest_room.n_observations >= 100", at: "+10h05m", label: room is back with its learned model}
+  - {check: "room.living_room != null", at: "+23h", label: the other room keeps running}
   - {invariant: no_rejected_commands}

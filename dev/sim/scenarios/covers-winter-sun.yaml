@@ -8,7 +8,7 @@ start: 2026-01-12T00:00
 duration: 5d
 thermalaccountant:
   rooms:
-    wohnzimmer:
+    living_room:
       covers_outdoor_min_temp: 10
 expect+:
-  - {metric: cover.commands, entity_id: cover.wohnzimmer_raffstore, max: 0, label: no shading in winter}
+  - {metric: cover.commands, entity_id: cover.living_room_blind, max: 0, label: no shading in winter}

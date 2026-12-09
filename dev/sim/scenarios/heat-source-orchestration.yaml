@@ -9,32 +9,32 @@ duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
+    living_room:
       floor_area_m2: 30
       initial: {temperature: 18.5}
       windows: [{orientation: S, area_m2: 4}]
       devices:
-        - {entity_id: climate.wz_trv, profile: generic_trv}
-        - {entity_id: climate.wz_split, profile: generic_split_ac}
-        - {entity_id: climate.kessel, profile: generic_boiler, initial_mode: heat}
-      sensors: {temperature: {entity_id: sensor.wz_temp}}
+        - {entity_id: climate.lr_trv, profile: generic_trv}
+        - {entity_id: climate.lr_split, profile: generic_split_ac}
+        - {entity_id: climate.boiler, profile: generic_boiler, initial_mode: heat}
+      sensors: {temperature: {entity_id: sensor.lr_temp}}
 helpers:
   schedule:
     tag: {daily: ["06:00-22:30"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     control_mode: mpc
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - {entity_id: climate.wz_trv, type: trv, heating_system_type: radiator, role: primary}
-        - {entity_id: climate.wz_split, type: ac, role: secondary}
-      temperature_sensor: sensor.wz_temp
+        - {entity_id: climate.lr_trv, type: trv, heating_system_type: radiator, role: primary}
+        - {entity_id: climate.lr_split, type: ac, role: secondary}
+      temperature_sensor: sensor.lr_temp
       climate_mode: heat_only
       schedules: [{entity_id: schedule.tag}]
       comfort_temp: 21.0
@@ -43,5 +43,5 @@ thermalaccountant:
 expect:
   - {invariant: target_never_empty}
   - {invariant: no_rejected_commands}
-  - {metric: room.heating_without_source_h, room: wohnzimmer, max: 0.25}
-  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 85, known_failure: 'Since the weather-compensated supply (2f43c4c) the radiator has little reserve: the boiler runs at full power for 2-3 h before the comfort block and the room still misses its start; the learned beta_h is ~2x the delivered rate, so the pre-heat starts late (same as baseline-radiator-house). 70.8 -> 80.7 % after the orchestrated pre-heat fix'}
+  - {metric: room.heating_without_source_h, room: living_room, max: 0.25}
+  - {metric: comfort.in_band_pct, room: living_room, min: 85, known_failure: 'Since the weather-compensated supply (2f43c4c) the radiator has little reserve: the boiler runs at full power for 2-3 h before the comfort block and the room still misses its start; the learned beta_h is ~2x the delivered rate, so the pre-heat starts late (same as baseline-radiator-house). 70.8 -> 80.7 % after the orchestrated pre-heat fix'}

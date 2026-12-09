@@ -51,15 +51,15 @@ def write_report(run: RunData, summary: dict[str, Any]) -> Path:
         _metrics_tables(summary["metrics"]),
     ]
     for area in run.scenario.rooms:
-        parts.append(f"<h2>Raum {html.escape(run.scenario.rooms[area].name)} <code>{area}</code></h2>")
-        parts.append(f"<h3>Temperatur (°C)</h3><div class='chart' id='temp-{area}'></div>")
+        parts.append(f"<h2>Room {html.escape(run.scenario.rooms[area].name)} <code>{area}</code></h2>")
+        parts.append(f"<h3>Temperature (°C)</h3><div class='chart' id='temp-{area}'></div>")
         parts.append(
-            f"<h3>Wärme-/Kälteleistung der Geräte (W, negativ = Kühlen)</h3><div class='chart' id='power-{area}'></div>"
+            f"<h3>Device heating/cooling power (W, negative = cooling)</h3><div class='chart' id='power-{area}'></div>"
         )
     parts.append(_events_table(run, tz))
     uplot_js = (ASSETS / "uPlot.iife.min.js").read_text()
     uplot_css = (ASSETS / "uPlot.min.css").read_text()
-    doc = f"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(run.scenario.name)} – ThermalAccountant Sim</title><style>{uplot_css}{CSS}</style></head>
 <body><div class="viz-root">{"".join(parts)}</div>
 <script>{uplot_js}</script>
@@ -86,15 +86,15 @@ def _result_block(summary: dict[str, Any]) -> str:
     for w in summary.get("warnings", []):
         rows.append(
             f"<tr><td class='xfail'>WARN</td><td>{html.escape(w['invariant'])} (default)</td>"
-            f"<td>{w['count']}×, z. B. {html.escape(w['violations'][0]['detail'])}</td></tr>"
+            f"<td>{w['count']}×, e.g. {html.escape(w['violations'][0]['detail'])}</td></tr>"
         )
     verdict = "<span class='pass'>PASS</span>" if summary["passed"] else "<span class='fail'>FAIL</span>"
     if summary.get("xfailed"):
-        verdict += f" ({summary['xfailed']} bekannte Fehler)"
+        verdict += f" ({summary['xfailed']} known failures)"
     for label in summary.get("unexpected_pass") or []:
         verdict += f" · XPASS: {html.escape(label)}"
-    table = "<table><tr><th></th><th>Erwartung</th><th>Ergebnis</th></tr>" + "".join(rows) + "</table>" if rows else ""
-    return f"<h2>Ergebnis: {verdict}</h2>{table}"
+    table = "<table><tr><th></th><th>Expected</th><th>Result</th></tr>" + "".join(rows) + "</table>" if rows else ""
+    return f"<h2>Result: {verdict}</h2>{table}"
 
 
 def _metrics_tables(metrics: dict[str, Any]) -> str:
@@ -112,11 +112,11 @@ def _metrics_tables(metrics: dict[str, Any]) -> str:
         return f"<h3>{title}</h3><table><tr><th></th>{head}</tr>{body}</table>"
 
     return (
-        "<h2>Kennzahlen</h2>"
-        + table("Räume", metrics["rooms"])
-        + table("Geräte", metrics["devices"])
-        + table("Behänge", metrics.get("covers", {}))
-        + table("Thermisches Modell (ThermalAccountant EKF vs. Simulation)", metrics["model"])
+        "<h2>Metrics</h2>"
+        + table("Rooms", metrics["rooms"])
+        + table("Devices", metrics["devices"])
+        + table("Covers", metrics.get("covers", {}))
+        + table("Thermal model (ThermalAccountant EKF vs simulation)", metrics["model"])
     )
 
 
@@ -128,16 +128,16 @@ def _events_table(run: RunData, tz: ZoneInfo) -> str:
             what = f"<code>{html.escape(e['entity_id'])}</code> {html.escape(e['service'])} {html.escape(json.dumps(e['data']))}"
             res = html.escape(str(e.get("result")))
         elif e["type"] == "action":
-            what = f"Aktion {html.escape(e['action'])} {html.escape(json.dumps(e.get('args', {})))}"
+            what = f"Action {html.escape(e['action'])} {html.escape(json.dumps(e.get('args', {})))}"
             res = "ok" if e.get("ok") else html.escape(str(e.get("error")))
         elif e["type"] == "mark":
-            what, res = f"Marke: {html.escape(e['label'])}", ""
+            what, res = f"Mark: {html.escape(e['label'])}", ""
         else:
             what, res = f"HA: {html.escape(str(e.get('what')))}", ""
         rows.append(f"<tr><td>{t}</td><td>{what}</td><td>{res}</td></tr>")
     return (
-        f"<h2>Ereignisse ({len(rows)})</h2><details><summary>Kommandos, Aktionen, HA-Ereignisse anzeigen</summary>"
-        f"<table><tr><th>Zeit</th><th>Was</th><th>Ergebnis</th></tr>{''.join(rows)}</table></details>"
+        f"<h2>Events ({len(rows)})</h2><details><summary>Show commands, actions and HA events</summary>"
+        f"<table><tr><th>Time</th><th>What</th><th>Result</th></tr>{''.join(rows)}</table></details>"
     )
 
 
@@ -169,7 +169,7 @@ def _series(run: RunData) -> dict[str, Any]:
 _JS = r"""
 const css=getComputedStyle(document.querySelector('.viz-root'));
 const v=n=>css.getPropertyValue(n).trim();
-const fmt=new Intl.DateTimeFormat('de-DE',{timeZone:TZ,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const fmt=new Intl.DateTimeFormat('en-GB',{timeZone:TZ,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const axis={stroke:v('--text-secondary'),grid:{stroke:v('--grid'),width:1},ticks:{stroke:v('--grid')}};
 const xaxis={...axis,values:(u,vals)=>vals.map(x=>fmt.format(new Date(x*1000)))};
 const marks={hooks:{drawClear:[u=>{const c=u.ctx;c.save();c.strokeStyle=v('--muted');c.setLineDash([3,3]);c.lineWidth=1;
@@ -183,11 +183,11 @@ function mk(id,series,data){const el=document.getElementById(id);if(!el)return;
 const pal=['--s1','--s2','--s3','--s4'];
 for(const [area,r] of Object.entries(DATA.rooms)){
  mk('temp-'+area,[
-  {label:'Raum (wahr)',stroke:v('--s1'),width:2},
-  {label:'Heizziel',stroke:v('--s2'),width:2,dash:[6,4]},
-  {label:'Kühlziel',stroke:v('--s3'),width:2,dash:[6,4]},
-  {label:'Prognose',stroke:v('--s4'),width:1.5},
-  {label:'Außen',stroke:v('--muted'),width:1.5}],
+  {label:'Room (actual)',stroke:v('--s1'),width:2},
+  {label:'Heating target',stroke:v('--s2'),width:2,dash:[6,4]},
+  {label:'Cooling target',stroke:v('--s3'),width:2,dash:[6,4]},
+  {label:'Forecast',stroke:v('--s4'),width:1.5},
+  {label:'Outdoor',stroke:v('--muted'),width:1.5}],
   [r.t_air,r.heat,r.cool,r.pred,DATA.outdoor]);
  const devs=Object.entries(r.devices);
  mk('power-'+area,devs.map(([e],i)=>({label:e,stroke:v(pal[i%4]),width:2})),devs.map(([,s])=>s));

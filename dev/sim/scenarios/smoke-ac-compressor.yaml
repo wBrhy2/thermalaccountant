@@ -12,47 +12,47 @@ duration: 2d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
+  building: partly_renovated
   outdoor:
     sensors:
-      temperature: sensor.aussen_temp
+      temperature: sensor.outdoor_temp
   rooms:
-    wohnzimmer:
-      name: Wohnzimmer
+    living_room:
+      name: Living room
       floor_area_m2: 25
       initial: {temperature: 19.0}
       windows:
-        - {orientation: S, area_m2: 3, sensor: binary_sensor.wohnzimmer_fenster}
+        - {orientation: S, area_m2: 3, sensor: binary_sensor.living_room_window}
       devices:
-        - {entity_id: climate.wohnzimmer_ac, profile: generic_split_ac}
+        - {entity_id: climate.living_room_ac, profile: generic_split_ac}
       sensors:
-        temperature: {entity_id: sensor.wohnzimmer_temp}
-        humidity: {entity_id: sensor.wohnzimmer_feuchte}
+        temperature: {entity_id: sensor.living_room_temp}
+        humidity: {entity_id: sensor.living_room_humidity}
 helpers:
   schedule:
-    wohnzimmer_plan: {daily: ["06:00-22:00"]}
+    living_room_schedule: {daily: ["06:00-22:00"]}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     compressor_groups:
-      - {id: g1, name: Aussengeraet, members: [climate.wohnzimmer_ac], min_run_minutes: 15, min_off_minutes: 5}
+      - {id: g1, name: Outdoor unit, members: [climate.living_room_ac], min_run_minutes: 15, min_off_minutes: 5}
   rooms:
-    wohnzimmer:
+    living_room:
       devices:
-        - {entity_id: climate.wohnzimmer_ac, type: ac}
-      temperature_sensor: sensor.wohnzimmer_temp
-      humidity_sensor: sensor.wohnzimmer_feuchte
-      window_sensors: [binary_sensor.wohnzimmer_fenster]
+        - {entity_id: climate.living_room_ac, type: ac}
+      temperature_sensor: sensor.living_room_temp
+      humidity_sensor: sensor.living_room_humidity
+      window_sensors: [binary_sensor.living_room_window]
       climate_mode: heat_only
-      schedules: [{entity_id: schedule.wohnzimmer_plan}]
+      schedules: [{entity_id: schedule.living_room_schedule}]
       comfort_temp: 21.0
       eco_temp: 18.0
 timeline:
-  - {at: "2026-01-12T18:00", do: window.open, entity_id: binary_sensor.wohnzimmer_fenster, for: 10m}
+  - {at: "2026-01-12T18:00", do: window.open, entity_id: binary_sensor.living_room_window, for: 10m}
   - {at: "+1d", do: mark, label: day two}
 expect:
   - {invariant: hold_shows_running_unit, label: dashboard shows the held unit heating plus the min-run time left (#452)}
   - {invariant: min_run_commanded}
   - {invariant: target_never_empty}
-  - {metric: comfort.hold_heat_over_max_k, room: wohnzimmer, max: 2.0, label: held unit throttled past target + 0.5 K instead of boosting on (2.6 to 3.6 K before)}
+  - {metric: comfort.hold_heat_over_max_k, room: living_room, max: 2.0, label: held unit throttled past target + 0.5 K instead of boosting on (2.6 to 3.6 K before)}

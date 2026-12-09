@@ -10,7 +10,7 @@ const hass = (
 describe("slugify", () => {
   test("drops apostrophes and accents like Home Assistant", () => {
     expect(slugify("Alex's iPhone")).toBe("alexs_iphone");
-    expect(slugify("Jürgens Größtes Handy")).toBe("jurgens_grosstes_handy");
+    expect(slugify("Gro\u00dfes Caf\u00e9")).toBe("grosses_cafe");
     expect(slugify("  Pixel 8 Pro ")).toBe("pixel_8_pro");
   });
 });
@@ -21,10 +21,10 @@ describe("notifyTargetName", () => {
       "notify.kitchen": {
         entity_id: "notify.kitchen",
         state: "",
-        attributes: { friendly_name: "Küche" },
+        attributes: { friendly_name: "Kitchen" },
       },
     });
-    expect(notifyTargetName(h, "notify.kitchen")).toBe("Küche");
+    expect(notifyTargetName(h, "notify.kitchen")).toBe("Kitchen");
   });
 
   test("names a mobile app service after its phone", () => {
@@ -32,11 +32,11 @@ describe("notifyTargetName", () => {
       {},
       {
         a: { id: "a", area_id: null, name: "Alex's iPhone" },
-        b: { id: "b", area_id: null, name: "Pixel", name_by_user: "Annas Pixel" },
+        b: { id: "b", area_id: null, name: "Pixel", name_by_user: "Anna's Pixel" },
       },
     );
     expect(notifyTargetName(h, "notify.mobile_app_alexs_iphone")).toBe("Alex's iPhone");
-    expect(notifyTargetName(h, "notify.mobile_app_annas_pixel")).toBe("Annas Pixel");
+    expect(notifyTargetName(h, "notify.mobile_app_annas_pixel")).toBe("Anna's Pixel");
   });
 
   test("falls back to the service name", () => {

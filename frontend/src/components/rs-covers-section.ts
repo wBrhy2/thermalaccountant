@@ -158,7 +158,7 @@ export class RsCoverSection extends LitElement {
         const details = [
           orientDir ? localize(orientDir.longLabel, l) : "",
           minPos !== undefined && minPos > 0
-            ? `${localize("covers.per_cover_min_short", l)} ${formatPercent(minPos, this.hass)}`
+            ? `${localize("covers.per_cover_min_short", l)} ${formatPercent(minPos)}`
             : "",
         ].filter(Boolean);
         return html`<rs-list-row
@@ -168,7 +168,7 @@ export class RsCoverSection extends LitElement {
           icon-label=${localize("detail.more_info", l)}
           .heading=${name}
           .secondary=${details.join(" · ")}
-          .value=${pos !== undefined ? formatPercent(pos, this.hass) : ""}
+          .value=${pos !== undefined ? formatPercent(pos) : ""}
           @row-click=${this._fireEdit}
           @icon-click=${() => openEntityInfo(this, eid)}
         ></rs-list-row>`;
@@ -180,7 +180,7 @@ export class RsCoverSection extends LitElement {
               icon="mdi:hand-back-right"
               .heading=${
                 this.overrideUntil
-                  ? `${localize("covers.auto_paused_until", l)} ${formatClock(this.overrideUntil, l)}`
+                  ? `${localize("covers.auto_paused_until", l)} ${formatClock(this.overrideUntil)}`
                   : localize("covers.auto_paused", l)
               }
             >
@@ -219,7 +219,7 @@ export class RsCoverSection extends LitElement {
 
   private _position(entityId: string): string {
     const pos = this.hass.states[entityId]?.attributes?.current_position as number | undefined;
-    return pos !== undefined ? formatPercent(pos, this.hass) : "";
+    return pos !== undefined ? formatPercent(pos) : "";
   }
 
   /** One cover of the room: the row, then its own direction and lowest position. */

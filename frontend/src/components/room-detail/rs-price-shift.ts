@@ -13,6 +13,7 @@ import { DEFAULT_TOU_LIMITS, effectiveLimits } from "../../utils/tou-limits";
 import { tokens } from "../../styles/tokens";
 import "../shared/rs-segmented";
 import "../shared/rs-list-row";
+import { UI_LOCALE } from "../../utils/constants";
 
 // Matches MAX_PRICE_SHIFT_K in const.py
 const PRICE_SHIFT_STEPS = [0, 0.5, 1, 1.5, 2];
@@ -21,7 +22,7 @@ type PriceLevel = "cheap" | "normal" | "expensive" | null | undefined;
 
 /** "±1 °C" style label of a shift step, in the user's unit. */
 export function priceShiftLabel(k: number, hass: HomeAssistant): string {
-  return `±${new Intl.NumberFormat(hass.language, { maximumFractionDigits: 1 }).format(
+  return `±${new Intl.NumberFormat(UI_LOCALE, { maximumFractionDigits: 1 }).format(
     toDisplayDelta(k, hass),
   )} ${tempUnit(hass)}`;
 }
@@ -231,7 +232,7 @@ export class RsPriceShift extends LitElement {
   }
 
   private _signed(k: number): string {
-    return `${new Intl.NumberFormat(this.hass.language, {
+    return `${new Intl.NumberFormat(UI_LOCALE, {
       maximumFractionDigits: 1,
       signDisplay: "exceptZero",
     }).format(toDisplayDelta(k, this.hass))} ${tempUnit(this.hass)}`;

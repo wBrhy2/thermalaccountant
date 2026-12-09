@@ -14,24 +14,24 @@ duration: 3d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
 weather: {profile: temperate}
 house:
-  building: bestand_teilsaniert
-  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  building: partly_renovated
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
   rooms:
-    wohnzimmer:
+    living_room:
       floor_area_m2: 25
       initial: {temperature: 20.0, mass_temperature: 20.0}
       windows: [{orientation: S, area_m2: 3}]
-      devices: [{entity_id: climate.wz_ac, profile: generic_split_ac, heat_capacity_w: 2500, sensor_offset_heat_k: 0.0}]
-      sensors: {temperature: {entity_id: sensor.wz_temp}}
+      devices: [{entity_id: climate.lr_ac, profile: generic_split_ac, heat_capacity_w: 2500, sensor_offset_heat_k: 0.0}]
+      sensors: {temperature: {entity_id: sensor.lr_temp}}
 thermalaccountant:
   settings:
-    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_temp_sensor: sensor.outdoor_temp
     weather_entity: weather.simhome
     control_mode: mpc
   rooms:
-    wohnzimmer:
-      devices: [{entity_id: climate.wz_ac, type: ac, setpoint_mode: direct, idle_action: "off"}]
-      temperature_sensor: sensor.wz_temp
+    living_room:
+      devices: [{entity_id: climate.lr_ac, type: ac, setpoint_mode: direct, idle_action: "off"}]
+      temperature_sensor: sensor.lr_temp
       climate_mode: heat_only
       comfort_temp: 21.0
       eco_temp: 21.0
@@ -39,5 +39,5 @@ expect:
   - {invariant: target_never_empty}
   - {invariant: no_rejected_commands}
   # seeds 1-2: v1.8.0 93/85 starts per day, 18.0/18.1 Kh below the target; since the run is the unit's own: 22/19, 9.7/10.2 Kh (energy +4-5 %)
-  - {metric: device.starts_per_day, entity_id: climate.wz_ac, max: 35, label: direct unit ends its own heating runs}
-  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 14, label: the room is held at the target}
+  - {metric: device.starts_per_day, entity_id: climate.lr_ac, max: 35, label: direct unit ends its own heating runs}
+  - {metric: comfort.undershoot_kh, room: living_room, max: 14, label: the room is held at the target}

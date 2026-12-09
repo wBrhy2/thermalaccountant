@@ -86,7 +86,7 @@ export class RsSettingsSensors extends RsSettingsBase {
               outdoorTemp !== null
                 ? html`<div class="current-value">
                     ${localize("settings.outdoor_current", l, {
-                      temp: `${formatNumber(outdoorTemp, this.hass, 1)}\u00a0${tempUnit(this.hass)}`,
+                      temp: `${formatNumber(outdoorTemp, 1)}\u00a0${tempUnit(this.hass)}`,
                     })}
                   </div>`
                 : this.outdoorTempSensor
@@ -113,7 +113,7 @@ export class RsSettingsSensors extends RsSettingsBase {
               outdoorHumidity !== null
                 ? html`<div class="current-value">
                     ${localize("settings.outdoor_humidity_current", l, {
-                      value: formatPercent(outdoorHumidity, this.hass),
+                      value: formatPercent(outdoorHumidity),
                     })}
                   </div>`
                 : this.outdoorHumiditySensor

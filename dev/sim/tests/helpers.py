@@ -17,7 +17,7 @@ def scenario(rooms: dict[str, Any], **extra: Any) -> dict[str, Any]:
         "duration": "10d",
         "location": {"time_zone": "Europe/Berlin", "latitude": 52.5, "longitude": 13.4},
         "weather": {"profile": "temperate", "fixed": {"temperature": 0.0, "cloud": 100.0, "humidity": 80.0}},
-        "house": {"building": "bestand_teilsaniert", "rooms": rooms},
+        "house": {"building": "partly_renovated", "rooms": rooms},
     }
     data.update(extra)
     return data

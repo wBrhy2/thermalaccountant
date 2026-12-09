@@ -18,9 +18,9 @@ export function scheduleUsage(
 }
 
 /**
- * Where a helper is used, seen from a list of `kind`: "Küche, Bad · Rollläden: Wohnzimmer".
+ * Where a helper is used, seen from a list of `kind`: "Kitchen, Bathroom · Covers: Living room".
  * With `exceptRoom` (a room's own dialog) that room is left out of its own kind and the rest
- * reads "Auch in Küche, Bad". Empty when nobody else uses it.
+ * reads "Also in Kitchen, Bathroom". Empty when nobody else uses it.
  */
 export function usageText(
   rooms: Record<string, RoomConfig>,

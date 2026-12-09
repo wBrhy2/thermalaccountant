@@ -17,6 +17,7 @@ import "../shared/rs-list-card";
 import "../shared/rs-list-row";
 import "./rs-schedule-create";
 import "../shared/rs-segmented";
+import { UI_LOCALE } from "../../utils/constants";
 
 interface ScheduleItem {
   entityId: string;
@@ -116,8 +117,8 @@ export class RsScheduleOverview extends LitElement {
     if (!Number.isFinite(next)) return localize(on ? "schedules.on" : "schedules.off", l);
     const zone = haTimeZone(this.hass);
     const time = sameDayInZone(next, Date.now(), zone)
-      ? formatClock(next, l, zone)
-      : new Intl.DateTimeFormat(l, {
+      ? formatClock(next, zone)
+      : new Intl.DateTimeFormat(UI_LOCALE, {
           weekday: "short",
           hour: "2-digit",
           minute: "2-digit",

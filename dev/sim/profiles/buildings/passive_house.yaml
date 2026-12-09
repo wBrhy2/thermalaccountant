@@ -1,5 +1,5 @@
 description: Passive house with heat recovery; very slow, tiny losses.
-extends: altbau_unsaniert
+extends: old_unrenovated
 u_wall: 0.12
 u_window: 0.8
 ach_infiltration: 0.1

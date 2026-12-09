@@ -40,8 +40,8 @@ def test_configuration_without_http_and_default_config(tmp_path):
     assert conf["homeassistant"]["time_zone"] == "Europe/Berlin"
     assert conf["homeassistant"]["auth_providers"][0]["allow_bypass_login"] is True
     assert conf["person"] == [{"id": "anna", "name": "anna", "device_trackers": ["device_tracker.anna_phone"]}]
-    assert conf["schedule"]["wz_plan"]["monday"] == [{"from": "06:00:00", "to": "22:00:00"}]
-    assert "saturday" not in conf["schedule"]["wz_plan"]
+    assert conf["schedule"]["lr_schedule"]["monday"] == [{"from": "06:00:00", "to": "22:00:00"}]
+    assert "saturday" not in conf["schedule"]["lr_schedule"]
     http = json.loads((cfg / ".storage" / "http").read_text())
     assert http["data"]["stable"]["server_port"] == 8130
     assert http["data"]["pending"] is None

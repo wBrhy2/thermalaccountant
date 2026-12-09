@@ -12,6 +12,7 @@ import {
   usesFahrenheit,
 } from "../../utils/temperature";
 import "./rs-field";
+import { UI_LOCALE } from "../../utils/constants";
 
 /** What the value means: a plain number, a temperature or a temperature difference (°C stored). */
 export type NumberKind = "number" | "temperature" | "temperature-delta";
@@ -23,7 +24,7 @@ export type NumberKind = "number" | "temperature" | "temperature-delta";
  * empty (unless `allow-empty`) or unreadable entry goes back to the last value. Temperatures are stored in °C and shown
  * in the user's unit (`kind`, needs `hass`): `value`, `min`, `max` stay in °C, `step` defaults to
  * 0.5 °C / 1 °F. Floating label inside the field, `info` icon beside it, `hint` below (rs-field).
- * Shown and typed in the user's language: German shows "1,5" and accepts "1,5" and "1.5".
+ * Shown with a decimal point ("1.5"); typing "1,5" is accepted as well.
  * Fires `value-changed` (not bubbling, listen on the field) with `{ value }` (°C for
  * temperatures) only when the value changed.
  */
@@ -98,9 +99,9 @@ export class RsNumberField extends LitElement {
     return s.includes(".") ? s.split(".")[1].length : 0;
   }
 
-  /** Number in the user's language (decimal comma in German), no grouping. */
+  /** Number with a decimal point, no grouping. */
   private _format(shown: number): string {
-    return new Intl.NumberFormat(this.hass?.language, {
+    return new Intl.NumberFormat(UI_LOCALE, {
       maximumFractionDigits: this._isTemp ? Math.max(1, this._decimals()) : 6,
       useGrouping: false,
     }).format(shown);

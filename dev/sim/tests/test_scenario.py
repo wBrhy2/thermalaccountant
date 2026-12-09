@@ -18,31 +18,31 @@ def base() -> dict:
         "start": "2026-01-12T00:00",
         "duration": "2d",
         "house": {
-            "building": "neubau_kfw55",
-            "outdoor": {"sensors": {"temperature": "sensor.aussen_temp"}},
+            "building": "new_build_kfw55",
+            "outdoor": {"sensors": {"temperature": "sensor.outdoor_temp"}},
             "rooms": {
-                "wohnzimmer": {
+                "living_room": {
                     "floor_area_m2": 30,
-                    "windows": [{"orientation": "S", "area_m2": 4, "sensor": "binary_sensor.wz_fenster"}],
-                    "devices": [{"entity_id": "climate.wz_trv", "profile": "sonoff_trvzb", "power_w": 900}],
-                    "sensors": {"temperature": {"entity_id": "sensor.wz_temp", "profile": "aqara_th"}},
+                    "windows": [{"orientation": "S", "area_m2": 4, "sensor": "binary_sensor.lr_window"}],
+                    "devices": [{"entity_id": "climate.lr_trv", "profile": "sonoff_trvzb", "power_w": 900}],
+                    "sensors": {"temperature": {"entity_id": "sensor.lr_temp", "profile": "aqara_th"}},
                 }
             },
         },
-        "helpers": {"schedule": {"wz_plan": {"weekdays": ["06:00-22:00"]}}},
+        "helpers": {"schedule": {"lr_schedule": {"weekdays": ["06:00-22:00"]}}},
         "thermalaccountant": {
-            "settings": {"outdoor_temp_sensor": "sensor.aussen_temp"},
+            "settings": {"outdoor_temp_sensor": "sensor.outdoor_temp"},
             "rooms": {
-                "wohnzimmer": {
-                    "devices": [{"entity_id": "climate.wz_trv", "type": "trv"}],
-                    "temperature_sensor": "sensor.wz_temp",
-                    "window_sensors": ["binary_sensor.wz_fenster"],
-                    "schedules": [{"entity_id": "schedule.wz_plan"}],
+                "living_room": {
+                    "devices": [{"entity_id": "climate.lr_trv", "type": "trv"}],
+                    "temperature_sensor": "sensor.lr_temp",
+                    "window_sensors": ["binary_sensor.lr_window"],
+                    "schedules": [{"entity_id": "schedule.lr_schedule"}],
                 }
             },
         },
         "timeline": [
-            {"at": "+1d", "do": "window.open", "entity_id": "binary_sensor.wz_fenster", "for": "15m"},
+            {"at": "+1d", "do": "window.open", "entity_id": "binary_sensor.lr_window", "for": "15m"},
             {"at": "2026-01-12T06:00", "do": "mark", "label": "morning"},
         ],
         "expect": [{"invariant": "target_never_empty"}],
@@ -51,7 +51,7 @@ def base() -> dict:
 
 def test_loads_and_merges_profiles():
     scn = load_scenario_dict(base())
-    room = scn.rooms["wohnzimmer"]
+    room = scn.rooms["living_room"]
     dev = room.devices[0]
     assert dev.model == "trv"
     assert dev.capabilities["max_temp"] == 35  # sonoff overrides generic 30
@@ -71,12 +71,12 @@ def test_loads_and_merges_profiles():
     ("mutate", "where", "fragment"),
     [
         (
-            lambda d: d["house"]["rooms"]["wohnzimmer"]["devices"][0].update(profile="nope"),
+            lambda d: d["house"]["rooms"]["living_room"]["devices"][0].update(profile="nope"),
             "devices[0]",
             "unknown devices profile",
         ),
         (
-            lambda d: d["thermalaccountant"]["rooms"]["wohnzimmer"].update(temperature_sensor="sensor.typo"),
+            lambda d: d["thermalaccountant"]["rooms"]["living_room"].update(temperature_sensor="sensor.typo"),
             "temperature_sensor",
             "does not define",
         ),
@@ -84,17 +84,21 @@ def test_loads_and_merges_profiles():
         (lambda d: d["timeline"][0].update(do="window.explode"), "timeline[0]", "unknown action"),
         (lambda d: d["timeline"][0].update(at="+5d"), "timeline[0]", "outside the scenario"),
         (
-            lambda d: d["house"]["rooms"]["wohnzimmer"]["devices"][0].update(entity_id="climate.thermalaccountant_x"),
+            lambda d: d["house"]["rooms"]["living_room"]["devices"][0].update(entity_id="climate.thermalaccountant_x"),
             "devices[0]",
             "reserved",
         ),
         (
-            lambda d: d["house"]["rooms"]["wohnzimmer"]["devices"][0].update(entity_id="sensor.x"),
+            lambda d: d["house"]["rooms"]["living_room"]["devices"][0].update(entity_id="sensor.x"),
             "devices[0]",
             "domain climate",
         ),
-        (lambda d: d["thermalaccountant"]["rooms"].update(kueche={}), "thermalaccountant.rooms.kueche", "not defined"),
-        (lambda d: d.update(duration="2 Tage"), "duration", "invalid duration"),
+        (
+            lambda d: d["thermalaccountant"]["rooms"].update(kitchen={}),
+            "thermalaccountant.rooms.kitchen",
+            "not defined",
+        ),
+        (lambda d: d.update(duration="2 days"), "duration", "invalid duration"),
         (lambda d: d["expect"].append({"foo": 1}), "expect[1]", "metric, invariant or check"),
     ],
 )
@@ -109,14 +113,14 @@ def test_errors_name_the_spot(mutate, where, fragment):
 
 def test_external_entities_allow_missing_references():
     data = base()
-    data["thermalaccountant"]["rooms"]["wohnzimmer"]["humidity_sensor"] = "sensor.gone"
+    data["thermalaccountant"]["rooms"]["living_room"]["humidity_sensor"] = "sensor.gone"
     data["external_entities"] = ["sensor.gone"]
     load_scenario_dict(data)
 
 
 def test_duplicate_entity_ids_rejected():
     data = base()
-    data["house"]["rooms"]["wohnzimmer"]["sensors"]["humidity"] = {"entity_id": "sensor.wz_temp"}
+    data["house"]["rooms"]["living_room"]["sensors"]["humidity"] = {"entity_id": "sensor.lr_temp"}
     with pytest.raises(ScenarioError, match="defined twice"):
         load_scenario_dict(data)
 
