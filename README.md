@@ -13,9 +13,9 @@ For power management, I convert everything to $/kWh regardless of fuel type. I w
 
 For sensors, HA helpers can aggregate multi-source readings and scripts can prioritize, average or drop stale values, but that is a DIY step. This fork builds that into the rooms. I also removed the upstream blocking of the AC unit's own thermistor. It is usually considered less accurate, but it is reliable: if it is down, the whole AC is down. Not everyone has a bunch of extra sensors, and zigbee battery sensors kinda suck for reliability. Multiply that by needing 5-10 of them, and you're always chasing failed sensors.
 
-Below: what this fork added and changed, then a trimmed summary of the core engine inherited from the original RoomMind.
+Below: what this fork added and improved, the generic features it keeps unchanged, and the legacy core inherited from RoomMind.
 
-## Added and changed by this fork
+## Features added and improved by this fork
 
 ### Temperature sources
 
@@ -23,8 +23,8 @@ Below: what this fork added and changed, then a trimmed summary of the core engi
 - **Multi-source temperature, no special cases** - Rooms rank temperature sources in trust order (sensors, `input_number` helpers and the devices' own sensors alike). The first that reported within the staleness window is the room's truth. A quiet-but-agreeing higher-priority source stays in charge, because a change-only sensor in a stable room is silent, not dead.
 - **Unit sensors are full citizens** - The original project treats an AC's own thermistor as a last-resort reading that must never steer. That premise is stripped: rank a climate device like any sensor. Its `current_temperature` is corrected by the learned head offset (per run mode) and can be the truth. Until the offset is learned it still steers comfort, but it does not teach the thermal model, and the offset learner never calibrates a unit against itself. A room with no extra hardware is fully controllable.
 - **Device-real freshness** - A `last_seen` attribute (Zigbee2MQTT, epoch or ISO) outranks Home Assistant's bus stamps: a retained replay re-dates an old measurement, but it is still the device's clock that decides staleness. Every ranked source shows "reported X ago" in the room's sensor settings.
-- **Frozen-source suspension** - Opt-in (a global default plus per-room and per-group overrides, window configurable 15-120 minutes). When a source does not move at all through a full window while the room drives hard and sits measurably off target, it is a replayed or dead reading. The source is suspended, the next ranked view in its group takes over, a notification fires, and the source returns to duty on its own the moment it moves again. Freezing ± *on target* is a room in equilibrium and never suspends. Every sensor group (humidity, CO2, VOC, occupancy, window, ventilation, ancillary) gets the same treatment with a group-relative verdict: a source holding its number while another source of the same type moves is suspended. A group with one source also uses active heating or cooling as the movement signal.
-- **Inter-sensor calibration** - Manual per-source offsets (a `+`/`-` correction in the sensor's own unit), or "calibrate from" a chosen ranked reference: one-shot align from the live readings, then the learned offset keeps fine-tuning against that instrument while it reports. Learning progress shows before it applies, so you can watch a correction being built. Calibration, ranking and stuck detection stay inside each sensor group - a humidity sensor is never a backup or reference for CO2. Changing either global switch rewrites every room's per-group switches to the new default.
+- **Frozen-source suspension** - Opt-in (a global default plus per-room and per-group overrides, window configurable 15-120 minutes). When a source does not move at all through a full window while the room drives hard and sits measurably off target, it is a replayed or dead reading. The source is suspended, the next ranked view in its group takes over, a notification fires, and the source returns to duty on its own the moment it moves again. Freezing *on target* is a room in equilibrium and never suspends. Every sensor group (humidity, CO2, VOC, occupancy, window, ventilation, ancillary) gets the same treatment with a group-relative verdict: a source holding its number while another source of the same type moves is suspended. A group with one source also uses active heating or cooling as the movement signal.
+- **Inter-sensor calibration** - Manual per-source offsets (a `+`/`-` correction in the sensor's own unit), or "calibrate from" a chosen ranked reference: one-shot align from the live readings, then the learned offset keeps fine-tuning against that instrument while it reports. Learning progress shows before it applies, so you can watch a correction being built. Calibration, ranking and stuck detection stay inside each sensor group. A humidity sensor is never a backup or reference for CO2. Changing either global switch rewrites every room's per-group switches to the new default.
 - **Migration** - The "AC reading as last resort" switches are gone. A room that had it enabled gets its first AC appended to the ranked backups automatically on load.
 
 ### Energy sources and cost
@@ -35,7 +35,7 @@ Below: what this fork added and changed, then a trimmed summary of the core engi
 - **Energy price rules** - Supports per-room tariff rules and a shared rule library. Rules can shift, set, hold, or arrive at comfort, eco, or fixed targets.
 - **TOU store layer** - Pre-charges before expensive periods and relaxes targets during expensive periods. Uses the learned decay model, consent band, swing, and price gap.
 - **Bounded pre-charge window** - Pre-charge starts only inside the feasible lead window before an expensive period, capped by `tou_coast_max_minutes`. When the learned decay model shows the room cannot coast the whole period, it charges the bounded window instead of holding the swing cap for the entire tier.
-- **Timing from observed transitions and announced prices** - Tariff periods are never assumed: rules open when a tier sensor reports a period, survive flips until their own clock, and the optimizer trades only against the prices the source actually provides (the current rate plus the announced next one).
+- **Timing from observed transitions and announced prices** - Tariff periods are never assumed: rules open when a tier sensor reports a period, survive flips until their own clock, and the optimizer trades only against the prices the source provides (the current rate plus the announced next one).
 - **TOU replaces the simple price shift** - When Time-of-Use is enabled, the per-room electricity price shift is cleared and no longer applied. Only the TOU store layer moves the target. Without that rule the two mechanisms stack.
 - **Sensor-driven energy tiers** - Treats generator, solar production, or export credit sensors as tariff tiers. Includes an energy tier editor in settings.
 - **RHC price weighting** - Weights the RHC's energy cost in cost-weighted kWh: every block is priced by its real cost when a forecast or a rate window supplies one, so a price that moves hour to hour inside a single tier moves the plan too, not only tier changes.
@@ -57,9 +57,9 @@ Details: [Time-of-Use Guide](docs/tou-preconditioning.md).
 - **Model complexity levels** - Settings choose how many channels the thermal model learns: Core (losses and heater rates), Standard (plus sun, occupancy, AC air lag), Full (plus ancillary heat), Structure (plus interior boundary conductances), Response (plus weather-dependent capacity and in-run settling). Every level trains on every observation, so switching keeps all learned data and flips back without a relearn. The simplest model that predicts within tolerance of the best fit serves. The settings page shows each room's ladder with structure, one-step error, explained share (R²) and sample counts per level, and rooms can set their own ceiling.
 - **Joules ledger** - Per room and per day, the model's own energy flows are summed through its effective capacitance: delivered heat, sun/occupancy/appliance gains, envelope loss and interior boundary exchange, against the change in stored heat. The conservation residual is a diagnostic (settings/analytics/diagnostics), not a control input: when a room's learned channels disagree with physics, it shows up in the ledger before it shows up as a comfort complaint.
 
-## Features inherited from the original RoomMind
+## Generic features kept unchanged (not claimed as new)
 
-The core climate engine this fork builds on, from RoomMind by SnazzyBean. The behavior is the upstream one unless the fork section above says otherwise.
+These features exist in RoomMind upstream and work the same way here. I do not claim them as new.
 
 Control engine:
 
@@ -97,6 +97,12 @@ Panel and dashboards:
 - **Analytics Dashboard** - Room history and model insights over 24h to 90 days. See [Analytics](#analytics).
 - **Activity Log** - Optional. The last 24 hours of control decisions with their reasons (gates, tariff shifts, compressor, coil-drying and mould holds, override changes), filterable by room and event type. Enable it in `Settings -> Control`.
 - **English UI** - The panel and card ship in English. Other languages fall back to it.
+
+## Legacy: inherited from RoomMind
+
+The core climate engine this fork builds on comes from RoomMind by SnazzyBean. Upstream: https://github.com/snazzybean/roommind. RoomMind is published under the MIT License (see LICENSE). Its copyright notice stays verbatim in this fork.
+
+Behavior inherited unchanged unless a section above says otherwise: the self-learning thermal model (Extended Kalman Filter), the MPC / RHC planner core, proportional valve control, schedules, presence handling, mold prevention, and the management panel.
 
 ## Installation
 
