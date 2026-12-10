@@ -1,33 +1,21 @@
 # ThermalAccountant
 
-> ThermalAccountant is the new name (v3.0) of this RoomMind fork. It was published as "RoomMind" up to v2.x. The rename changed the integration domain and ids, not the behavior, and v2 installs migrate automatically. See [NOTICE](NOTICE) and [docs/migration-3.0.md](docs/migration-3.0.md).
+ThermalAccountant is a Home Assistant integration for room-level climate control and energy cost optimization. It manages heating and cooling per room, plans ahead with a learned thermal model, and shifts targets to cheaper tariff periods.
 
-[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=wBrhy2&repository=thermalaccountant&category=integration)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.5%2B-blue.svg)](https://www.home-assistant.io/)
+Multiple energy sources are priced in $/kWh regardless of fuel type, so grid tariffs, generators, solar production and export credits compete on one scale. My setup has 3 power sources, one of them running 2 schedules with up to 4 blocks per day. That is dynamic pricing where a simple time-of-day schedule doesn't cut it.
 
-Current work in progress: RHC rename and sophistication with internal heat transfers, time of use + quadratic gains and losses, more flexible dynamic power pricing accounting. Exploring possibility of changing to a joule model that tracks energy in and out rather than simple temp tracking.
+Sensors are built into the rooms rather than left as a DIY aggregation step: rooms rank temperature sources in trust order, suspend frozen readings, and calibrate across sensors within each group. An AC's own thermistor is a first-class source, not a last-resort reading.
 
-This fork is maintained separately from the original RoomMind project. My focus is multiple energy sources and energy cost optimization. The fork occurred at v2.0. Integrating my energy management entities created too many changes in the original program, and the pull to bring them in was far too sweeping and broke his progress. Without knowing the original creator's plans, I can't account for them, so I maintain my own version here.
-
-For power management, I convert everything to $/kWh regardless of fuel type. I work from experience with grids that have dynamic pricing, where a simple time-of-day schedule doesn't cut it: my setup has 3 power sources, and one of them runs 2 schedules with up to 4 blocks per day.
-
-For sensors, HA helpers can aggregate multi-source readings and scripts can prioritize, average or drop stale values, but that is a DIY step. This fork builds that into the rooms. I also removed the upstream blocking of the AC unit's own thermistor. It is usually considered less accurate, but it is reliable: if it is down, the whole AC is down. Not everyone has a bunch of extra sensors, and zigbee battery sensors kinda suck for reliability. Multiply that by needing 5-10 of them, and you're always chasing failed sensors.
-
-Below: what this fork added and improved, the generic features it keeps unchanged, and the legacy core inherited from RoomMind.
-
-## Features added and improved by this fork
-
-### Temperature sources
+## Temperature sources
 
 - **Improved temperature modelling** - The thermal prediction model is being rebuilt as a hierarchical multizone model with within and between variance accounting. This lets it account for the polynomial nature of energy distribution, as well as the spread of hot air between rooms, which is faster than heat loss to the outside. External terms are taken into account with more granularity too, such as the heat pump capacity falloff at low outdoor temperatures.
 - **Multi-source temperature, no special cases** - Rooms rank temperature sources in trust order (sensors, `input_number` helpers and the devices' own sensors alike). The first that reported within the staleness window is the room's truth. A quiet-but-agreeing higher-priority source stays in charge, because a change-only sensor in a stable room is silent, not dead.
-- **Unit sensors are full citizens** - The original project treats an AC's own thermistor as a last-resort reading that must never steer. That premise is stripped: rank a climate device like any sensor. Its `current_temperature` is corrected by the learned head offset (per run mode) and can be the truth. Until the offset is learned it still steers comfort, but it does not teach the thermal model, and the offset learner never calibrates a unit against itself. A room with no extra hardware is fully controllable.
+- **Unit sensors are full citizens** - Rank a climate device like any sensor. Its `current_temperature` is corrected by the learned head offset (per run mode) and can be the truth. Until the offset is learned it still steers comfort, but it does not teach the thermal model, and the offset learner never calibrates a unit against itself. A room with no extra hardware is fully controllable.
 - **Device-real freshness** - A `last_seen` attribute (Zigbee2MQTT, epoch or ISO) outranks Home Assistant's bus stamps: a retained replay re-dates an old measurement, but it is still the device's clock that decides staleness. Every ranked source shows "reported X ago" in the room's sensor settings.
 - **Frozen-source suspension** - Opt-in (a global default plus per-room and per-group overrides, window configurable 15-120 minutes). When a source does not move at all through a full window while the room drives hard and sits measurably off target, it is a replayed or dead reading. The source is suspended, the next ranked view in its group takes over, a notification fires, and the source returns to duty on its own the moment it moves again. Freezing *on target* is a room in equilibrium and never suspends. Every sensor group (humidity, CO2, VOC, occupancy, window, ventilation, ancillary) gets the same treatment with a group-relative verdict: a source holding its number while another source of the same type moves is suspended. A group with one source also uses active heating or cooling as the movement signal.
 - **Inter-sensor calibration** - Manual per-source offsets (a `+`/`-` correction in the sensor's own unit), or "calibrate from" a chosen ranked reference: one-shot align from the live readings, then the learned offset keeps fine-tuning against that instrument while it reports. Learning progress shows before it applies, so you can watch a correction being built. Calibration, ranking and stuck detection stay inside each sensor group. A humidity sensor is never a backup or reference for CO2. Changing either global switch rewrites every room's per-group switches to the new default.
-- **Migration** - The "AC reading as last resort" switches are gone. A room that had it enabled gets its first AC appended to the ranked backups automatically on load.
 
-### Energy sources and cost
+## Energy sources and cost
 
 - **Time-of-use tariff awareness** - Reads the current tariff tier from a cost sensor, period sensor, or period flags. Builds a tariff timeline for the next 16 hours.
 - **Future tariff planning** - Uses tariff calendars, manual tariff windows, next-change rate sensors, or next-change sensors. Supports a mode with no future view.
@@ -46,9 +34,9 @@ Below: what this fork added and improved, the generic features it keeps unchange
 
 Details: [Time-of-Use Guide](docs/tou-preconditioning.md).
 
-### Control while learning, overrides and modes
+## Control while learning, overrides and modes
 
-- **Self-Learning RHC** - The per-room thermal model (Extended Kalman Filter) RoomMind built, renamed from MPC to RHC (receding-horizon control) in v3.1: it learns heat loss, heating/cooling power and solar response, then plans ahead. Being extended into a hierarchical multizone model with interior boundaries. See [How It Works](#how-it-works).
+- **Self-Learning RHC** - The per-room thermal model (Extended Kalman Filter) learns heat loss, heating/cooling power and solar response, then plans ahead. Renamed from MPC to RHC (receding-horizon control). Being extended into a hierarchical multizone model with interior boundaries. See [How It Works](#how-it-works).
 - **Interior boundaries** - Per room, optional: declare an opening (a doorless connection, kitchen to dining, a hallway) or a door (tracked with its open/closed sensor, learned apart for each state) toward another room or toward a hallway zone (no devices, no sensors, estimated from its boundaries). Heat leaking indoors then counts separately from the loss to outdoors, over the whole planning horizon: a zone-graph pass integrates the house forward from each room's last plan. At `Settings -> Model complexity` level **Structure** the model learns a conductance adjustment per connection (each starts at your declared W/K), below it behavior is unchanged (room page -> Interior boundaries; hallways are created there).
 - **Prior RHC while learning** - Rooms with a compressor plan on conservative stand-in values (clamped power, setpoints kept near the target, an assumed heater size when the room sets none) from the first cycle, instead of the on/off fallback other uncalibrated rooms get.
 - **Override until the next schedule change** - A temporary temperature (comfort, eco or custom) can hold until the next schedule block instead of a fixed time, from the panel and the dashboard card alike.
@@ -57,9 +45,9 @@ Details: [Time-of-Use Guide](docs/tou-preconditioning.md).
 - **Model complexity levels** - Settings choose how many channels the thermal model learns: Core (losses and heater rates), Standard (plus sun, occupancy, AC air lag), Full (plus ancillary heat), Structure (plus interior boundary conductances), Response (plus weather-dependent capacity and in-run settling). Every level trains on every observation, so switching keeps all learned data and flips back without a relearn. The simplest model that predicts within tolerance of the best fit serves. The settings page shows each room's ladder with structure, one-step error, explained share (R²) and sample counts per level, and rooms can set their own ceiling.
 - **Joules ledger** - Per room and per day, the model's own energy flows are summed through its effective capacitance: delivered heat, sun/occupancy/appliance gains, envelope loss and interior boundary exchange, against the change in stored heat. The conservation residual is a diagnostic (settings/analytics/diagnostics), not a control input: when a room's learned channels disagree with physics, it shows up in the ledger before it shows up as a comfort complaint.
 
-## Generic features kept unchanged (not claimed as new)
+## Generic features
 
-These features exist in RoomMind upstream and work the same way here. I do not claim them as new.
+These exist in upstream climate integrations and work the same way here.
 
 Control engine:
 
@@ -68,10 +56,7 @@ Control engine:
 - **Separate Heat/Cool Targets** - Independent comfort and eco temperatures for heating and cooling in auto mode.
 - **Per-Device Setpoint Mode** - Proportional (boost setpoint) or direct (exact target) per device. Direct devices get a setpoint offset for their internal sensor reading differently from the room sensor.
 - **Direct Valve Control** - TRVs that expose their opening as `number` entities (e.g. SONOFF TRVZB) are held at the opening the room needs instead of switching fully open/closed: fewer movements, steadier heat.
-- **Compressor Group Protection** - Minimum run and off times for groups sharing an outdoor compressor. Until `min_run_minutes` has elapsed a device keeps its last active setpoint (a boost included), so overshoot can grow. Deliberate target changes (override, vacation, schedule off, presence) still pass through right away.
 - **Fan-only & Setback Idle Modes** - ACs and heat pumps idle in fan-only or setback instead of off. Setback can switch the device off after a long pause with no demand ahead.
-- **Coil Drying** - After cooling the fan keeps blowing so the evaporator dries. A global setting with per-device overrides, for AC and heat-pump devices only.
-- **Valve Protection** - Idle TRV valves cycle periodically against seizing and calcification.
 
 Schedules, presence, and overrides:
 
@@ -84,12 +69,6 @@ Schedules, presence, and overrides:
 - **Window/Door Pause** - Pauses climate control while openings are detected, configurable delays. After a restart a sensor that has not reported counts closed after at most 5 minutes, with a log warning once Home Assistant has finished starting. A briefly dropped sensor keeps its last state.
 - **Per-Room Climate Toggle / Outdoor Areas** - Disable control for individual rooms. Mark balconies and yards as outdoor to keep monitoring without control.
 
-Air and surfaces:
-
-- **Air Quality (CO₂/VOC)** - Per room, optional. Past the threshold (CO₂: 1000 ppm by default) the room shows a hint and `binary_sensor.thermalaccountant_{area_id}_air_quality` turns on, off again below 80 % of it. VOC thresholds are entered in the sensor's own unit. An optional ventilation entity (`fan.*`, `switch.*` or `input_boolean.*`) is switched on with bad air and off 15 minutes after it turns good. Only what it switched on itself gets switched off. An AC's recirculating fan is never used for this.
-- **Mold Risk Detection & Prevention** - Surface humidity estimation per DIN 4108-2, configurable notifications and an automatic temperature raise.
-- **Automatic Blind/Cover Shading** - Covers deploy against predicted solar overheating. Night close, manual override detection, cover schedules, and an optional per-room hold that keeps covers up while a window is open (checked every 30 s, a cover already moving is not stopped).
-
 Panel and dashboards:
 
 - **Management Panel** - Dedicated sidebar panel for rooms, sensors, schedules, settings and analytics. Responsive layout with an HA-native toolbar for the companion app.
@@ -97,12 +76,6 @@ Panel and dashboards:
 - **Analytics Dashboard** - Room history and model insights over 24h to 90 days. See [Analytics](#analytics).
 - **Activity Log** - Optional. The last 24 hours of control decisions with their reasons (gates, tariff shifts, compressor, coil-drying and mould holds, override changes), filterable by room and event type. Enable it in `Settings -> Control`.
 - **English UI** - The panel and card ship in English. Other languages fall back to it.
-
-## Legacy: inherited from RoomMind
-
-The core climate engine this fork builds on comes from RoomMind by SnazzyBean. Upstream: https://github.com/snazzybean/roommind. RoomMind is published under the MIT License (see LICENSE). Its copyright notice stays verbatim in this fork.
-
-Behavior inherited unchanged unless a section above says otherwise: the self-learning thermal model (Extended Kalman Filter), the MPC / RHC planner core, proportional valve control, schedules, presence handling, mold prevention, and the management panel.
 
 ## Installation
 
@@ -222,3 +195,16 @@ A wall display or a thermostat ThermalAccountant does not control can be linked 
 **Room not heating/cooling when expected** - Check outdoor gating thresholds in Settings > Control. Default: no cooling below 16 C, no heating above 22 C. An active manual override ignores these limits.
 
 **Override entity switched on without a temperature** - Turning `climate.thermalaccountant_{area_id}_override` on creates an override from the targets currently in force. Because an override ignores the outdoor limits, ThermalAccountant waits 3 seconds for the follow-up temperature before acting on it, and a repeated `turn_on` within that time does not shorten the wait. Reloading the integration within those 3 seconds drops the wait, and the seeded targets are then used right away, as for a plain `turn_on` without a follow-up temperature.
+
+## Legacy: inherited from RoomMind
+
+This software descends from RoomMind by SnazzyBean (upstream: https://github.com/snazzybean/roommind), published under the MIT License (see LICENSE). The original copyright notice stays verbatim in this fork.
+
+The following features originate with RoomMind and are unchanged in this fork:
+
+- **Mold Risk Detection & Prevention** - Surface humidity estimation per DIN 4108-2, configurable notifications and an automatic temperature raise.
+- **Air Quality (CO₂/VOC)** - Per room, optional. Past the threshold (CO₂: 1000 ppm by default) the room shows a hint and `binary_sensor.thermalaccountant_{area_id}_air_quality` turns on, off again below 80 % of it. VOC thresholds are entered in the sensor's own unit. An optional ventilation entity (`fan.*`, `switch.*` or `input_boolean.*`) is switched on with bad air and off 15 minutes after it turns good. Only what it switched on itself gets switched off. An AC's recirculating fan is never used for this.
+- **Automatic Blind/Cover Shading** - Covers deploy against predicted solar overheating. Night close, manual override detection, cover schedules, and an optional per-room hold that keeps covers up while a window is open (checked every 30 s, a cover already moving is not stopped).
+- **Coil Drying** - After cooling the fan keeps blowing so the evaporator dries. A global setting with per-device overrides, for AC and heat-pump devices only.
+- **Valve Protection** - Idle TRV valves cycle periodically against seizing and calcification.
+- **Compressor Group Protection** - Minimum run and off times for groups sharing an outdoor compressor. Until `min_run_minutes` has elapsed a device keeps its last active setpoint (a boost included), so overshoot can grow. Deliberate target changes (override, vacation, schedule off, presence) still pass through right away.
