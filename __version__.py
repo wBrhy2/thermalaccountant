@@ -14,4 +14,4 @@
 #      (what HACS/Home Assistant read) and const.py VERSION (runtime)
 #   3. commit, then tag that commit vX.Y.Z and push origin
 # The guard rejects drift between these three files.
-__version__ = "3.0.0"
+__version__ = "4.0.0"

@@ -89,6 +89,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "hidden_rooms": [],
             "room_order": [],
             "zones": {},
+            "zone_graph": {},
             "group_by_floor": False,
             "control_mode": "rhc",
             "climate_control_active": True,

@@ -63,6 +63,7 @@ export class ThermalAccountantPanel extends LitElement {
   @state() private _activeTab: TabId = "areas";
   @state() private _rooms: Record<string, RoomConfig> = {};
   @state() private _roomsWithoutArea: RoomWithoutArea[] = [];
+  @state() private _zoneGraph: Record<string, number | null> = {};
   @state() private _roomsLoaded = false;
   /** First rooms/list failed: shown instead of the dashboard until a load succeeds. */
   @state() private _roomsError = "";
@@ -571,6 +572,7 @@ export class ThermalAccountantPanel extends LitElement {
             .area=${area}
             .config=${config}
             .rooms=${this._rooms}
+            .zoneTemps=${this._zoneGraph}
             .hass=${this.hass}
             .presenceEnabled=${this._presenceEnabled}
             .priceConfigured=${this._touEnabled}
@@ -723,6 +725,7 @@ export class ThermalAccountantPanel extends LitElement {
       const result = await this.hass.callWS<{
         rooms: Record<string, RoomConfig>;
         rooms_without_area?: RoomWithoutArea[];
+        zone_graph?: { zones: Record<string, { name: string; temp: number | null }> };
         outdoor_temp?: number | null;
         vacation_active: boolean;
         vacation_temp: number | null;
@@ -759,6 +762,9 @@ export class ThermalAccountantPanel extends LitElement {
       noteServerTime(result.server_time);
       this._rooms = result.rooms;
       this._roomsWithoutArea = result.rooms_without_area ?? [];
+      this._zoneGraph = Object.fromEntries(
+        Object.entries(result.zone_graph?.zones ?? {}).map(([id, z]) => [id, z.temp])
+      );
       this._vacationActive = result.vacation_active ?? false;
       this._vacationTemp = result.vacation_temp ?? null;
       this._vacationUntil = result.vacation_until ?? null;

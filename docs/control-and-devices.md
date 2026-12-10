@@ -350,7 +350,31 @@ below that level those losses stay inside the learned loss rate, as described
 under Ancillary Heat Sources. A doorway conducts at its declared W/K plus a
 learned adjustment: an opening carries one channel, a door two - open and
 closed - and each trains only while its state is observed, the unobserved one
-keeping its nominal. Over the planning horizon neighbors are not frozen at
-their last reading: a zone-graph pass integrates the whole house forward from
-each room's last plan, so the kitchen's morning oven heat shows up in the
-dining room's plan a cycle ahead of the thermometer.
+keeping its nominal. The planner receives the neighbors' current temperatures
+as measured disturbances (a door's live state chooses which channel is used).
+A zone-graph horizon integrator exists and is tested, but the simulation showed
+that feeding forward rooms' plans bought no comfort and made rooms sitting on
+a target pulse their valves, so it stays unwired until coupled clusters are
+optimized jointly.
+
+## Response layers and energy ledger
+
+Level **Response** adds two channels to the ladder. A heat pump delivers less
+heat per watt as the outdoor air gets colder (and less cooling when it is very
+hot): the filter learns the product `gamma = beta*k`, so the channel stays
+linear-in-parameter while `beta` keeps its mild-weather meaning. The second
+channel is the in-run settling: the first minutes of heating warm the fabric
+before the air reads the sustained rise (the reverse for cooling), shaped as
+`u · (1 - kappa·(1 - s/30min)^2)`. It trains only while a run is that young, and
+the optimizer applies the same shape to its own planned runs. Both channels are
+dark unless the ceiling allows level 5; a room that never cools cannot train
+its cooling side.
+
+The **joules ledger** sums the model's flows through the room's effective
+capacitance (Wh/K): device delivery, sun/occupancy/ancillary gains, envelope
+loss, interior exchange, and the change of stored heat. Its daily residual of
+`in + gains + interior - envelope - stored` should hover near zero; a drifting
+residual points at a wrong capacitance, a misidentified channel or a bad
+boundary nominal before it shows up as a comfort problem. It is a diagnostic,
+never a control input. The room page's analytics data and the diagnostics dump
+both expose it.

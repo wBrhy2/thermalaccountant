@@ -138,8 +138,8 @@ def test_ekf_persists_the_full_layout_and_reads_legacy_side_channels():
     ekf._P[6][0] = ekf._P[0][6] = 0.3
     data = ekf.to_dict()
     # v7 writes the whole state and covariance (the beta_f side-channel era is over)
-    assert len(data["x"]) == 8
-    assert len(data["P"]) == 8 and all(len(row) == 8 for row in data["P"])
+    assert len(data["x"]) == 12  # base + aux + response block
+    assert len(data["P"]) == 12 and all(len(row) == 12 for row in data["P"])
     restored = ThermalEKF.from_dict(data)
     assert restored._x[6] == pytest.approx(17.5)
     assert restored._P[6][0] == pytest.approx(0.3)

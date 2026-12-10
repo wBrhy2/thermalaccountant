@@ -17,7 +17,7 @@ from .utils.history_store import DETAIL_FIELDS
 
 # v2 adds what a simulation needs to rebuild a setup (device capabilities, referenced
 # entity states, full EKF state, schedule blocks, 48 h history).
-DIAGNOSTICS_SCHEMA_VERSION = 3  # v3 added the zone_graph block (interior boundaries)
+DIAGNOSTICS_SCHEMA_VERSION = 4  # v3 zone_graph, v4 the per-room energy ledger
 HISTORY_48H_MAX_ROWS = 1000
 _ROOM_ENTITY_KEYS = (
     "temperature_sensor",
@@ -341,6 +341,9 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             if area_id in mgr._estimators:
                 room_diag["model"] = _build_model_info(mgr._estimators[area_id])
                 room_diag["model_state"] = mgr._estimators[area_id].to_dict()
+            ledger = getattr(coordinator, "_energy_ledger", None)
+            if ledger is not None:
+                room_diag["energy_ledger"] = ledger.snapshot(area_id)
             cache = getattr(coordinator, "_schedule_blocks_cache", None) or {}
             blocks = {
                 s["entity_id"]: _plain(cache[s["entity_id"]])

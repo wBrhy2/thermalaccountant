@@ -317,6 +317,7 @@ class RHCOptimizer:
                         rebound_charge=charge,
                         heat_run=run,
                         interior_offset=i,
+                        run_age_blocks=blocks_in_mode if action == current_mode else 0,
                     )
                     if self.start_penalty and action == MODE_HEATING and last_action != MODE_HEATING:
                         cost += self.w_comfort * self.start_penalty
@@ -473,6 +474,8 @@ class RHCOptimizer:
                 q_aux=qa,
                 q_rebound=qb,
                 q_interior=self._qi(current_temp, i),
+                # Level 5 settling: a run that starts this block is at age 0.
+                run_age_min=(blocks_in_mode * dt_minutes) if best_action == current_mode else 0.0,
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
 
@@ -636,6 +639,7 @@ class RHCOptimizer:
                 q_aux=aux[j] if j < len(aux) else 0.0,
                 q_residual=qr,
                 q_interior=self._qi(T, j),
+                run_age_min=None if waiting else (j - (i + wait)) * dt_minutes,
             )
             target = goal[j + 1]
             if rises(j + 1) and T < target - PREHEAT_DEADLINE_MARGIN:
@@ -707,6 +711,7 @@ class RHCOptimizer:
                 q_residual=(q_residual[j - i] if j - i < len(q_residual) else 0.0) if waiting else 0.0,
                 q_rebound=qb,
                 q_interior=self._qi(T, j),
+                run_age_min=None if waiting else (j - (i + wait)) * dt_minutes,
             )
             if falls(j + 1) and T > goal[j + 1] + PREHEAT_DEADLINE_MARGIN:
                 return j + 1 - i
@@ -758,6 +763,7 @@ class RHCOptimizer:
                 q_aux=q_aux[j] if j < len(q_aux) else 0.0,
                 q_residual=qr,
                 q_interior=self._qi(T, j),
+                run_age_min=(k - start) * dt_minutes if Q > 0.0 else None,
             )
             target = heat_target_series[j + 1]
             if target > now and T < target - PREHEAT_DEADLINE_MARGIN:
@@ -800,6 +806,9 @@ class RHCOptimizer:
         temperatures: list[float] = [T_room]
         current_temp = T_room
         charge = rebound_charge
+        # Settling age: first block replays as a young run (prior history unknown)
+        prev_action: str | None = None
+        age_blocks = 0
         for i in range(n_blocks):
             pf = plan.power_fractions[i] if i < len(plan.power_fractions) else 0.0
             action = plan.actions[i]
@@ -814,6 +823,8 @@ class RHCOptimizer:
             qo = q_occupancy[i] if i < len(q_occupancy) else 0.0
             qa = q_aux[i] if i < len(q_aux) else 0.0
             qb, charge = _rebound_step(charge, Q, dt_minutes)
+            if action != prev_action:
+                age_blocks = 0
             next_temp = self.model.predict(
                 current_temp,
                 T_outdoor_series[i],
@@ -825,9 +836,12 @@ class RHCOptimizer:
                 q_aux=qa,
                 q_rebound=qb,
                 q_interior=self._qi(current_temp, i),
+                run_age_min=age_blocks * dt_minutes,
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
             temperatures.append(round(next_temp, 2))
+            prev_action = action
+            age_blocks += 1
             current_temp = next_temp
         return temperatures
 
@@ -851,6 +865,7 @@ class RHCOptimizer:
         rebound_charge: float | None = None,
         heat_run: tuple[float, float] | None = None,
         interior_offset: int = 0,
+        run_age_blocks: int = 0,
     ) -> float:
         """Evaluate the cost of taking an action, looking a few steps ahead.
 
@@ -968,6 +983,7 @@ class RHCOptimizer:
                 q_aux=qa,
                 q_rebound=qb,
                 q_interior=self._qi(T, interior_offset + j),
+                run_age_min=(run_age_blocks + j) * dt_minutes,
             )
             # Clamp temperature in lookahead to prevent cost explosion
             # from implausible model predictions

@@ -39,7 +39,7 @@ async def test_schema_version_and_location_rounded(hass, mock_config_entry):
     hass.config.longitude = 13.3777
     _setup(hass, {}, _make_coordinator(), {})
     result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
-    assert result["schema_version"] == DIAGNOSTICS_SCHEMA_VERSION == 3
+    assert result["schema_version"] == DIAGNOSTICS_SCHEMA_VERSION == 4
     integ = result["integration"]
     assert integ["latitude"] == 53
     assert integ["longitude"] == 13

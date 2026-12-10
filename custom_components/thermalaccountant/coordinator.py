@@ -95,7 +95,7 @@ from .control.rhc_controller import (
     is_rhc_active,
 )
 from .control.solar import compute_q_solar_norm
-from .control.thermal_model import RoomModelManager
+from .control.thermal_model import RoomModelManager, interior_regressor
 from .control.zone_graph import ZoneGraph
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
@@ -109,6 +109,7 @@ from .managers.compressor_group_manager import (
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.device_setpoint_tracker import DeviceSetpointTracker
 from .managers.ekf_training_manager import EkfTrainingManager
+from .managers.energy_ledger import EnergyLedger
 from .managers.frozen_source_manager import FrozenSourceManager
 from .managers.head_offset_tracker import _STATE_OF_ACTION, HeadOffsetTracker
 from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sources
@@ -350,6 +351,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._rebound_tracker = AcReboundTracker()
         # Ancillary heat sources (ovens, water heaters, dryers): duty capture for the thermal model
         self._ancillary_tracker = AncillaryHeatTracker()
+        # Joules ledger (plan §B6): the model's own flows summed through C_ref,
+        # so energy in and energy out are auditable independently of equilibrium
+        self._energy_ledger = EnergyLedger()
         # Interior boundaries: adjacency over rooms + virtual zones, door states,
         # hallway temperature estimates (control/zone_graph.py; model terms come
         # with complexity level 4)
@@ -493,6 +497,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             self._sensor_offsets.load_state(settings.get("sensor_cal_offsets", {}))
             self._ventilation.load_state(settings.get("ventilation_state", {}))
             self._ancillary_tracker.load_state(settings.get("ancillary_heat_state", {}))
+            self._energy_ledger.load_state(settings.get("energy_ledger", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -558,6 +563,13 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             self._zone_graph.update_temps(graph_temps, self.outdoor_temp_effective, time.time())
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Zone graph update failed", exc_info=True)
+
+        # M6: partial pooling across the house - rooms with sparse evidence for
+        # a doorway kind borrow the mean learned by the other rooms of that kind.
+        try:
+            self._model_manager.refresh_structure_pool()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Structure pool refresh failed", exc_info=True)
 
         await self._async_reconcile_ventilation(settings, room_states)
 
@@ -687,6 +699,11 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if self._ancillary_tracker.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ancillary_heat_state": self._ancillary_tracker.to_dict()})
             self._ancillary_tracker.dirty = False
+
+        if self._energy_ledger.dirty and self._thermal_save_count == 0:
+            self._energy_ledger.prune()
+            await store.async_save_settings({"energy_ledger": self._energy_ledger.to_dict()})
+            self._energy_ledger.dirty = False
 
         # Rotate history periodically
         self._history_rotate_count += 1
@@ -2349,7 +2366,70 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         room_state["tou_hold_rule"] = tou_hold_rule
         if self._activity_enabled:
             room_state["rhc_plan"] = self._serialize_rhc_plan(controller.last_plan)
+
+        # Daily joules ledger (diagnostic): the model's energy in vs. out and
+        # the conservation residual, readable by the panel's analytics view.
+        room_state["energy_ledger"] = self._energy_ledger.snapshot(area_id)
         return room_state
+
+    def _energy_ledger_sample(
+        self,
+        area_id: str,
+        room: dict,
+        ekf_mode: str | None,
+        ekf_pf: float,
+        q_aux: float,
+        t_room: float | None,
+        t_prev: float | None,
+        shading_factor: float | None,
+        q_occupancy: float,
+        interior_temps: dict[str, float] | None,
+    ) -> None:
+        """Integrate the model's flows for this cycle as Wh (plan §B6).
+
+        Device delivery is the commanded share of the served model's capacity
+        (with level-5 capacity/settling applied), gains come from the EKF's own
+        solar/occupancy/aux terms, envelope loss from its alpha, and interior
+        exchange from the same channel regressors the filter learns.
+        """
+        try:
+            model = self._model_manager.get_model(area_id)
+            c_ref = float(room.get("c_ref_wh_per_k") or C_REF_WH_PER_K_DEFAULT)
+            dt_h = UPDATE_INTERVAL / 3600.0
+            t_out = self.outdoor_temp_effective
+            delivered = 0.0
+            if ekf_mode in (MODE_HEATING, MODE_COOLING) and t_out is not None:
+                raw = (ekf_pf * model.Q_heat) if ekf_mode == MODE_HEATING else (ekf_pf * model.Q_cool)
+                ceiling = model.delivered_heat_w(t_out) if ekf_mode == MODE_HEATING else model.delivered_cool_w(t_out)
+                capped = min(raw, ceiling)
+                age = self._ekf_training.run_age(area_id)
+                eff = capped * model.settling_factor(capped if ekf_mode == MODE_HEATING else -capped, age)
+                delivered = eff if ekf_mode == MODE_HEATING else -eff
+            aux_term = model.Q_aux * q_aux
+            solar_term = model.Q_solar * self._current_q_solar * (shading_factor if shading_factor is not None else 0.0)
+            occ_term = model.Q_occupancy * q_occupancy
+            gains = (aux_term + solar_term + occ_term) * c_ref
+            interior = 0.0
+            if interior_temps and t_room is not None:
+                for ch_id, g0, law, delta in self._model_manager.interior_view(area_id):
+                    t_j = interior_temps.get(ch_id)
+                    if isinstance(t_j, (int, float)):
+                        interior += (g0 + delta) * interior_regressor(t_j - t_room, law) * c_ref
+            self._energy_ledger.sample(
+                area_id,
+                now=time.time(),
+                dt_h=dt_h,
+                c_ref_wh_k=c_ref,
+                t_room=t_room,
+                t_prev=t_prev,
+                t_outdoor=t_out,
+                alpha_per_h=model.U,
+                delivered_wh_per_h=delivered,
+                gains_wh_per_h=gains,
+                interior_wh_per_h=interior,
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Energy ledger sample failed for %s", area_id, exc_info=True)
 
     def _note_model_inputs(
         self,
@@ -2409,6 +2489,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         Returns (display_mode, display_pf).
         """
+        # Energy ledger needs the pre-cycle temperature; process() overwrites it.
+        ledger_prev_temp = self._ekf_training.last_temps.get(area_id)
         # observed_mode/observed_pf: only populated when climate control is off
         observed_mode: str | None = None
         observed_pf = 0.0
@@ -2569,6 +2651,16 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             device_pause = hold_running is not None or coil_dry_skip_training
             observed = learning_active and current_temp_raw is not None and self.outdoor_temp_effective is not None
             self._ekf_training.clear(area_id, resync=not (device_pause and observed))
+        # Joules ledger: integrate this cycle's model flows through C_ref.
+        # Diagnostic only - never consulted by control.
+        try:
+            self._energy_ledger_sample(
+                area_id, room, ekf_mode, ekf_pf, q_aux, current_temp_raw, ledger_prev_temp,
+                shading_factor, q_occupancy, interior_temps,
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Energy ledger failed for %s", area_id, exc_info=True)
+
         # Same mode the EKF learns from, so the charge matches its labels.
         self._rebound_tracker.update(area_id, hold_running or ekf_mode)
 
@@ -3969,6 +4061,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._startup_guard_warned.discard(area_id)
         self._block_temp_warned = {k for k in self._block_temp_warned if k[0] != area_id}
         self._ekf_training.remove_room(area_id)
+        self._energy_ledger.remove_room(area_id)
         self._pending_predictions.pop(area_id, None)
         self._activity_prev.pop(area_id, None)
         self._activity_log.drop(area_id)

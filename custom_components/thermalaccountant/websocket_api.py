@@ -799,6 +799,8 @@ async def websocket_list_rooms(
             "hidden_rooms": settings.get("hidden_rooms", []),
             "room_order": settings.get("room_order", []),
             "zones": store.get_zones(),
+            "zone_graph": coordinator._zone_graph.for_diagnostics() if coordinator else {},
+
             "group_by_floor": settings.get("group_by_floor", False),
             "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
             "climate_control_active": settings.get("climate_control_active", True),

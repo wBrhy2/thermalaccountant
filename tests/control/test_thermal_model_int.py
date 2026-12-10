@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from custom_components.thermalaccountant.control.thermal_model import (
     ThermalEKF,
     interior_drive,
@@ -111,8 +113,8 @@ def test_set_boundaries_keeps_learned_channels_by_edge_id():
     est = ThermalEKF(T_init=21.0)
     est.int_enabled = True
     est.set_boundaries([("e1", 0.2, "linear"), ("e2", 0.4, "power_law")])
-    est._x[est._N_BASE + est._n_aux] = 0.11  # learned on e1
-    est._x[est._N_BASE + est._n_aux + 1] = 0.22  # learned on e2
+    est._x[est._N_BASE + est._n_aux + est._N_RESP] = 0.11  # learned on e1
+    est._x[est._N_BASE + est._n_aux + est._N_RESP + 1] = 0.22  # learned on e2
     # Reorder + add + drop: matched edges keep their deltas.
     est.set_boundaries([("e2", 0.4, "power_law"), ("e3", 0.1, "linear"), ("e1", 0.2, "linear")])
     channels = {edge: delta for edge, _g, _l, delta in est.interior_channels()}
@@ -120,10 +122,10 @@ def test_set_boundaries_keeps_learned_channels_by_edge_id():
     assert channels["e2"] == 0.22
     assert channels["e3"] == 0.0
     assert est.n_int == 3
-    assert len(est._x) == est._N == est._N_BASE + est._n_aux + 3
+    assert len(est._x) == est._N == est._N_BASE + est._n_aux + est._N_RESP + 3
     # Shrink back: dropped channels leave the vector, P stays square.
     est.set_boundaries([("e1", 0.2, "linear")])
-    assert est._N == est._N_BASE + est._n_aux + 1
+    assert est._N == est._N_BASE + est._n_aux + est._N_RESP + 1
     assert all(len(row) == est._N for row in est._P)
     assert est.interior_channels()[0][3] == 0.11
 
@@ -132,13 +134,13 @@ def test_serialization_roundtrip_keeps_interior_block():
     est = ThermalEKF(T_init=21.0)
     est.int_enabled = True
     est.set_boundaries([("e1", 0.25, "power_law")])
-    est._x[est._N_BASE + est._n_aux] = 0.07
+    est._x[est.int_start] = 0.07
     est._int_ex = [2.4]
     restored = ThermalEKF.from_dict(est.to_dict())
     assert restored.n_int == 1
     assert restored.interior_channels()[0] == ("e1", 0.25, "power_law", 0.07)
     assert restored._int_ex == [2.4]
-    assert len(restored._x) == est._N
+    assert len(restored._x) == est._N == len(restored._P)
 
 
 def test_v8_payload_loads_without_boundaries():
@@ -147,7 +149,7 @@ def test_v8_payload_loads_without_boundaries():
     data["ekf_version"] = 8  # an install persisted before the zone graph existed
     restored = ThermalEKF.from_dict(data)
     assert restored.n_int == 0
-    assert len(restored._x) == restored._N == restored._N_BASE + restored._n_aux
+    assert len(restored._x) == restored._N == restored._N_BASE + restored._n_aux + restored._N_RESP  # response block is always present
 
 
 def test_regressor_forms():
@@ -204,9 +206,39 @@ def test_unsupported_delta_shrinks_toward_nominal():
     est = ThermalEKF(T_init=21.0)
     est.int_enabled = True
     est.set_boundaries([("ghost.e1", 0.3, "linear")])
-    k = est._N_BASE + est._n_aux
+    k = est.int_start
     est._x[k] = 0.2
     for _ in range(500):
         est._predict_step(5.0, "idle", 0.05)  # no int_temps: nothing identifies the channel
         est._clamp_parameters()
     assert 0.2 * 0.8 < est._x[k] < 0.2  # ~e^-0.1 per 500 steps: decaying, not zeroed
+
+
+def test_kind_pooled_prior_shrinks_toward_kind_mean():
+    """M6 hierarchical prior: a sparse door channel drifts toward the building
+    mean for doors, not toward zero (and openings keep their own pool)."""
+    from custom_components.thermalaccountant.control.thermal_model import RoomModelManager
+
+    mgr = RoomModelManager()
+    mgr.set_ceiling("a", 4)
+    mgr.set_ceiling("b", 4)
+    est_a = mgr.get_estimator("a")
+    est_b = mgr.get_estimator("b")
+    est_a.set_boundaries([("a:d:c", 0.05, "power_law")])
+    est_b.set_boundaries([("b:d:c", 0.05, "power_law"), ("b:arch", 0.02, "power_law")])
+    est_a._x[est_a.int_start] = 0.1
+    est_b._x[est_b.int_start] = 0.2  # door kind mean 0.15
+    est_b._x[est_b.int_start + 1] = 0.01  # opening pool 0.01
+
+    mgr.refresh_structure_pool()
+    assert mgr._pool["door_closed"] == pytest.approx(0.15)
+    assert mgr._pool["opening"] == pytest.approx(0.01)
+    assert est_a._pooled["door_closed"] == pytest.approx(0.15)
+    assert est_b._pooled["door_closed"] == pytest.approx(0.15)
+
+    # Shrink a pulled-to-zero channel back toward the pooled mean over many
+    # predict steps (the per-step coefficient is small by design).
+    est_a._x[est_a.int_start] = 0.0
+    for _ in range(2000):
+        est_a._predict_step(20.0, "idle", 0.05)
+    assert est_a._x[est_a.int_start] > 0.04  # moving toward 0.15, not stuck at 0

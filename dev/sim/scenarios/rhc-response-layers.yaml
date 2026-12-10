@@ -1,0 +1,22 @@
+name: rhc-response-layers
+extends: baseline-radiator-house
+description: >
+  The baseline flat run at complexity level 5 so the capacity and in-run settling
+  channels train alongside the envelope model. Radiators in the sim have a
+  weather-compensated supply, so the capacity channel should stay small (its
+  gate is outdoor temp beyond 7 C while heating, 35 C while cooling): the room
+  whose delivery really depends on outdoor air is the AC, not the boiler.
+  Settling sees the first 30 min of every TRV run and should trim early boost
+  overshoot. The joules ledger is checked through diagnostics, not the comfort
+  expectations - its presence and a bounded conservation residual are what
+  this scenario is for.
+tags: [trv, rhc, response]
+duration: 14d
+thermalaccountant:
+  settings:
+    model_complexity: 5
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "room.living_room.rhc_active", at: "+12d10h", label: the trained rooms run RHC}
+  - {metric: comfort.in_band_pct, room: living_room, min: 85}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85}

@@ -382,7 +382,7 @@ def test_ekf_serialization_roundtrip():
     assert restored.confidence == pytest.approx(ekf.confidence, abs=0.01)
 
     # Verify serialization metadata
-    assert data["ekf_version"] == 9
+    assert data["ekf_version"] == 10
 
 
 def test_ekf_get_model_c1_normalization():
@@ -893,10 +893,10 @@ def test_ekf_8d_initial_state():
     """EKF initializes with an 8D state vector (7 base params + 1 aggregate aux channel)."""
     ekf = ThermalEKF()
     assert ekf._N_BASE == 7
-    assert ekf._N == 8
-    assert len(ekf._x) == 8
-    assert len(ekf._P) == 8
-    assert all(len(row) == 8 for row in ekf._P)
+    assert ekf._N == 12  # base(7) + aux(1) + response block(4)
+    assert len(ekf._x) == 12
+    assert len(ekf._P) == 12
+    assert all(len(row) == 12 for row in ekf._P)
 
 
 def test_ekf_update_with_solar():
@@ -1482,7 +1482,7 @@ def test_ekf_q_alpha_scaled_for_small_alpha():
     ekf = ThermalEKF(T_init=20.0)
     ekf._x[1] = 0.007
     ekf._initialized = True
-    ekf._P = [[0.001 if i == j else 0.0 for j in range(8)] for i in range(8)]
+    ekf._P = [[0.001 if i == j else 0.0 for j in range(12)] for i in range(12)]
     p11_before = ekf._P[1][1]
 
     ekf._predict_step(10.0, "idle", 0.05)
@@ -1497,7 +1497,7 @@ def test_ekf_q_alpha_unchanged_at_default_alpha():
     """Process noise for alpha is exactly Q_ALPHA at the default alpha value."""
     ekf = ThermalEKF(T_init=20.0)
     ekf._initialized = True
-    ekf._P = [[0.001 if i == j else 0.0 for j in range(8)] for i in range(8)]
+    ekf._P = [[0.001 if i == j else 0.0 for j in range(12)] for i in range(12)]
     p11_before = ekf._P[1][1]
 
     ekf._predict_step(10.0, "idle", 0.05)
@@ -1511,7 +1511,7 @@ def test_ekf_q_alpha_capped_for_large_alpha():
     ekf = ThermalEKF(T_init=20.0)
     ekf._x[1] = 0.5
     ekf._initialized = True
-    ekf._P = [[0.001 if i == j else 0.0 for j in range(8)] for i in range(8)]
+    ekf._P = [[0.001 if i == j else 0.0 for j in range(12)] for i in range(12)]
     p11_before = ekf._P[1][1]
 
     ekf._predict_step(10.0, "idle", 0.05)
@@ -1567,10 +1567,10 @@ def test_ekf_8d_state_vector():
     """EKF has the 7 base parameters (through beta_f) plus one aggregate aux channel."""
     ekf = ThermalEKF()
     assert ekf._N_BASE == 7
-    assert ekf._N == 8
-    assert len(ekf._x) == 8
-    assert len(ekf._P) == 8
-    assert all(len(row) == 8 for row in ekf._P)
+    assert ekf._N == 12  # base(7) + aux(1) + response block(4)
+    assert len(ekf._x) == 12
+    assert len(ekf._P) == 12
+    assert all(len(row) == 12 for row in ekf._P)
 
 
 def test_ekf_update_with_q_occupancy():
@@ -1613,9 +1613,9 @@ def test_ekf_from_dict_5d_to_6d():
         "initialized": True,
     }
     ekf = ThermalEKF.from_dict(old_data)
-    assert len(ekf._x) == 8
-    assert len(ekf._P) == 8
-    assert all(len(row) == 8 for row in ekf._P)
+    assert len(ekf._x) == 12
+    assert len(ekf._P) == 12
+    assert all(len(row) == 12 for row in ekf._P)
     # Original parameters preserved
     assert ekf._x[0] == pytest.approx(20.0)
     assert ekf._x[1] == pytest.approx(0.15)
@@ -1634,7 +1634,7 @@ def test_ekf_from_dict_6d_roundtrip():
     ekf.update(T_measured=20.0, T_outdoor=5.0, mode="idle", dt_minutes=5.0, q_occupancy=1.0)
     ekf.update(T_measured=20.5, T_outdoor=5.0, mode="idle", dt_minutes=5.0, q_occupancy=1.0)
     data = ekf.to_dict()
-    assert data["ekf_version"] == 9
+    assert data["ekf_version"] == 10
     assert data["n_aux"] == 1
     restored = ThermalEKF.from_dict(data)
     for i in range(8):
@@ -1788,9 +1788,9 @@ def test_from_dict_resets_corrupt_5d_legacy():
         "initialized": True,
     }
     ekf = ThermalEKF.from_dict(data)
-    assert len(ekf._x) == 8
-    assert len(ekf._P) == 8
-    assert all(len(row) == 8 for row in ekf._P)
+    assert len(ekf._x) == 12
+    assert len(ekf._P) == 12
+    assert all(len(row) == 12 for row in ekf._P)
     # All RC parameters reset to defaults regardless of the legacy values.
     assert ekf._x[1] == pytest.approx(ThermalEKF._DEFAULT_ALPHA)
     assert ekf._x[2] == pytest.approx(ThermalEKF._DEFAULT_BETA_H)
@@ -1868,7 +1868,7 @@ def test_to_dict_writes_current_version():
     ekf = ThermalEKF()
     ekf.update(T_measured=20.0, T_outdoor=10.0, mode="idle", dt_minutes=5.0)
     data = ekf.to_dict()
-    assert data["ekf_version"] == 9
+    assert data["ekf_version"] == 10
 
 
 def test_from_dict_v4_at_bound_preserves_counters_and_modes():
@@ -2075,10 +2075,10 @@ def test_ekf_update_uses_current_mode_for_predict():
     """
     ekf = ThermalEKF()
     # Known state: T=21, alpha=0.15, beta_h=3.0
-    ekf._x = [21.0, 0.15, 3.0, 4.0, 0.5, 0.3, 0.0, 0.0]
+    ekf._x = [21.0, 0.15, 3.0, 4.0, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     # Zero covariance so the Kalman update contributes nothing — only the
     # predict step moves _x[0].  This isolates predict_mode selection.
-    ekf._P = [[0.0] * 8 for _ in range(8)]
+    ekf._P = [[0.0] * 12 for _ in range(12)]
     ekf._initialized = True
     # Simulate: the previous update ended in heating mode.  Without the fix
     # this would leak into the NEXT predict step.

@@ -147,14 +147,14 @@ def test_serialization_roundtrip_with_aux_channels():
     for i in range(5):
         ekf.update(20.0 + i * 0.1, 5.0, "idle", 3.0, q_aux=[0.5, 0.2])
     data = ekf.to_dict()
-    assert data["ekf_version"] == 9
+    assert data["ekf_version"] == 10
     assert data["n_aux"] == 2
-    assert len(data["x"]) == 9 and len(data["P"]) == 9
+    assert len(data["x"]) == 13 and len(data["P"]) == 13  # 7 base + 2 aux + 4 response
     restored = ThermalEKF.from_dict(data)
     assert restored._x == pytest.approx(ekf._x)
     assert restored.innovation_ema == pytest.approx(ekf.innovation_ema)
-    for i in range(9):
-        for j in range(9):
+    for i in range(13):
+        for j in range(13):
             assert restored._P[i][j] == pytest.approx(ekf._P[i][j])
 
 

@@ -35,6 +35,8 @@ export class RsBoundariesSection extends LitElement {
   @property({ type: String }) public areaId = "";
   @property({ type: Boolean }) public editing = false;
   @property({ type: Array }) public boundaries: InteriorBoundary[] = [];
+  @property({ type: Number }) public cRefWhPerK = 0;  // 0 = the default 200 Wh/K
+  @property({ attribute: false }) public zoneTemps: Record<string, number | null> = {};
 
   @state() private _neighbors: NeighborOption[] = [];
   @state() private _adding = false;
@@ -181,6 +183,13 @@ export class RsBoundariesSection extends LitElement {
     return this._neighbors.find((n) => n.id === id)?.name ?? id;
   }
 
+  private _zoneNote(b: InteriorBoundary, l: string): string {
+    const target = b.neighbor_zone_id;
+    if (!target) return "";
+    const t = this.zoneTemps[target];
+    return t == null ? "" : ` · ${localize("detail.boundaries.zone_temp", l, { temp: t.toFixed(1) })}`;
+  }
+
   private _stateNote(b: InteriorBoundary, l: string): string {
     if (b.kind !== "door") return "";
     const sensor = b.sensor_entity ? this.hass.states[b.sensor_entity]?.state : "";
@@ -198,7 +207,7 @@ export class RsBoundariesSection extends LitElement {
       }
       return html`${this.boundaries.map(
         (b) => html`<rs-list-row variant="primary">
-          <span slot="label">${this._boundaryLabel(b, l)}${this._stateNote(b, l)}</span>
+          <span slot="label">${this._boundaryLabel(b, l)}${this._stateNote(b, l)}${this._zoneNote(b, l)}</span>
           <span slot="value">${b.g_nominal_wk ? `${b.g_nominal_wk} W/K` : ""}</span>
         </rs-list-row>`,
       )}`;
@@ -209,6 +218,15 @@ export class RsBoundariesSection extends LitElement {
       ${this._adding ? this._renderDraft(l) : nothing}
       ${!this._adding
         ? html`<div class="row">
+            <rs-number-field
+              label=${localize("detail.boundaries.cref", l)}
+              .min=${20}
+              .max=${20000}
+              .step=${10}
+              .value=${this.cRefWhPerK || 200}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this.dispatchEvent(new CustomEvent("c-ref-changed", { detail: { value: e.detail.value }, bubbles: true, composed: true }))}
+            ></rs-number-field>
             <rs-icon-button size="sm" icon="mdi:plus" label=${localize("detail.boundaries.add", l)} @click=${this._startAdd}></rs-icon-button>
           </div>`
         : nothing}

@@ -44,6 +44,10 @@ import time
 from ..const import (
     ANCILLARY_INNOV_EMA_ALPHA,
     ANCILLARY_SRC_MODEL_MAX,
+    CAPACITY_EXCITATION_MIN_K,
+    CAPACITY_FLOOR_FRACTION,
+    COOL_CAPACITY_T_REF_C,
+    HEAT_CAPACITY_T_REF_C,
     INT_DT_REF_K,
     INT_EXCITATION_EMA_ALPHA,
     INT_EXCITATION_MIN_K,
@@ -59,6 +63,7 @@ from ..const import (
     RESIDUAL_SCALE_PRIOR_WEIGHT,
     RESIDUAL_TAU_MAX,
     RESIDUAL_TAU_MIN,
+    SETTLING_WINDOW_MIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,6 +80,15 @@ def interior_regressor(delta_k: float, law: str) -> float:
     if law == "power_law":
         return delta_k * math.sqrt(abs(delta_k) / INT_DT_REF_K)
     return delta_k
+
+
+def _boundary_kind(channel_id: str) -> str:
+    """Kind key of a boundary channel, from its id suffix."""
+    if channel_id.endswith(":o"):
+        return "door_open"
+    if channel_id.endswith(":c"):
+        return "door_closed"
+    return "opening"
 
 
 def interior_drive(
@@ -137,6 +151,10 @@ class RCModel:
         Q_occupancy: float = DEFAULT_Q_OCCUPANCY,
         Q_fast: float = DEFAULT_Q_FAST,
         Q_aux: float = DEFAULT_Q_AUX,
+        gamma_h: float = 0.0,
+        gamma_c: float = 0.0,
+        k_set_h: float = 0.0,
+        k_set_c: float = 0.0,
     ) -> None:
         self.C = C
         self.U = U
@@ -146,6 +164,37 @@ class RCModel:
         self.Q_occupancy = Q_occupancy
         self.Q_fast = Q_fast
         self.Q_aux = Q_aux
+        # Response layers (complexity level 5), 0 = feature dark:
+        # gamma_* K/h capacity lost per K of outdoor excess beyond the reference,
+        # k_set_* fraction of a fresh run's drive absorbed into settling.
+        self.gamma_h = gamma_h
+        self.gamma_c = gamma_c
+        self.k_set_h = k_set_h
+        self.k_set_c = k_set_c
+
+    def delivered_heat_w(self, t_outdoor: float) -> float:
+        """Maximal heat delivery at outdoor temp, after the capacity curve."""
+        excess = max(0.0, HEAT_CAPACITY_T_REF_C - t_outdoor)
+        ceiling = self.Q_heat - self.gamma_h * excess * self.C
+        return max(CAPACITY_FLOOR_FRACTION * self.Q_heat, ceiling)
+
+    def delivered_cool_w(self, t_outdoor: float) -> float:
+        """Maximal cooling delivery at outdoor temp, after the capacity curve."""
+        excess = max(0.0, t_outdoor - COOL_CAPACITY_T_REF_C)
+        ceiling = self.Q_cool - self.gamma_c * excess * self.C
+        return max(CAPACITY_FLOOR_FRACTION * self.Q_cool, ceiling)
+
+    def settling_factor(self, q_active: float, run_age_min: float | None) -> float:
+        """Fraction of a run's drive actually reaching the air at its age.
+
+        (1 - kappa*(1 - s/S)^2): the freshest drive is most absorbed by the
+        building mass, and it converges to full delivery at S minutes of age.
+        """
+        if run_age_min is None or run_age_min < 0.0 or run_age_min >= SETTLING_WINDOW_MIN:
+            return 1.0
+        d = (1.0 - run_age_min / SETTLING_WINDOW_MIN) ** 2
+        kappa = self.k_set_h if q_active > 0.0 else self.k_set_c
+        return max(0.0, 1.0 - kappa * d)
 
     def predict(
         self,
@@ -160,13 +209,17 @@ class RCModel:
         q_rebound: float | None = None,
         q_aux: float = 0.0,
         q_interior: float = 0.0,
+        run_age_min: float | None = None,
     ) -> float:
         """Predict room temperature after *dt_minutes* using the analytical solution.
 
         Args:
             T_room: current room temperature [degC].
             T_outdoor: outdoor temperature [degC].
-            Q_active: active power [W] (positive = heating, negative = cooling).
+            Q_active: active power [W] (positive = heating, negative = cooling);
+                the response layers cap it by the outdoor temperature's capacity
+                curve and shrink a run younger than the settling window (level 5,
+                ``run_age_min``).
             dt_minutes: time step in minutes.
             q_solar: normalized solar irradiance (GHI/1000, 0–1).
             q_residual: residual heat fraction from thermal mass (0–1).
@@ -178,6 +231,8 @@ class RCModel:
             q_aux: ancillary heat duty (0–1 of the declared full load).
             q_interior: interior boundary exchange drive [degC/h] (interior_drive of
                 the room's bounds; the caller evaluates the regressor at T_room).
+            run_age_min: how long the current heating/cooling run has been active;
+                None = no settling term (callers that do not track the age).
 
         Returns:
             Predicted room temperature [degC], clamped to [0, 50].
@@ -185,6 +240,14 @@ class RCModel:
         if dt_minutes <= 0:
             return T_room
         dt_hours = dt_minutes / 60.0
+        # Response layers (complexity level 5): the machine's outdoor-limited
+        # ceiling, then the settling share of a young run's drive.
+        if Q_active > 0.0:
+            Q_active = min(Q_active, self.delivered_heat_w(T_outdoor))
+            Q_active *= self.settling_factor(Q_active, run_age_min)
+        elif Q_active < 0.0:
+            Q_active = max(Q_active, -self.delivered_cool_w(T_outdoor))
+            Q_active *= self.settling_factor(Q_active, run_age_min)
         # Residual heat: only contributes when HVAC is off (no double-counting)
         Q_residual = self.Q_heat * q_residual if Q_active == 0.0 and q_residual > 0 else 0.0
         Q_rebound = 0.0
@@ -418,6 +481,25 @@ class ThermalEKF:
     # it and slowly rock the run/coast decisions of knife-edge rooms.
     # Half-life ~1 day at the 30 s cadence.
     _DELTA_DECAY: float = 2e-4
+    # Hierarchical (partial pooling) prior: an edge's adjustment shrinks toward
+    # the mean of its own kind across the house, not toward zero alone. Rooms
+    # with sparse evidence borrow strength from every other room's doorway.
+    _POOL_ALPHA: float = 0.05  # EMA weight for the building-wide kind mean
+    # Response channel bounds (level 5): capacity slope per K of outdoor excess,
+    # and the settling fraction of a fresh run's drive.
+    _GAMMA_MIN: float = 0.0
+    _GAMMA_H_MAX: float = 0.25
+    _GAMMA_C_MAX: float = 0.15
+    _KAPPA_MAX: float = 0.8
+    # Response channels (level 5): fixed block [gamma_h, gamma_c, kappa_h, kappa_c]
+    # after the aux channels. Gammas are K/h lost per K of outdoor excess (the
+    # product beta*k, linear-in-parameter); kappas are the fraction of a fresh
+    # run's drive absorbed into in-run settling.
+    _Q_GAMMA: float = 2e-5  # slow drift, like a building property
+    _Q_KAPPA: float = 2e-5
+    _P_INIT_GAMMA_H: float = 4e-4  # sigma 0.02 K/h per K (kappa-free start)
+    _P_INIT_GAMMA_C: float = 2.3e-4  # sigma 0.015
+    _P_INIT_KAPPA: float = 0.01  # sigma 0.1 of the run's drive settling at age 0
     _P_INIT_DELTA_G_REL: float = 0.3  # channel uncertainty at attach: ±30% of the nominal conductance
     _DELTA_G_MIN: float = -0.5  # learned adjustment bounds (1/h); the floor also lifts to -g0
     _DELTA_G_MAX: float = 1.0
@@ -445,14 +527,18 @@ class ThermalEKF:
 
     # Base state dimensions: [T, alpha, beta_h, beta_c, beta_s, beta_o, beta_f]
     _N_BASE: int = 7
+    # Fixed response block after the aux channels: [gamma_h, gamma_c, kappa_h, kappa_c]
+    _N_RESP: int = 4
 
     def __init__(self, T_init: float = 20.0, n_aux: int = 1, tier: int = 3) -> None:
         self._n_aux: int = max(1, int(n_aux))
-        self._N: int = self._N_BASE + self._n_aux
+        self._N: int = self._N_BASE + self._n_aux + self._N_RESP
         # Complexity level: 1 core (loss + hvac rates), 2 standard (+ sun, occupancy,
-        # AC air lag), 3 ancillary (+ beta_a channels). Inactive channels sit at 0
-        # (so they contribute nothing to u), get no Jacobian column (so no Kalman
-        # gain, no process noise), and a derived lower-level model simply truncates.
+        # AC air lag), 3 ancillary (+ beta_a channels), 4 structure (+ interior
+        # boundary deltas), 5 response (capacity gamma + settling kappa, the fixed
+        # block). Inactive channels sit at 0 (so they contribute nothing to u),
+        # get no Jacobian column (so no Kalman gain, no process noise), and a
+        # derived lower-level model simply truncates.
         self._tier: int = max(1, min(3, int(tier)))
         self._x: list[float] = [
             T_init,
@@ -463,6 +549,10 @@ class ThermalEKF:
             self._DEFAULT_BETA_O,
             self._DEFAULT_BETA_F,
             *([self._DEFAULT_BETA_A] * self._n_aux),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
         ]
         if self._tier < 2:
             for i in (4, 5, 6):
@@ -484,6 +574,8 @@ class ThermalEKF:
         self._int_sig: list[tuple[str, float, str]] = []
         self._int_ex: list[float] = []  # EMA of |T_neighbor - T_outdoor| per edge (excitation)
         self.int_enabled: bool = False  # the manager lights channels at ceiling >= 4
+        self.resp_enabled: bool = False  # the manager lights response at ceiling >= 5
+        self._pooled: dict[str, float] = {}  # kind -> building-wide mean delta
         # Learned multiplier on the heating system's residual heat profile (ResidualHeatLearner)
         self._residual_scale: float = 1.0
         self._residual_scale_n: int = 0
@@ -536,6 +628,10 @@ class ThermalEKF:
             cls._P_INIT_BETA_O,
             cls._P_INIT_BETA_F,
             *([cls._P_INIT_BETA_A] * max(1, n_aux)),
+            cls._P_INIT_GAMMA_H,
+            cls._P_INIT_GAMMA_C,
+            cls._P_INIT_KAPPA,
+            cls._P_INIT_KAPPA,
         ]
 
     # -- public API ----------------------------------------------------------
@@ -820,6 +916,7 @@ class ThermalEKF:
         q_rebound: float | None = None,
         q_aux: float | list[float] = 0.0,
         int_temps: dict[str, float] | None = None,
+        set_age: float | None = None,
     ) -> None:
         """Run one full EKF cycle: predict then update with measurement.
 
@@ -838,6 +935,8 @@ class ThermalEKF:
                 channel, or one value per aux channel (padded/truncated).
             int_temps: interior boundary neighbor temperatures by edge id
                 (complexity level 4); missing edges contribute nothing that step.
+            set_age: minutes the current run has been active (complexity level 5
+                settling); None leaves the settling regressor out.
         """
         if dt_minutes <= 0:
             return
@@ -870,6 +969,7 @@ class ThermalEKF:
             q_rebound=q_rebound,
             q_aux=aux,
             int_temps=int_temps,
+            set_age=set_age,
         )
 
         # --- Update step ---
@@ -957,6 +1057,8 @@ class ThermalEKF:
         ``RoomModelManager.effective_aux_q``), so the product reproduces the
         total ancillary gain either way.
         """
+        r = self._N_BASE + self._n_aux
+        resp = self._x[r : r + self._N_RESP] if self.resp_enabled else [0.0] * self._N_RESP
         return RCModel(
             C=1.0,
             U=max(self._x[1], self._ALPHA_MIN),
@@ -965,7 +1067,11 @@ class ThermalEKF:
             Q_solar=max(self._x[4], 0.0),
             Q_occupancy=max(self._x[5], 0.0),
             Q_fast=max(self._x[6], 0.0),
-            Q_aux=max(sum(self._x[self._N_BASE : self._N_BASE + self._n_aux]), 0.0),
+            Q_aux=max(sum(self._x[self._N_BASE : r]), 0.0),
+            gamma_h=max(resp[0], 0.0),
+            gamma_c=max(resp[1], 0.0),
+            k_set_h=min(max(resp[2], 0.0), 1.0),
+            k_set_c=min(max(resp[3], 0.0), 1.0),
         )
 
     # -- EKF internals -------------------------------------------------------
@@ -1003,6 +1109,11 @@ class ThermalEKF:
         """Attached interior boundary channels."""
         return len(self._int_sig)
 
+    @property
+    def int_start(self) -> int:
+        """State index of the first interior delta channel (after aux + response)."""
+        return self._N_BASE + self._n_aux + self._N_RESP
+
     def set_boundaries(self, sigs: list[tuple[str, float, str]]) -> bool:
         """Attach interior channels as ``(edge_id, nominal g 1/h, flow law)``.
 
@@ -1012,7 +1123,7 @@ class ThermalEKF:
         """
         if sigs == self._int_sig:
             return False
-        base = self._N_BASE + self._n_aux
+        base = self._N_BASE + self._n_aux + self._N_RESP
         old_pos = {edge_id: k for k, (edge_id, _g, _l) in enumerate(self._int_sig)}
         old_x = self._x[base:]
         old_P = self._P
@@ -1062,7 +1173,7 @@ class ThermalEKF:
 
     def interior_channels(self) -> list[tuple[str, float, str, float]]:
         """``(edge_id, nominal g 1/h, law, learned delta)`` for rollout views."""
-        base = self._N_BASE + self._n_aux
+        base = self.int_start
         return [
             (edge_id, g0, law, d)
             for (edge_id, g0, law), d in zip(self._int_sig, self._x[base : base + len(self._int_sig)], strict=False)
@@ -1108,6 +1219,8 @@ class ThermalEKF:
         q_aux: list[float] | None = None,
         int_r: list[float] | None = None,
         int_mask: list[bool] | None = None,
+        resp_r: list[float] | None = None,
+        resp_mask: list[bool] | None = None,
     ) -> list[list[float]]:
         """Compute the state-transition Jacobian.
 
@@ -1152,6 +1265,10 @@ class ThermalEKF:
             # Interior: dT_new/d_delta_gⱼ = rⱼ * dt_h (level 4, learnable channels only)
             for j, (reg, ok) in enumerate(zip(int_r or (), int_mask or (), strict=False)):
                 if ok:
+                    F[0][self._N_BASE + self._n_aux + self._N_RESP + j] = reg * dt_h
+            # Response: dT_new/d[gamma_h, gamma_c, kappa_h, kappa_c] (level 5)
+            for j, (reg, ok) in enumerate(zip(resp_r or (), resp_mask or (), strict=False)):
+                if ok:
                     F[0][self._N_BASE + self._n_aux + j] = reg * dt_h
         else:
             decay = math.exp(-alpha * dt_h)
@@ -1178,6 +1295,10 @@ class ThermalEKF:
             # Interior: same shape with the boundary regressor (level 4)
             for j, (reg, ok) in enumerate(zip(int_r or (), int_mask or (), strict=False)):
                 if ok:
+                    F[0][self._N_BASE + self._n_aux + self._N_RESP + j] = reg * (1.0 / alpha) * one_minus_decay
+            # Response: same shape with the capacity/settling regressor (level 5)
+            for j, (reg, ok) in enumerate(zip(resp_r or (), resp_mask or (), strict=False)):
+                if ok:
                     F[0][self._N_BASE + self._n_aux + j] = reg * (1.0 / alpha) * one_minus_decay
         return F
 
@@ -1194,6 +1315,7 @@ class ThermalEKF:
         q_rebound: float | None = None,
         q_aux: list[float] | None = None,
         int_temps: dict[str, float] | None = None,
+        set_age: float | None = None,
     ) -> None:
         """EKF predict: propagate state and covariance forward."""
         q_aux = q_aux or [0.0] * self._n_aux
@@ -1215,7 +1337,7 @@ class ThermalEKF:
         alpha_eff = alpha
         if self._int_active():
             temps = int_temps or {}
-            base_i = self._N_BASE + self._n_aux
+            base_i = self._N_BASE + self._n_aux + self._N_RESP
             lam = 0.0
             kap = 0.0
             for j, (edge_id, g0, law) in enumerate(self._int_sig):
@@ -1235,6 +1357,32 @@ class ThermalEKF:
             int_mask = self._int_learnable(r_int)
             alpha_eff = alpha + lam
             u += kap - lam * T_outdoor
+        # Response layers (level 5): the capacity gamma channels subtract
+        # delivered K/h per K of outdoor excess (product beta*k, so one channel
+        # stays linear-in-parameter), and the settling kappa channels hold back
+        # a fraction of a fresh run's drive - the heat going into walls and
+        # furniture before the air reads the sustained rise.
+        resp_r: list[float] = []
+        resp_mask: list[bool] = []
+        if self.resp_enabled:
+            r_base = self._N_BASE + self._n_aux
+            excess_h = max(0.0, HEAT_CAPACITY_T_REF_C - T_outdoor)
+            excess_c = max(0.0, T_outdoor - COOL_CAPACITY_T_REF_C)
+            d_set = 0.0
+            if set_age is not None and 0.0 <= set_age < SETTLING_WINDOW_MIN:
+                d_set = (1.0 - set_age / SETTLING_WINDOW_MIN) ** 2
+            regs: list[tuple[float, bool]] = [
+                (-power_fraction * excess_h, mode == "heating" and excess_h > CAPACITY_EXCITATION_MIN_K),
+                (power_fraction * excess_c, mode == "cooling" and excess_c > CAPACITY_EXCITATION_MIN_K),
+                (-u_hvac * d_set, mode == "heating" and d_set > 0.0 and power_fraction > 0.0),
+                (-u_hvac * d_set, mode == "cooling" and d_set > 0.0 and power_fraction > 0.0),
+            ]
+            for j, (reg, ok) in enumerate(regs):
+                resp_r.append(reg)
+                learnable = bool(ok and reg != 0.0)
+                resp_mask.append(learnable)
+                if learnable:
+                    u += reg * self._x[r_base + j]
 
         # State prediction (analytical or linearized)
         T_new = self._state_transition(T, alpha_eff, u, T_outdoor, dt_h)
@@ -1242,10 +1390,15 @@ class ThermalEKF:
         if self._int_sig:
             # Shrinkage toward the nominal (zero delta): unidentified adjustments
             # decay instead of wandering the alpha-collinear ridge.
-            base_i = self._N_BASE + self._n_aux
-            for j in range(len(self._int_sig)):
-                if base_i + j < len(self._x):
-                    self._x[base_i + j] *= 1.0 - self._DELTA_DECAY
+            base_i = self.int_start
+            for j, (edge_id, _g0, _law) in enumerate(self._int_sig):
+                k = base_i + j
+                if k < len(self._x):
+                    # Partial pooling: a weakly identified edge drifts toward
+                    # its kind's building-wide mean; with no pool that mean is
+                    # zero (plain shrinkage toward the nominal).
+                    target = self._pooled.get(_boundary_kind(edge_id), 0.0)
+                    self._x[k] += self._DELTA_DECAY * (target - self._x[k])
 
         # Jacobian at current state
         F = self._compute_jacobian(
@@ -1263,6 +1416,8 @@ class ThermalEKF:
             q_aux=q_aux,
             int_r=r_int,
             int_mask=int_mask,
+            resp_r=resp_r,
+            resp_mask=resp_mask,
         )
         self._excited = [True, True] + [F[0][i] != 0.0 for i in range(2, self._N)]
         # Solar gain is learned from sunny steps without heating only: while
@@ -1299,6 +1454,10 @@ class ThermalEKF:
             *[
                 (self._Q_BETA_A if (qv > 0.0 and self._tier >= 3) else 0.0)
                 for qv in q_aux
+            ],
+            *[
+                ((self._Q_GAMMA if j < 2 else self._Q_KAPPA) if m else 0.0)
+                for j, m in enumerate(resp_mask if self.resp_enabled else [False] * self._N_RESP)
             ],
             *[
                 (self._Q_DELTA_G if m else 0.0)
@@ -1407,10 +1566,16 @@ class ThermalEKF:
         base = self._N_BASE + self._n_aux
         for i in range(self._N_BASE, min(base, self._N)):
             self._x[i] = max(self._BETA_A_MIN, min(self._BETA_A_MAX, self._x[i]))
+        # Response block: capacity gammas and settling kappas stay physical.
+        for i in range(base, min(base + self._N_RESP, self._N)):
+            hi = self._GAMMA_H_MAX if i == base else self._GAMMA_C_MAX if i == base + 1 else self._KAPPA_MAX
+            lo = self._GAMMA_MIN if i < base + 2 else 0.0
+            self._x[i] = min(hi, max(lo, self._x[i]))
+        int_base = base + self._N_RESP
         # Interior channels: adjustments around the nominal, and the effective
         # conductance g0 + delta never goes negative.
         for j, (_edge_id, g0, _law) in enumerate(self._int_sig):
-            k = base + j
+            k = int_base + j
             if k < self._N:
                 self._x[k] = min(self._DELTA_G_MAX, max(self._DELTA_G_MIN, -g0, self._x[k]))
 
@@ -1465,7 +1630,7 @@ class ThermalEKF:
         # stores the full state at the base+aux layout plus its tier; 7 and the
         # pre-7 layouts load through the legacy path with defaults.
         return {
-            "ekf_version": 9,
+            "ekf_version": 10,
             "tier": self._tier,
             "n_aux": self._n_aux,
             "int": [[edge_id, g0, law, ex] for (edge_id, g0, law), ex in zip(self._int_sig, self._int_ex, strict=False)],
@@ -1549,8 +1714,19 @@ class ThermalEKF:
 
         if ekf_version >= 7:
             x = data.get("x")
-            if isinstance(x, list) and len(x) == ekf._N and all(isinstance(v, (int, float)) for v in x):
-                ekf._x = [float(v) for v in x]
+            if isinstance(x, list) and all(isinstance(v, (int, float)) for v in x) and cls._N_BASE < len(x) <= ekf._N:
+                if ekf_version >= 10 and len(x) == ekf._N:
+                    ekf._x = [float(v) for v in x]
+                elif ekf_version >= 10:
+                    pass  # length mismatch: keep fresh defaults rather than mapping a foreign layout
+                else:
+                    # Pre-response layouts: the v9 tail is aux + interior deltas,
+                    # v8/v7 is aux only. The block is inserted at its new offset
+                    # and the covariance restarts (the filter re-earns it).
+                    aux_end = ThermalEKF._N_BASE + ekf._n_aux
+                    old_int = [float(v) for v in x[aux_end:]] if ekf_version == 9 else []
+                    ekf._x = [float(v) for v in x[:aux_end]] + [0.0] * ThermalEKF._N_RESP + old_int
+                    ekf._x += [0.0] * (ekf._N - len(ekf._x))
             P = data.get("P")
             if (
                 isinstance(P, list)
@@ -1691,8 +1867,10 @@ class ThermalEKF:
         aux = ", ".join(f"beta_a{j}={v:.1f}" for j, v in enumerate(self._x[base : base + self._n_aux]))
         if self._int_sig:
             aux += ", " + ", ".join(
-                f"dg[{e}]={d:.3f}" for (e, _g, _l), d in zip(self._int_sig, self._x[base + self._n_aux :], strict=False)
+                f"dg[{e}]={d:.3f}" for (e, _g, _l), d in zip(self._int_sig, self._x[base + self._n_aux + self._N_RESP :], strict=False)
             )
+        r = base + self._n_aux
+        aux += f", resp=({self._x[r]:.3f},{self._x[r + 1]:.3f},{self._x[r + 2]:.2f},{self._x[r + 3]:.2f})"
         return (
             f"ThermalEKF(T={self._x[0]:.1f}, alpha={self._x[1]:.2f}, "
             f"beta_h={self._x[2]:.1f}, beta_c={self._x[3]:.1f}, "
@@ -1761,6 +1939,10 @@ class RoomModelManager:
         self._served: dict[str, str] = {}
         self._hold: dict[str, int] = {}
         self._ceiling: dict[str, int] = {}
+        # Hierarchical prior: per-kind mean of learned interior deltas across
+        # the house (M6), EMA-smoothed so one room cannot swing the pool.
+        self._pool: dict[str, float] = {}
+        self._pool_ready = False
 
     def get_room_ids(self) -> list[str]:
         """Return list of room IDs with learned models."""
@@ -1777,13 +1959,14 @@ class RoomModelManager:
         boundary channels of the full models: below the cap they stay dark
         and their heat exchange remains absorbed into alpha, as before.
         """
-        level = max(1, min(4, int(level)))
+        level = max(1, min(5, int(level)))
         if self._ceiling.get(area_id, 3) == level:
             return False
         self._ceiling[area_id] = level
         for est in (self._estimators.get(area_id), self._src.get(area_id) and self._src[area_id].est):
             if est is not None:
                 est.int_enabled = level >= 4
+                est.resp_enabled = level >= 5
         if level < 3:
             # Shadows only exist while the cap can use them; the full model keeps
             # training regardless, so raising the cap back is instant.
@@ -1835,6 +2018,9 @@ class RoomModelManager:
             for i in (4, 5, 6, 7):
                 if not est._is_active(i):
                     est._x[i] = 0.0
+            for i in range(ThermalEKF._N_BASE + est._n_aux, est._N):
+                if not est._is_active(i):
+                    est._x[i] = 0.0  # aux-beyond-tier, response and interior slots all dark
             est._P = [list(row[: est._N]) for row in agg._P[: est._N]]
             est._n_updates = agg._n_updates
             est._n_heating = agg._n_heating
@@ -1865,8 +2051,33 @@ class RoomModelManager:
         if area_id not in self._estimators:
             fresh = ThermalEKF()
             fresh.int_enabled = self.get_ceiling(area_id) >= 4
+            fresh.resp_enabled = self.get_ceiling(area_id) >= 5
             self._estimators[area_id] = fresh
         return self._estimators[area_id]
+
+    def refresh_structure_pool(self) -> None:
+        """Update the building-wide per-kind delta means and push to estimators.
+
+        Called after the rooms have been evaluated: every estimator of every
+        room learns toward the pooled mean of its own boundary kind next cycle.
+        Rooms with no data for a kind simply leave that pool untouched.
+        """
+        groups: dict[str, list[float]] = {}
+        for area_id in self.get_room_ids():
+            est = self.get_estimator(area_id)
+            if not est.int_enabled or not est._int_sig:
+                continue
+            for ch, _g0, _law, delta in est.interior_channels():
+                groups.setdefault(_boundary_kind(ch), []).append(delta)
+        for kind, values in groups.items():
+            mean = sum(values) / len(values)
+            old = self._pool.get(kind)
+            self._pool[kind] = mean if old is None or not self._pool_ready else old + ThermalEKF._POOL_ALPHA * (mean - old)
+        self._pool_ready = True
+        for area_id in self.get_room_ids():
+            for est in (self._estimators.get(area_id), self._src.get(area_id) and self._src[area_id].est):
+                if est is not None:
+                    est._pooled = dict(self._pool)
 
     def ensure_src(self, area_id: str, sources: list[tuple[str, float]]) -> None:
         """Create or rebuild the per-source shadow estimator for *area_id*.
@@ -1891,16 +2102,20 @@ class RoomModelManager:
         agg = self._estimators.get(area_id)
         est = ThermalEKF(n_aux=len(sig), tier=3)
         est.int_enabled = self.get_ceiling(area_id) >= 4
+        est.resp_enabled = self.get_ceiling(area_id) >= 5
         # Seed before the hot-start copies the aggregate model's observation
         # counters: the seed is for a filter that has observed nothing *itself*,
         # and the new aux channels qualify even when the base block is inherited.
         est.seed_aux_priors([w for _, w in sources])
         if agg is not None:
             # Hot-start: copy the aggregate model's learned base block, pad the new
-            # columns with zero correlation, and give the aux channels their initial variance.
+            # columns with zero correlation, and give the aux channels their seeded
+            # variance. The response block sits uncorrelated at its prior; interior
+            # channels attach later via set_boundaries, which rebuilds the block.
             est._x[: ThermalEKF._N_BASE] = agg._x[: ThermalEKF._N_BASE]
             p_init = est._p_init_diag(len(sig))
-            est._P = [list(row[: ThermalEKF._N_BASE]) + [0.0] * len(sig) for row in agg._P[: ThermalEKF._N_BASE]]
+            base_rows = [list(row[: ThermalEKF._N_BASE]) + [0.0] * (len(sig) + ThermalEKF._N_RESP) for row in agg._P[: ThermalEKF._N_BASE]]
+            est._P = base_rows
             for i in range(ThermalEKF._N_BASE, est._N):
                 est._P.append([p_init[i] if j == i else 0.0 for j in range(est._N)])
             est._n_updates = agg._n_updates
@@ -2025,6 +2240,21 @@ class RoomModelManager:
         1: ["alpha", "beta_h", "beta_c"],
         2: ["alpha", "beta_h", "beta_c", "beta_s", "beta_o", "beta_f"],
         3: ["alpha", "beta_h", "beta_c", "beta_s", "beta_o", "beta_f", "beta_a"],
+        4: ["alpha", "beta_h", "beta_c", "beta_s", "beta_o", "beta_f", "beta_a", "delta_g"],
+        5: [
+            "alpha",
+            "beta_h",
+            "beta_c",
+            "beta_s",
+            "beta_o",
+            "beta_f",
+            "beta_a",
+            "delta_g",
+            "gamma_h",
+            "gamma_c",
+            "kappa_h",
+            "kappa_c",
+        ],
     }
 
     def ladder_diagnostics(self, area_id: str) -> dict:
@@ -2054,14 +2284,20 @@ class RoomModelManager:
                     extra={"beta_a_channels": 0 if level < 3 else 1},
                 )
             )
+        agg_level = 3
+        if agg is not None:
+            if agg.int_enabled and agg.n_int:
+                agg_level = 4
+            if agg.resp_enabled:
+                agg_level = 5
         entries.append(
             self._level_entry(
                 "agg",
-                4 if agg is not None and agg.int_enabled and agg.n_int else 3,
+                agg_level,
                 agg,
                 ceiling,
                 served,
-                channels=[*self._LEVEL_CHANNELS[3]] + (["delta_g"] * (agg.n_int if agg is not None else 0) if agg is not None and agg.int_enabled and agg.n_int else []),
+                channels=list(self._LEVEL_CHANNELS[agg_level]),
                 extra={"beta_a_channels": 1},
             )
         )
@@ -2124,6 +2360,14 @@ class RoomModelManager:
                     for edge_id, g0, law, d in est.interior_channels()
                 ]
                 params["int_ex"] = [round(v, 2) for v in est._int_ex]
+            if level >= 5 and est.resp_enabled:
+                r = ThermalEKF._N_BASE + est._n_aux
+                params["response"] = {
+                    "gamma_h": round(est._x[r], 5),
+                    "gamma_c": round(est._x[r + 1], 5),
+                    "kappa_h": round(est._x[r + 2], 3),
+                    "kappa_c": round(est._x[r + 3], 3),
+                }
         if est is None:
             status = "not built"
         elif served == code:
@@ -2192,6 +2436,7 @@ class RoomModelManager:
         q_aux: float = 0.0,
         aux_duties: list[float] | None = None,
         interior_temps: dict[str, float] | None = None,
+        set_age: float | None = None,
     ) -> None:
         """Feed an observed transition to every trained model of the room.
 
@@ -2221,6 +2466,7 @@ class RoomModelManager:
                 q_rebound=q_rebound,
                 q_aux=q_aux if est is agg else (aux_duties or [0.0] * est.n_aux),
                 int_temps=interior_temps,
+                set_age=set_age,
             )
         if src is not None or area_id in self._simple:
             self._select(area_id)

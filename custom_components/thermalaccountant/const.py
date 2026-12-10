@@ -272,6 +272,22 @@ C_REF_WH_PER_K_MAX = 20000.0
 # Virtual zones (hallways): no sensors, no devices, never controlled; temperature
 # estimated from the heat balance of their boundaries.
 ZONE_C_WH_PER_K_DEFAULT = 400.0  # Blend lag reference when a zone declares none
+# --- Response layers (complexity level 5) -----------------------------------
+# Heat pump capacity falloff: delivered heat/cool scales down beyond a
+# breakpoint outdoor temperature (defrost cycles, compressor limits). The EKF
+# learns the PRODUCT gamma = beta*k (one channel, linear-in-parameter); the
+# rollout applies it as delivered K/h lost per K of excess beyond the reference.
+HEAT_CAPACITY_T_REF_C = 7.0  # below this outdoor temp, AC heating degrades
+COOL_CAPACITY_T_REF_C = 35.0  # above this outdoor temp, AC cooling degrades
+CAPACITY_EXCITATION_MIN_K = 0.5  # no capacity learning inside the breakpoint band
+CAPACITY_FLOOR_FRACTION = 0.2  # never model less than 20% of nominal delivery
+GAMMA_H_MAX = 0.25  # K/h per K of excess (bounds: beta_h ~3 at 7C -> k <= 0.08/K)
+GAMMA_C_MAX = 0.15
+# In-run settling: the first minutes of a run drive heat into walls and
+# furniture before the air reads the sustained rise (and the reverse for AC).
+# u_eff = u * (1 - kappa*(1 - s/S)^2) while the run is younger than S.
+SETTLING_WINDOW_MIN = 30.0  # S: settling horizon, minutes of run age
+KAPPA_MAX = 0.8  # fraction of the drive absorbed into settling at run start
 # Coupled receding-horizon damping: share of a node's fresh zone trajectory that
 # replaces the previous one (1.0 = undamped, plans feed straight through).
 TRAJECTORY_DAMP_ALPHA = 0.5
@@ -299,12 +315,13 @@ INT_EXCITATION_EMA_ALPHA = 0.05  # Per-update weight (~20-update half life)
 #   2 Standard    - + beta_s (sun), beta_o (occupancy), beta_f (AC air lag)
 #   3 Ancillary   - + beta_a ancillary heat channels (aggregate + per-source shadow)
 #   4 Structure   - + delta_g interior boundary channels (control/zone_graph.py)
+#   5 Response    - + heat pump capacity gamma and in-run settling kappa
 # Every level trains on every observation regardless of the ceiling; the
 # ceiling only gates which one may serve. Selection is by accuracy (innovation
 # EMA) with a parsimony rule: the simplest level within tolerance of the best
 # fit serves, so complexity is only ever used when it earns its keep.
 # ---------------------------------------------------------------------------
-MODEL_COMPLEXITY_LEVELS = (1, 2, 3, 4)  # 4: interior boundary channels, opt-in per room ceiling
+MODEL_COMPLEXITY_LEVELS = (1, 2, 3, 4, 5)  # 4: interior boundaries, 5: capacity + settling
 MODEL_COMPLEXITY_DEFAULT = 3  # Today's model: every channel trains and serves
 LADDER_MIN_UPDATES = 40  # Shadow-level samples before it may serve
 LADDER_TOLERANCE_REL = 0.10  # A better model must also beat the serving one by 10 % relative

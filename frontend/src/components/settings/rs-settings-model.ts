@@ -95,6 +95,7 @@ export class RsSettingsModel extends RsSettingsBase {
             },
             { value: "3", label: localize("settings.model_level_3", l), icon: "mdi:speedometer" },
             { value: "4", label: localize("settings.model_level_4", l), icon: "mdi:wall" },
+            { value: "5", label: localize("settings.model_level_5", l), icon: "mdi:heat-wave" },
           ]}
           .value=${String(this.modelComplexity)}
           @value-changed=${(e: CustomEvent<{ value: string }>) =>
@@ -123,7 +124,8 @@ export class RsSettingsModel extends RsSettingsBase {
                   const shown = ladder.levels.filter((e) => e.status !== "not built");
                   const codeLabel = (code: string): TranslationKey => {
                     const entry = ladder.levels.find((e) => e.id === code);
-                    // An aggregate model lit with interior channels is level 4.
+                    // The aggregate model's label rises with the blocks it carries.
+                    if (entry && entry.level === 5) return "settings.model_level_5";
                     if (entry && entry.level === 4) return "settings.model_level_4";
                     return (LEVEL_KEYS[code] ?? "settings.model_level_3") as TranslationKey;
                   };
@@ -151,7 +153,7 @@ export class RsSettingsModel extends RsSettingsBase {
                           <option value="" ?selected=${room?.model_complexity_max == null}>
                             ${localize("settings.model_override_auto", l)}
                           </option>
-                          ${[1, 2, 3, 4].map(
+                          ${[1, 2, 3, 4, 5].map(
                             (v) =>
                               html`<option
                                 value=${String(v)}

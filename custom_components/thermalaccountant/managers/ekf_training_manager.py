@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from ..const import EKF_UPDATE_MIN_DT
+from ..const import EKF_UPDATE_MIN_DT, MODE_IDLE
 
 if TYPE_CHECKING:
     from ..control.thermal_model import RoomModelManager
@@ -28,6 +28,9 @@ class EkfTrainingManager:
         self._accumulated_aux: dict[str, float] = {}
         # Interior boundary neighbor temps, batch-averaged like the aux duties
         self._accumulated_int: dict[str, dict[str, float]] = {}
+        # Minutes the current heating/cooling run has been observed (level 5
+        # settling regressor age); resets on mode change, pause or idle.
+        self._run_age: dict[str, float] = {}
         # dt-weighted per-source duties of the batch (the per-source shadow model's signals)
         self._accumulated_aux_duties: dict[str, list[float]] = {}
         # Rooms whose model temperature follows the measurement. After a restart or
@@ -57,6 +60,7 @@ class EkfTrainingManager:
         q_aux: float = 0.0,
         aux_duties: list[float] | None = None,
         interior_temps: dict[str, float] | None = None,
+        set_age: float | None = None,
     ) -> None:
         """Flush accumulated EKF update (on mode change or window open)."""
         accumulated = self._accumulated_dt.pop(area_id, 0.0)
@@ -83,6 +87,7 @@ class EkfTrainingManager:
                 q_aux=batch_aux,
                 aux_duties=batch_duties,
                 interior_temps=batch_int,
+                set_age=set_age,
             )
 
     def process(
@@ -126,6 +131,7 @@ class EkfTrainingManager:
                 q_aux=q_aux,
                 aux_duties=aux_duties,
                 interior_temps=interior_temps,
+                set_age=self._run_age.get(area_id),
             )
             self.clear(area_id)
             # Always track temperature state to prevent stale _x[0]
@@ -154,6 +160,7 @@ class EkfTrainingManager:
                 q_aux=q_aux,
                 aux_duties=aux_duties,
                 interior_temps=interior_temps,
+                set_age=self._run_age.get(area_id),
             )
             self.clear(area_id)
         elif area_id not in self._synced:
@@ -177,6 +184,7 @@ class EkfTrainingManager:
                     q_aux=q_aux,
                     aux_duties=aux_duties,
                     interior_temps=interior_temps,
+                set_age=self._run_age.get(area_id),
                 )
 
             old_dt = self._accumulated_dt.get(area_id, 0.0)
@@ -212,6 +220,15 @@ class EkfTrainingManager:
                             k: (v * old_dt + interior_temps.get(k, v) * dt_minutes) / new_dt for k, v in prev_int.items()
                         }
             self._accumulated_dt[area_id] = new_dt
+            if ekf_mode != MODE_IDLE:
+                # Settling age: minutes since this mode's run began (the flush
+                # above already consumed the old mode's age on transitions).
+                if self._accumulated_mode.get(area_id) == ekf_mode:
+                    self._run_age[area_id] = self._run_age.get(area_id, 0.0) + dt_minutes
+                else:
+                    self._run_age[area_id] = dt_minutes
+            else:
+                self._run_age.pop(area_id, None)
             self._accumulated_mode[area_id] = ekf_mode
 
             if self._accumulated_dt[area_id] >= EKF_UPDATE_MIN_DT:
@@ -236,10 +253,15 @@ class EkfTrainingManager:
                     q_aux=batch_aux,
                     aux_duties=batch_duties,
                     interior_temps=batch_int,
+                    set_age=self._run_age.get(area_id),
                 )
                 self._accumulated_dt[area_id] = 0.0
 
         self.last_temps[area_id] = current_temp
+
+    def run_age(self, area_id: str) -> float | None:
+        """Minutes the current run has been observed (settling age, level 5)."""
+        return self._run_age.get(area_id)
 
     def clear(self, area_id: str, *, resync: bool = True) -> None:
         """Clear accumulated EKF state for a room.
@@ -258,6 +280,7 @@ class EkfTrainingManager:
         self._accumulated_aux.pop(area_id, None)
         self._accumulated_aux_duties.pop(area_id, None)
         self._accumulated_int.pop(area_id, None)
+        self._run_age.pop(area_id, None)
 
     def remove_room(self, area_id: str) -> None:
         """Clean up all state for a removed room."""

@@ -181,6 +181,7 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["window_close_delay", plain("_windowCloseDelay", (c) => c?.window_close_delay ?? 0)],
   ["ancillary_sources", plain("_ancillarySources", (c) => c?.ancillary_sources ?? [])],
   ["interior_boundaries", plain("_boundaries", (c) => c?.interior_boundaries ?? [])],
+  ["c_ref_wh_per_k", plain("_cRefWhPerK", (c) => c?.c_ref_wh_per_k ?? 0)],
   ["climate_mode", plain("_climateMode", (c) => c?.climate_mode ?? "auto")],
   ["schedules", plain("_schedules", (c) => c?.schedules ?? [])],
   [
@@ -280,6 +281,7 @@ export class RsRoomDetail extends LitElement {
   @property({ attribute: false }) public config: RoomConfig | null = null;
   /** All rooms, so the schedule lists can say where else a helper is used. */
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  @property({ attribute: false }) public zoneTemps: Record<string, number | null> = {};
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Boolean }) public presenceEnabled = false;
   /** A price source is set in the settings: shows the per-room price options. */
@@ -356,6 +358,7 @@ export class RsRoomDetail extends LitElement {
   /** Ancillary heat sources (ovens, water heaters, dryers) for the model's beta_a channel. */
   @state() private _ancillarySources: AncillarySource[] = [];
   @state() private _boundaries: InteriorBoundary[] = [];
+  @state() private _cRefWhPerK = 0;
   @state() private _climateMode: ClimateMode = "auto";
   @state() private _schedules: ScheduleEntry[] = [];
   @state() private _scheduleSelectorEntity = "";
@@ -935,6 +938,8 @@ export class RsRoomDetail extends LitElement {
           .areaId=${this.area.area_id}
           .editing=${false}
           .boundaries=${this._boundaries}
+          .cRefWhPerK=${this._cRefWhPerK}
+          .zoneTemps=${this.zoneTemps}
         ></rs-boundaries-section>
       </rs-list-card>
     `;
@@ -1307,7 +1312,10 @@ export class RsRoomDetail extends LitElement {
             .areaId=${this.area.area_id}
             .editing=${true}
             .boundaries=${this._boundaries}
+            .cRefWhPerK=${this._cRefWhPerK}
+            .zoneTemps=${this.zoneTemps}
             @boundaries-changed=${this._onBoundariesChanged}
+            @c-ref-changed=${this._onCrefChanged}
           ></rs-boundaries-section>
         </rs-edit-dialog>`;
       case "heatSource":
@@ -1475,6 +1483,11 @@ export class RsRoomDetail extends LitElement {
 
   private _onPriceShiftChanged(e: CustomEvent<{ value: number }>) {
     this._priceShift = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onCrefChanged(e: CustomEvent<{ value: number }>) {
+    this._cRefWhPerK = e.detail.value;
     this._autoSave();
   }
 

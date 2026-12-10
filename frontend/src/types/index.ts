@@ -404,7 +404,7 @@ export interface RoomConfig {
   cover_min_positions?: Record<string, number>;
   ignore_presence?: boolean;
   /** Complexity ceiling override: null = follow Settings → Model complexity. */
-  model_complexity_max?: 1 | 2 | 3 | 4 | null;
+  model_complexity_max?: 1 | 2 | 3 | 4 | 5 | null;
   is_outdoor?: boolean;
   valve_protection_exclude?: string[];
   heat_source_orchestration?: boolean;
@@ -629,8 +629,14 @@ export interface GlobalSettings {
   sensor_auto_calibrate_enabled?: boolean;
   climate_control_active?: boolean;
   learning_disabled_rooms?: string[];
-  /** Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure). */
+  /** Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure, 5 response). */
   model_complexity?: number;
+  /** Stored virtual zones (hallways) and the zone graph's live estimates. */
+  zones?: Record<string, { zone_id: string; name?: string; c_wh_per_k?: number | null; alpha_out_wk?: number | null }>;
+  zone_graph?: {
+    zones: Record<string, { name: string; temp: number | null; alpha_out_wk?: number; boundaries: Array<{ other: string; kind: string; state: string; g_wk: number }> }>;
+    rooms: Record<string, Array<{ other: string; kind: string; state: string; g_wk: number; mirrored: boolean }>>;
+  };
   hidden_rooms?: string[];
   prediction_enabled?: boolean;
   vacation_temp?: number;
