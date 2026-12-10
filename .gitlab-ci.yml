@@ -6,12 +6,12 @@
 #
 # What "version-triggered" means here: the job exists only on vX.Y.Z tag
 # pipelines, it is manual (an intermediate tag is released by simply not
-# clicking it), and it refuses a tag whose name does not match __version__ in
-# the repo-root __version__.py (manifest.json and const.py must agree with it,
-# and the tag must sit on the tip of main). The push is exactly two refs - the
-# tagged commit as GitHub `main` and the tag itself. No branches, no --mirror,
-# no force, so a non-fast-forward push fails the job instead of rewriting
-# public history.
+# clicking it), and it refuses a tag whose name does not match the version in
+# custom_components/thermalaccountant/manifest.json (the single source of
+# truth) or a tag that does not sit on the tip of main. The push is exactly two
+# refs - the tagged commit as GitHub `main` and the tag itself. No branches,
+# no --mirror, no force, so a non-fast-forward push fails the job instead of
+# rewriting public history.
 #
 # Once the tag is on GitHub, publish the GitHub Release there to trigger
 # .github/workflows/release.yml (frontend asset build, HACS surface).

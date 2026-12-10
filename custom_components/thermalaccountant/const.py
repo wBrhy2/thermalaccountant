@@ -1,13 +1,18 @@
 """Constants for the ThermalAccountant integration."""
 
+import json
 import time
+from pathlib import Path
 from typing import Any, NamedTuple, TypeGuard
 
 from homeassistant.const import Platform
 from homeassistant.core import Context
 
 DOMAIN = "thermalaccountant"
-VERSION = "3.0.0"
+# manifest.json is the single source of truth: Home Assistant reads it before
+# any integration code loads, so VERSION is derived from it rather than kept
+# as a second literal that could drift during a release.
+VERSION = json.loads((Path(__file__).parent / "manifest.json").read_text(encoding="utf-8"))["version"]
 
 # v3.0 rename compatibility (ThermalAccountant was forked from RoomMind).
 # These literals must keep the old spelling; the name sweep must never touch

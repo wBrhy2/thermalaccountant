@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import pathlib
 import time
@@ -15,24 +16,30 @@ from custom_components.thermalaccountant.const import (
 
 
 class TestVersionLockstep:
-    """const.VERSION and manifest.json must always agree.
+    """manifest.json is the single source of truth for the release version.
 
-    The boot check in _async_check_version_mismatch compares the in-memory
-    const.VERSION against the on-disk manifest to offer a "restart required"
-    repair after a hot file deploy. A release that bumps only one of the two
-    makes the pair disagree *forever* - the repair is recreated every boot and
-    no restart can ever converge it (both values are baked into the deployed
-    files). That loop shipped on beta.18 through beta.21; this test is the
-    fence.
+    const.VERSION and the root __version__.py both derive from it, so a bump
+    cannot leave a second literal behind. The old pair of literals once drifted
+    through four betas and then broke the tag-gated release; these tests fence
+    the readers against the manifest.
     """
 
     def test_version_matches_manifest(self):
         manifest_path = pathlib.Path(__file__).parent.parent / "custom_components" / "thermalaccountant" / "manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         assert manifest["version"] == VERSION, (
-            f"bump custom_components/thermalaccountant/const.py VERSION ({VERSION}) together "
-            f"with manifest.json version ({manifest['version']})"
+            f"const.VERSION ({VERSION}) must be read from manifest.json "
+            f"(manifest version: {manifest['version']})"
         )
+
+    def test_release_anchor_matches_manifest(self):
+        root = pathlib.Path(__file__).parent.parent
+        module_path = root / "__version__.py"
+        spec = importlib.util.spec_from_file_location("release_version_anchor", module_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        assert module.__version__ == VERSION
 
 
 class TestIsOverrideActive:
