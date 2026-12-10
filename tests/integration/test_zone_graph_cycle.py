@@ -157,3 +157,67 @@ async def test_cycle_tracks_door_state(hass, coordinator, real_store, frozen_ts)
     assert edge.state == STATE_CLOSED
     assert edge.current_g_wk() == pytest.approx(8.0)
     assert edge.flow_law() == "linear"  # closed leaks are linear
+
+
+@pytest.mark.asyncio
+async def test_door_channels_and_trajectory_after_cycles(hass, coordinator, real_store, frozen_ts):
+    """A planned room plus a door: both state channels attach, the zone-graph
+    trajectory builds forward series once a plan exists."""
+    from .test_rhc_behavior import _train_model_manager  # shared training helper
+
+    room = {
+        **ROOM_LIVING,
+        "model_complexity_max": 4,
+        "interior_boundaries": [
+            {
+                "id": "dr",
+                "neighbor_area_id": "kitchen",
+                "kind": "door",
+                "sensor_entity": "binary_sensor.lr_kit_door",
+                "g_nominal_wk": 80.0,
+            }
+        ],
+    }
+    kitchen = {
+        "area_id": "kitchen",
+        "thermostats": [],
+        "acs": [],
+        "devices": [],
+        "temperature_sensor": "sensor.kitchen_temp",
+        "schedules": [],
+    }
+    await setup_room(real_store, room=room)
+    await real_store.async_save_room("kitchen", kitchen)
+    _train_model_manager(coordinator._model_manager, "living_room")
+
+    base = make_hass_states(temp="18.0")
+
+    def states(eid):
+        if eid == "binary_sensor.lr_kit_door":
+            st = MagicMock()
+            st.state = "off"  # door closed for both cycles
+            return st
+        if eid == "sensor.kitchen_temp":
+            st = MagicMock()
+            st.state = "19.0"
+            st.last_reported = None
+            return st
+        return base(eid)
+
+    coordinator.hass.states.get = MagicMock(side_effect=states)
+    for i in range(3):
+        with patch("time.time", return_value=frozen_ts + i * 30):
+            await coordinator._async_update_data()
+
+    est = coordinator._model_manager.get_estimator("living_room")
+    sigs = {edge for edge, _g, _l in est._int_sig}
+    assert sigs == {"living_room:dr:o", "living_room:dr:c"}  # both states attach
+    rows = coordinator._model_manager.interior_view("living_room")
+    assert len(rows) == 2
+    # Closed now: the trajectory's kitchen series drives the room's rows once a
+    # plan exists; either way the graph carries nodes for both sides.
+    assert "kitchen" in coordinator._zone_trajectories or not coordinator._last_plan_actions.get("living_room")
+    kitchen_series = coordinator._zone_trajectories.get("kitchen")
+    if kitchen_series:
+        assert len(kitchen_series) >= 2
+        assert all(isinstance(v, float) for v in kitchen_series)

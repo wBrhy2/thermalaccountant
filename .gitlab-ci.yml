@@ -1,0 +1,53 @@
+# ThermalAccountant — GitLab CI
+# GitLab is the development path; GitHub (wBrhy2/thermalaccountant) carries
+# releases only. Same pattern as game-asset-manager: a vX.Y.Z tag creates a
+# pipeline with a manual publish button, and clicking is the only thing that
+# writes to GitHub.
+#
+# What "version-triggered" means here: the job exists only on vX.Y.Z tag
+# pipelines, it is manual (an intermediate tag is released by simply not
+# clicking it), and it refuses a tag whose name does not match the version in
+# custom_components/thermalaccountant/manifest.json or that does not sit on
+# the tip of main. The push is exactly two refs - the tagged commit as GitHub
+# `main` and the tag itself. No branches, no --mirror, no force, so a
+# non-fast-forward push fails the job instead of rewriting public history.
+#
+# Once the tag is on GitHub, publish the GitHub Release there to trigger
+# .github/workflows/release.yml (frontend asset build, HACS surface).
+#
+# GITHUB_DEPLOY_KEY_B64 is a protected + masked CI variable holding the
+# base64 of an ed25519 key registered as a write-enabled deploy key on the
+# GitHub repo (~/.ssh/thermalaccountant_deploy_ed25519 on the laptop).
+# Protected tags (v*) expose it to this job only.
+
+stages: [release]
+
+mirror-to-github:
+  stage: release
+  image: alpine:3.20
+  resource_group: github-release
+  variables:
+    GIT_DEPTH: "0"
+    GITHUB_REPO: "git@github.com:wBrhy2/thermalaccountant.git"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+      when: manual
+      allow_failure: true
+  before_script:
+    - 'test -n "${GITHUB_DEPLOY_KEY_B64:-}" || { echo "ERROR - GITHUB_DEPLOY_KEY_B64 is empty: add it under Settings - CI/CD - Variables as protected and masked"; exit 1; }'
+    - 'apk add --no-cache git openssh-client >/dev/null'
+    - 'mkdir -p "$HOME/.ssh"'
+    - 'printf "%s" "$GITHUB_DEPLOY_KEY_B64" | base64 -d > "$HOME/.ssh/github_deploy"'
+    - 'chmod 600 "$HOME/.ssh/github_deploy"'
+    - 'ssh-keygen -y -f "$HOME/.ssh/github_deploy" >/dev/null || { echo "ERROR - GITHUB_DEPLOY_KEY_B64 does not decode to a private key"; exit 1; }'
+    - 'ssh-keyscan -t ed25519 github.com > "$HOME/.ssh/github_hostkey" 2>/dev/null'
+    - 'ssh-keygen -lf "$HOME/.ssh/github_hostkey" | grep -Fq "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU" || { echo "ERROR - github.com host key does not match the pinned ed25519 fingerprint"; exit 1; }'
+    - 'cat "$HOME/.ssh/github_hostkey" >> "$HOME/.ssh/known_hosts"'
+    - 'export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/github_deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes"'
+  script:
+    - 'git fetch --no-tags --quiet origin "+refs/heads/main:refs/remotes/origin/main"'
+    - 'sh scripts/ci_release_guard.sh "$CI_COMMIT_TAG" origin/main'
+    - 'git remote add public "$GITHUB_REPO" 2>/dev/null || git remote set-url public "$GITHUB_REPO"'
+    - 'git push public "$CI_COMMIT_SHA:refs/heads/main"'
+    - 'git push public "refs/tags/$CI_COMMIT_TAG:refs/tags/$CI_COMMIT_TAG"'
+    - 'echo "PUBLISHED $CI_COMMIT_TAG to $GITHUB_REPO"'

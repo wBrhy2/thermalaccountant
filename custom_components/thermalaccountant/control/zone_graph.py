@@ -28,14 +28,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..const import (
+    C_REF_WH_PER_K_DEFAULT,
     INTERIOR_CLOSED_FACTOR_DEFAULT,
     INTERIOR_DOOR_DEFAULT_STATE,
     INTERIOR_G_DOOR_WK_DEFAULT,
     INTERIOR_G_OPENING_WK_DEFAULT,
     INTERIOR_G_WK_MAX,
     MAX_SENSOR_STALENESS,
+    MODE_COOLING,
+    MODE_HEATING,
+    TRAJECTORY_DAMP_ALPHA,
     ZONE_C_WH_PER_K_DEFAULT,
 )
+from .thermal_model import interior_regressor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,6 +101,32 @@ class Boundary:
         if self.flow != "auto":
             return self.flow
         return "power_law" if (self.kind == KIND_OPENING or self.state == STATE_OPEN) else "linear"
+
+    def channels(self) -> list[tuple[str, float, str]]:
+        """Model channels this edge contributes: ``(channel_id, nominal W/K, law)``.
+
+        An opening is one channel, always active. A door contributes two: the
+        open state at full nominal (a big vertical opening, power law) and the
+        closed leak (linear, g * factor). Only the channel matching the live
+        state gets neighbor temps, so the unobserved state trains nothing and
+        simply carries its nominal when it returns (plan M4).
+        """
+        if self.kind != KIND_DOOR:
+            return [(self.edge_id, self.g_nominal_wk, self.flow_law())]
+        if self.flow == "auto":
+            open_law, closed_law = "power_law", "linear"
+        else:
+            open_law = closed_law = self.flow
+        return [
+            (f"{self.edge_id}:o", self.g_nominal_wk, open_law),
+            (f"{self.edge_id}:c", self.g_nominal_wk * self.closed_factor, closed_law),
+        ]
+
+    @property
+    def active_channel(self) -> str:
+        if self.kind != KIND_DOOR:
+            return self.edge_id
+        return f"{self.edge_id}:{'o' if self.state == STATE_OPEN else 'c'}"
 
     def exchange_w(self, t_source: float, t_other: float) -> float:
         """Heat flow W from source to other across this boundary (signed, can be negative)."""
@@ -339,6 +370,10 @@ class ZoneGraph:
                         "state": edge.state,
                         "g_wk": round(edge.current_g_wk(), 1),
                         "flow": edge.flow_law(),
+                        "channels": [
+                            {"id": ch, "g_wk": round(g, 1), "law": law, "active": ch == edge.active_channel}
+                            for ch, g, law in edge.channels()
+                        ],
                         "declared_by": edge.source_area_id,
                     }
                     for edge in self.boundaries(zid)
@@ -356,6 +391,10 @@ class ZoneGraph:
                     "state": edge.state,
                     "g_wk": round(edge.current_g_wk(), 1),
                     "flow": edge.flow_law(),
+                    "channels": [
+                        {"id": ch, "g_wk": round(g, 1), "law": law, "active": ch == edge.active_channel}
+                        for ch, g, law in edge.channels()
+                    ],
                     "mirrored": edge.source_area_id != area_id,
                     "flux_w": None,
                 }
@@ -367,3 +406,107 @@ class ZoneGraph:
 def _has_sensor(edges: dict[str, Boundary], eid: str) -> int:
     edge = edges.get(eid)
     return 1 if edge is not None and edge.sensor_entity else 0
+
+
+def damp_trajectories(
+    prev: dict[str, list[float]], new: dict[str, list[float]], alpha: float = TRAJECTORY_DAMP_ALPHA
+) -> dict[str, list[float]]:
+    """EMA-blend fresh horizon trajectories against the ones in use.
+
+    Coupled receding-horizon planners fed each other's plans verbatim trade
+    oscillations (a room's new plan shifts a neighbor's trajectory, which
+    flips the first room's plan back). Blending each node's series toward its
+    previous damped version adds the hysteresis the loop needs; series whose
+    length changed (plan horizon moved) restart unblended.
+    """
+    damped: dict[str, list[float]] = {}
+    for node, vals in new.items():
+        old = prev.get(node)
+        if old is not None and len(old) == len(vals):
+            damped[node] = [o + alpha * (v - o) for o, v in zip(old, vals, strict=False)]
+        else:
+            damped[node] = list(vals)
+    return damped
+
+
+def integrate_horizon(
+    graph: ZoneGraph,
+    room_models: dict[str, dict],
+    node_c_ref: dict[str, float],
+    blocks: int,
+    dt_h: float,
+    outdoor: float | None,
+) -> dict[str, list[float]]:
+    """Integrate the coupled zone temperatures over the plan horizon.
+
+    The hierarchical RHC layer (plan §C): every room runs its last planned
+    actions through its serving model's rates (K/h: ``q_heat``/``q_cool`` and
+    ``alpha`` from the RC view), every edge couples at its NOMINAL conductance
+    (the learned channels belong to the owning room's own rollout, not to the
+    disturbance forecast). Hallway nodes are pure states of the graph. Euler
+    steps at the plan dt: cheap, and accurate enough for neighbor forecasts.
+
+    Returns node id -> temperature series of ``blocks + 1`` entries, seeded at
+    the node's current (or estimated) temperature.
+    """
+    adjacency: dict[str, list[tuple[str, float, str]]] = {}
+    for edge in graph.edges().values():
+        g = edge.current_g_wk()
+        if g <= 0.0:
+            continue
+        other = edge.other(edge.source_area_id)
+        law = edge.flow_law()
+        adjacency.setdefault(edge.source_area_id, []).append((other, g, law))
+        adjacency.setdefault(other, []).append((edge.source_area_id, g, law))
+
+    zones = graph.zones()
+    nodes = set(room_models) | set(zones) | {n for rows in adjacency.values() for n, _g, _l in rows}
+    temps: dict[str, float] = {}
+    for node in nodes:
+        if node in room_models and isinstance(room_models[node].get("t"), (int, float)):
+            temps[node] = float(room_models[node]["t"])
+        elif node in zones and zones[node].temp is not None:
+            temps[node] = zones[node].temp
+        elif outdoor is not None:
+            temps[node] = outdoor
+        else:
+            temps[node] = 20.0
+
+    series: dict[str, list[float]] = {n: [temps[n]] for n in temps}
+    for b in range(blocks):
+        prev = temps
+        nxt: dict[str, float] = {}
+        for area, model in room_models.items():
+            if area not in prev:
+                continue
+            actions = model.get("actions") or []
+            action = actions[b] if b < len(actions) else None
+            drive = 0.0
+            if action == MODE_HEATING:
+                drive += float(model.get("q_heat", 0.0))
+            elif action == MODE_COOLING:
+                drive -= float(model.get("q_cool", 0.0))
+            t = prev[area]
+            if outdoor is not None:
+                drive += float(model.get("alpha", 0.0)) * (outdoor - t)
+            c_ref = float(node_c_ref.get(area) or C_REF_WH_PER_K_DEFAULT) or C_REF_WH_PER_K_DEFAULT
+            for other, g, law in adjacency.get(area, []):
+                t_other = prev.get(other)
+                if t_other is not None:
+                    drive += (g / c_ref) * interior_regressor(t_other - t, law)
+            nxt[area] = max(0.0, min(50.0, t + dt_h * drive))
+        for zid, zone in zones.items():
+            t = prev.get(zid, zone.temp if zone.temp is not None else (outdoor or 20.0))
+            c = float(zone.c_wh_per_k or node_c_ref.get(zid) or ZONE_C_WH_PER_K_DEFAULT) or ZONE_C_WH_PER_K_DEFAULT
+            drive = 0.0
+            if outdoor is not None and zone.alpha_out_wk > 0:
+                drive += (zone.alpha_out_wk / c) * (outdoor - t)
+            for other, g, law in adjacency.get(zid, []):
+                t_other = prev.get(other)
+                if t_other is not None:
+                    drive += (g / c) * interior_regressor(t_other - t, law)
+            nxt[zid] = max(0.0, min(50.0, t + dt_h * drive))
+        temps = nxt
+        for node, t in temps.items():
+            series.setdefault(node, [t]).append(t)
+    return series

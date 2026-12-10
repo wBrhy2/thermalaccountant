@@ -348,5 +348,9 @@ Interior boundaries (rooms losing heat toward hallways and other rooms as
 their own channels) are the Structure level. Declare them on the room page;
 below that level those losses stay inside the learned loss rate, as described
 under Ancillary Heat Sources. A doorway conducts at its declared W/K plus a
-learned adjustment, and the adjustment only trains while the neighbor's
-temperature actually differs from the outdoor one.
+learned adjustment: an opening carries one channel, a door two - open and
+closed - and each trains only while its state is observed, the unobserved one
+keeping its nominal. Over the planning horizon neighbors are not frozen at
+their last reading: a zone-graph pass integrates the whole house forward from
+each room's last plan, so the kitchen's morning oven heat shows up in the
+dining room's plan a cycle ahead of the thermometer.

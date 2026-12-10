@@ -77,13 +77,26 @@ def interior_regressor(delta_k: float, law: str) -> float:
     return delta_k
 
 
-def interior_drive(t_room: float, interior: list[tuple[float, float, str, float]]) -> float:
+def interior_drive(
+    t_room: float, interior: list[tuple[float, float, str, float | list[float]]], block: int = 0
+) -> float:
     """Total interior exchange drive in °C/h over (g0, delta, law, t_other) rows.
 
     The known nominal g0 plus the learned channel delta, both times the
     regressor of this room's current temperature against the neighbor's.
+    ``t_other`` is either a persisted temperature or the zone-graph trajectory
+    series (``block`` indexes it, clamped to the last point).
     """
-    return sum((g + d) * interior_regressor(t_j - t_room, law) for g, d, law, t_j in interior if t_j is not None)
+    total = 0.0
+    for g, d, law, t_j in interior:
+        temp: float | None = t_j if isinstance(t_j, (int, float)) else None
+        if isinstance(t_j, list):
+            if not t_j:
+                continue
+            temp = t_j[min(block, len(t_j) - 1)]
+        if temp is not None:
+            total += (g + d) * interior_regressor(temp - t_room, law)
+    return total
 
 
 # ---------------------------------------------------------------------------

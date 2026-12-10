@@ -171,3 +171,28 @@ def test_boost_covariance_with_interior_channels():
         est.update(T_measured=t, T_outdoor=5.0, mode="idle", dt_minutes=5.0, int_temps={"e1": 18.0, "e2": 19.0})
     est.boost_covariance()
     assert len(est._P) == est._N == len(est._P[0])
+
+
+def test_door_states_learn_apart():
+    """Only the channel whose state is observed trains; the other holds nominal."""
+    est = ThermalEKF(T_init=21.0)
+    est.int_enabled = True
+    est.set_boundaries([("lr.d:o", 0.5, "power_law"), ("lr.d:c", 0.05, "linear")])
+    # Door closed the whole time: only the :c channel is given a temperature.
+    for _ in range(80):
+        est.update(
+            T_measured=20.9, T_outdoor=5.0, mode="idle", dt_minutes=5.0, int_temps={"lr.d:c": 16.0}
+        )
+    channels = {edge: delta for edge, _g, _l, delta in est.interior_channels()}
+    assert channels["lr.d:o"] == 0.0  # never observed: untouched
+    # The closed channel saw |16-5| = 11 K of divergence from outdoors: learnable.
+    assert abs(channels["lr.d:c"]) > 0.01
+
+
+def test_interior_drive_accepts_series_rows():
+    from custom_components.thermalaccountant.control.thermal_model import interior_drive
+
+    rising = [(1.0, 0.0, "linear", [10.0, 20.0, 30.0])]
+    assert interior_drive(20.0, rising, 0) == -10.0
+    assert interior_drive(20.0, rising, 2) == 10.0
+    assert interior_drive(20.0, rising, 9) == 10.0  # clamped to the last point

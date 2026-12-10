@@ -129,9 +129,9 @@ class RHCOptimizer:
         # Interior boundary rows (g0, delta, law, t_other) for this plan's rollout
         self._interior: list[tuple[float, float, str, float]] = []
 
-    def _qi(self, t_room: float) -> float:
-        """Interior exchange drive at *t_room* (0 without boundaries)."""
-        return interior_drive(t_room, self._interior) if self._interior else 0.0
+    def _qi(self, t_room: float, block: int = 0) -> float:
+        """Interior exchange drive at *t_room* in block *block* (0 without boundaries)."""
+        return interior_drive(t_room, self._interior, block) if self._interior else 0.0
 
     def optimize(
         self,
@@ -316,6 +316,7 @@ class RHCOptimizer:
                         future_prices=future_prices,
                         rebound_charge=charge,
                         heat_run=run,
+                        interior_offset=i,
                     )
                     if self.start_penalty and action == MODE_HEATING and last_action != MODE_HEATING:
                         cost += self.w_comfort * self.start_penalty
@@ -471,7 +472,7 @@ class RHCOptimizer:
                 q_occupancy=qo,
                 q_aux=qa,
                 q_rebound=qb,
-                q_interior=self._qi(current_temp),
+                q_interior=self._qi(current_temp, i),
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
 
@@ -634,7 +635,7 @@ class RHCOptimizer:
                 q_occupancy=q_occupancy[j] if j < len(q_occupancy) else 0.0,
                 q_aux=aux[j] if j < len(aux) else 0.0,
                 q_residual=qr,
-                q_interior=self._qi(T),
+                q_interior=self._qi(T, j),
             )
             target = goal[j + 1]
             if rises(j + 1) and T < target - PREHEAT_DEADLINE_MARGIN:
@@ -705,7 +706,7 @@ class RHCOptimizer:
                 q_aux=aux[j] if j < len(aux) else 0.0,
                 q_residual=(q_residual[j - i] if j - i < len(q_residual) else 0.0) if waiting else 0.0,
                 q_rebound=qb,
-                q_interior=self._qi(T),
+                q_interior=self._qi(T, j),
             )
             if falls(j + 1) and T > goal[j + 1] + PREHEAT_DEADLINE_MARGIN:
                 return j + 1 - i
@@ -756,7 +757,7 @@ class RHCOptimizer:
                 q_occupancy=q_occupancy[j] if j < len(q_occupancy) else 0.0,
                 q_aux=q_aux[j] if j < len(q_aux) else 0.0,
                 q_residual=qr,
-                q_interior=self._qi(T),
+                q_interior=self._qi(T, j),
             )
             target = heat_target_series[j + 1]
             if target > now and T < target - PREHEAT_DEADLINE_MARGIN:
@@ -823,7 +824,7 @@ class RHCOptimizer:
                 q_occupancy=qo,
                 q_aux=qa,
                 q_rebound=qb,
-                q_interior=self._qi(current_temp),
+                q_interior=self._qi(current_temp, i),
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
             temperatures.append(round(next_temp, 2))
@@ -849,6 +850,7 @@ class RHCOptimizer:
         future_prices: list[float] | None = None,
         rebound_charge: float | None = None,
         heat_run: tuple[float, float] | None = None,
+        interior_offset: int = 0,
     ) -> float:
         """Evaluate the cost of taking an action, looking a few steps ahead.
 
@@ -965,7 +967,7 @@ class RHCOptimizer:
                 q_occupancy=qo,
                 q_aux=qa,
                 q_rebound=qb,
-                q_interior=self._qi(T),
+                q_interior=self._qi(T, interior_offset + j),
             )
             # Clamp temperature in lookahead to prevent cost explosion
             # from implausible model predictions

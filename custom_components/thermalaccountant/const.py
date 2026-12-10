@@ -272,6 +272,15 @@ C_REF_WH_PER_K_MAX = 20000.0
 # Virtual zones (hallways): no sensors, no devices, never controlled; temperature
 # estimated from the heat balance of their boundaries.
 ZONE_C_WH_PER_K_DEFAULT = 400.0  # Blend lag reference when a zone declares none
+# Coupled receding-horizon damping: share of a node's fresh zone trajectory that
+# replaces the previous one (1.0 = undamped, plans feed straight through).
+TRAJECTORY_DAMP_ALPHA = 0.5
+# Outer-loop refresh rate: coordinator cycles between zone-trajectory rebuilds.
+# Inner plans replan every cycle; feeding coupling at the same rate lets rooms
+# sitting on a target flip mode on sub-kelvin trajectory jitter (coupled-loop
+# limit cycle). At 10 cycles the coupling moves on a 5 min clock, far outside
+# the inner loop's period.
+ZONE_TRAJECTORY_REFRESH_CYCLES = 10
 # Exchange regressor: openings and open doors move heat ~ΔT^1.5 (two-zone
 # exchange flow); ΔT_ref normalizes so a learned g stays in the linear range.
 INT_DT_REF_K = 5.0

@@ -175,3 +175,80 @@ def test_inert_zone_and_missing_target_do_not_raise():
     g.update_temps({"a": 20.0, "b": 20.0}, outdoor_temp=5.0, now=1.0)
     assert g.zones()["void"].temp is None  # no edges: no estimate
     assert len(g.boundaries("a")) == 2  # ghost target keeps its edge row, temp unknown
+
+
+def test_door_channels_split_by_state():
+    g = ZoneGraph()
+    g.rebuild(_rooms(("liv", [_door("d", "hall")])), {}, {})
+    edge = g.boundaries("liv")[0]
+    channels = dict((c[0], (c[1], c[2])) for c in edge.channels())
+    assert channels["liv:d:o"] == (80.0, "power_law")
+    assert channels["liv:d:c"] == (80.0 * edge.closed_factor, "linear")
+    edge.state = STATE_CLOSED
+    assert edge.active_channel == "liv:d:c"
+    edge.state = STATE_OPEN
+    assert edge.active_channel == "liv:d:o"
+
+
+def test_opening_has_one_channel():
+    g = ZoneGraph()
+    g.rebuild(_rooms(("kit", [_opening("o", "din")])), {}, {})
+    edge = g.boundaries("kit")[0]
+    assert edge.channels() == [("kit:o", 60.0, "power_law")]
+    assert edge.active_channel == "kit:o"
+
+
+def test_flow_override_applies_to_both_door_channels():
+    g = ZoneGraph()
+    rooms = _rooms(("liv", [{"id": "d", "neighbor_area_id": "hall", "kind": "door", "flow": "linear"}]))
+    g.rebuild(rooms, {}, {})
+    laws = {ch[2] for ch in g.boundaries("liv")[0].channels()}
+    assert laws == {"linear"}
+
+
+# ------------------------------------------------------------------ trajectory
+
+
+def _stub_graph_with_edge(a: str, b: str, g_wk: float, law: str = "linear"):
+    from custom_components.thermalaccountant.control.zone_graph import Boundary
+
+    g = ZoneGraph()
+    edge = Boundary(f"{a}:e1", a, b, b.startswith("zone"), kind="opening", g_nominal_wk=g_wk, flow=law)
+    g._edges[edge.edge_id] = edge
+    g._by_node.setdefault(a, []).append(edge.edge_id)
+    g._by_node.setdefault(b, []).append(edge.edge_id)
+    return g
+
+
+def test_trajectory_zone_warms_toward_hot_room():
+    from custom_components.thermalaccountant.control.zone_graph import ZoneNode, integrate_horizon
+
+    g = _stub_graph_with_edge("living", "hall", 60.0)
+    g._zones["hall"] = ZoneNode(zone_id="hall", name="Hall", c_wh_per_k=400.0, temp=12.0)
+    rooms = {"living": {"t": 21.0, "alpha": 0.2, "q_heat": 3.0, "q_cool": 4.0, "actions": []}}
+    series = integrate_horizon(g, rooms, {"living": 200.0}, blocks=6, dt_h=5 / 60.0, outdoor=5.0)
+    assert len(series["hall"]) == 7
+    assert series["hall"][-1] > 12.0  # the hall warms toward the living room
+    assert series["living"][-1] < 21.0  # and pays for it
+
+
+def test_trajectory_follows_plan_actions():
+    from custom_components.thermalaccountant.control.zone_graph import integrate_horizon
+
+    g = ZoneGraph()  # no edges: pure envelope/plant behaviour
+    rooms = {"a": {"t": 18.0, "alpha": 0.5, "q_heat": 4.0, "q_cool": 4.0, "actions": ["heating"] * 8}}
+    idle = {"a": {"t": 18.0, "alpha": 0.5, "q_heat": 4.0, "q_cool": 4.0, "actions": ["idle"] * 8}}
+    hot = integrate_horizon(g, rooms, {"a": 200.0}, blocks=8, dt_h=5 / 60.0, outdoor=5.0)
+    cold = integrate_horizon(g, idle, {"a": 200.0}, blocks=8, dt_h=5 / 60.0, outdoor=5.0)
+    assert hot["a"][-1] > cold["a"][-1]
+
+
+def test_damp_trajectories_blends_and_restarts():
+    from custom_components.thermalaccountant.control.zone_graph import damp_trajectories
+
+    prev = {"a": [20.0, 20.0, 20.0], "b": [18.0, 18.0]}
+    new = {"a": [22.0, 22.0, 22.0], "b": [18.0]}
+    damped = damp_trajectories(prev, new, alpha=0.5)
+    assert damped["a"] == [21.0, 21.0, 21.0]
+    assert damped["b"] == [18.0]  # length changed: unblended restart
+    assert damp_trajectories({}, new)["a"] == [22.0, 22.0, 22.0]
