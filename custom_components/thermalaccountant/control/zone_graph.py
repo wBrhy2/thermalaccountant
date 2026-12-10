@@ -29,6 +29,7 @@ from typing import Any
 
 from ..const import (
     C_REF_WH_PER_K_DEFAULT,
+    INT_DT_REF_K,
     INTERIOR_CLOSED_FACTOR_DEFAULT,
     INTERIOR_DOOR_DEFAULT_STATE,
     INTERIOR_G_DOOR_WK_DEFAULT,
@@ -50,11 +51,11 @@ STATE_OPEN = "open"
 STATE_CLOSED = "closed"
 STATE_UNKNOWN = "unknown"
 
-# The two-zone exchange model moves air proportional to sqrt(|ΔT|): an opening
-# (and an open door) exchanges heat ~ΔT^1.5. Opaque walls and closed door leaks
-# stay linear. ΔT_ref normalizes the power-law regressor so a g_e means the same
-# numeric range in either law.
-INT_DT_REF_K = 5.0
+# The two-zone exchange model moves air proportional to sqrt(|ΔT|): every
+# doorway - open or leaking - exchanges heat ~ΔT^1.5, driven by the gap airflow
+# rather than panel conduction. Opaque wall links stay linear (explicit flow
+# override). INT_DT_REF_K (const) normalizes the power-law regressor so a g_e
+# means the same numeric range in either law.
 
 
 @dataclass
@@ -100,21 +101,27 @@ class Boundary:
     def flow_law(self) -> str:
         if self.flow != "auto":
             return self.flow
-        return "power_law" if (self.kind == KIND_OPENING or self.state == STATE_OPEN) else "linear"
+        # Gap/airflow exchange dominates both doorway states (open volume flow,
+        # closed leak flow), so both follow the two-zone power law. Linear is
+        # for conductive links (an opaque wall) and stays available as an
+        # explicit override - but note a LINEAR channel against a nearly
+        # constant neighbor is collinear with alpha, and the ladder then has to
+        # earn its keep hard to keep that channel meaningful.
+        return "power_law"
 
     def channels(self) -> list[tuple[str, float, str]]:
         """Model channels this edge contributes: ``(channel_id, nominal W/K, law)``.
 
         An opening is one channel, always active. A door contributes two: the
         open state at full nominal (a big vertical opening, power law) and the
-        closed leak (linear, g * factor). Only the channel matching the live
+        closed leak (g * factor). Only the channel matching the live
         state gets neighbor temps, so the unobserved state trains nothing and
         simply carries its nominal when it returns (plan M4).
         """
         if self.kind != KIND_DOOR:
             return [(self.edge_id, self.g_nominal_wk, self.flow_law())]
         if self.flow == "auto":
-            open_law, closed_law = "power_law", "linear"
+            open_law = closed_law = "power_law"  # gap airflow dominates both states
         else:
             open_law = closed_law = self.flow
         return [

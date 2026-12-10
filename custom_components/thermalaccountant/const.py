@@ -257,7 +257,7 @@ ANCILLARY_INNOV_EMA_ALPHA = 0.02  # |innovation| EMA weight per update (~35-upda
 # ---------------------------------------------------------------------------
 INTERIOR_BOUNDARIES_MAX = 8  # Declared boundaries per room (panel validation)
 INTERIOR_BOUNDARY_KINDS = ("opening", "door")
-INTERIOR_BOUNDARY_FLOWS = ("auto", "linear", "power_law")  # auto: openings and open doors use the power law
+INTERIOR_BOUNDARY_FLOWS = ("auto", "linear", "power_law")  # auto: every doorway uses the power law (gap airflow dominates); linear is for conductive links
 INTERIOR_G_OPENING_WK_DEFAULT = 60.0  # Wide doorless connection (kitchen-dining, hallway)
 INTERIOR_G_DOOR_WK_DEFAULT = 80.0  # Open door
 INTERIOR_G_WK_MAX = 2000.0  # Panel range ceiling for a declared conductance
@@ -281,7 +281,7 @@ TRAJECTORY_DAMP_ALPHA = 0.5
 # limit cycle). At 10 cycles the coupling moves on a 5 min clock, far outside
 # the inner loop's period.
 ZONE_TRAJECTORY_REFRESH_CYCLES = 10
-# Exchange regressor: openings and open doors move heat ~ΔT^1.5 (two-zone
+# Exchange regressor: doorway airflow, open or leaking, moves heat ~ΔT^1.5 (two-zone
 # exchange flow); ΔT_ref normalizes so a learned g stays in the linear range.
 INT_DT_REF_K = 5.0
 # A boundary channel only learns while its temperature gap differs from the

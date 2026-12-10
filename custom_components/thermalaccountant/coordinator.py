@@ -74,7 +74,6 @@ from .const import (
     THERMAL_SAVE_CYCLES,
     TOU_ARRIVAL_MIN_CONFIDENCE,
     UPDATE_INTERVAL,
-    ZONE_TRAJECTORY_REFRESH_CYCLES,
     TargetTemps,
     build_override_live,
     is_override_active,
@@ -85,7 +84,6 @@ from .control.direct_valve import async_release_orphaned_valves, async_release_v
 from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
 from .control.rhc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
-    PLAN_DT_MINUTES,
     RHCController,
     ac_heating_excluded,
     async_idle_device,
@@ -98,7 +96,7 @@ from .control.rhc_controller import (
 )
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
-from .control.zone_graph import ZoneGraph, damp_trajectories, integrate_horizon
+from .control.zone_graph import ZoneGraph
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.ancillary_heat_tracker import AncillaryHeatTracker
@@ -356,11 +354,6 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # hallway temperature estimates (control/zone_graph.py; model terms come
         # with complexity level 4)
         self._zone_graph = ZoneGraph()
-        # Last plan's actions per room (the hierarchical trajectory seeds rooms
-        # from them) and this cycle's zone temperature series per node
-        self._last_plan_actions: dict[str, list[str]] = {}
-        self._zone_trajectories: dict[str, list[float]] = {}
-        self._zone_traj_cycle = 0
         # Inputs the model learned from this cycle, recorded for the analytics backtest
         self._model_inputs: dict[str, dict[str, float]] = {}
         # Offset of each AC's own sensor from the room sensor while it runs (setpoints in the device's frame)
@@ -538,20 +531,6 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         await self._async_switch_resting_rooms_off(stored_rooms, rooms, settings)
         await self._async_switch_deleted_rooms_off(settings)
 
-        # Hierarchical RHC layer: integrate the zone graph over the plan horizon
-        # from each room's last plan, so every optimizer rolls against forward
-        # neighbor trajectories instead of last cycle's frozen readings.
-        # The outer loop runs on a slower clock than the cycles: refreshing every
-        # N cycles keeps rooms sitting on a target from flipping modes on
-        # sub-kelvin coupling jitter (coupled-loop limit cycle).
-        self._zone_traj_cycle += 1
-        if self._zone_traj_cycle >= ZONE_TRAJECTORY_REFRESH_CYCLES or not self._zone_trajectories:
-            self._zone_traj_cycle = 0
-            try:
-                self._zone_trajectories = self._build_zone_trajectory(rooms)
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Zone trajectory build failed", exc_info=True)
-                self._zone_trajectories = {}
 
         for area_id, room in rooms.items():
             # Live, not this cycle's snapshot: an area or room deleted while the cycle awaited another room
@@ -1776,23 +1755,25 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             c_ref = float(room.get("c_ref_wh_per_k") or C_REF_WH_PER_K_DEFAULT)
             ntemps = self._zone_graph.neighbor_temps(area_id)
             sigs: list[tuple[str, float, str]] = []
-            channel_node: dict[str, str] = {}
             for edge in self._zone_graph.boundaries(area_id):
                 t_j = ntemps.get(edge.edge_id)
                 if t_j is None:
                     continue
-                other = edge.other(area_id)
                 for ch_id, g_wk, law in edge.channels():
                     sigs.append((ch_id, g_wk / max(c_ref, 1.0), law))
                     if ch_id == edge.active_channel:
                         interior_temps[ch_id] = t_j
-                        channel_node[ch_id] = other
             self._model_manager.set_boundaries(area_id, sigs)
-            for ch_id, g0, law, d in self._model_manager.interior_view(area_id):
-                if ch_id not in interior_temps:
-                    continue
-                series = self._zone_trajectories.get(channel_node[ch_id])
-                interior_rows.append((g0, d, law, series if series else interior_temps[ch_id]))
+            # Persisted neighbor temps (the measured-disturbance doctrine, like
+            # ancillary duty): the sim-validated horizon trajectory made
+            # knife-edge rooms pulse without comfort gain, so it stays a module
+            # facility (zone_graph.integrate_horizon) for the coupled-cluster
+            # milestone rather than feeding these rows.
+            interior_rows = [
+                (g0, d, law, interior_temps[ch_id])
+                for ch_id, g0, law, d in self._model_manager.interior_view(area_id)
+                if ch_id in interior_temps
+            ]
 
         # Determine and apply mode with RHC controller
         controller = RHCController(
@@ -1829,12 +1810,6 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
         prior_rhc = bool(controller.prior_path_used)
-        # The next cycle's zone trajectory rolls this room with what it is now
-        # planning; a room that stopped planning drops out of the forward pass.
-        if controller.last_plan is not None and controller.last_plan.actions:
-            self._last_plan_actions[area_id] = list(controller.last_plan.actions)
-        else:
-            self._last_plan_actions.pop(area_id, None)
 
         # Compute effective single target_temp for display/history (mode + climate_mode aware)
         climate_mode = room.get("climate_mode", "auto")
@@ -3873,49 +3848,6 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         """
         self._forget_room(area_id)
 
-    def _build_zone_trajectory(self, rooms: dict[str, dict]) -> dict[str, list[float]]:
-        """Integrate the coupled graph over the plan horizon (hierarchical RHC).
-
-        Rooms enter with their resolved temperature from last cycle, the serving
-        model's rates, and the last plan's actions; hallway nodes with their
-        estimates. Returns node id -> temperature series, consumed as the
-        neighbor series of each room's interior rows.
-        """
-        if not self._zone_graph.edges():
-            return {}
-        blocks = max((len(a) for a in self._last_plan_actions.values() if a), default=0)
-        if blocks < 2:
-            # Nothing planned anywhere (fresh start, all bang-bang): the rows
-            # fall back to persisted neighbor temps, no trajectory needed.
-            return {}
-        room_models: dict[str, dict] = {}
-        node_c: dict[str, float] = {}
-        for area_id, room in rooms.items():
-            if room.get("is_outdoor"):
-                continue
-            last_t = self._ekf_training.last_temps.get(area_id)
-            if not isinstance(last_t, (int, float)):
-                continue
-            model = self._model_manager.get_model(area_id)
-            room_models[area_id] = {
-                "t": float(last_t),
-                "alpha": model.U,
-                "q_heat": model.Q_heat,
-                "q_cool": model.Q_cool,
-                "actions": self._last_plan_actions.get(area_id, []),
-            }
-            node_c[area_id] = float(room.get("c_ref_wh_per_k") or C_REF_WH_PER_K_DEFAULT)
-        if not room_models:
-            return {}
-        fresh = integrate_horizon(
-            self._zone_graph, room_models, node_c, blocks, PLAN_DT_MINUTES / 60.0, self.outdoor_temp_effective
-        )
-        # Damp against the series the last cycle used: coupled planners that
-        # consume each other's raw plans trade oscillations instead of settling.
-        damped = damp_trajectories(self._zone_trajectories, fresh)
-        self._zone_trajectories = damped
-        return damped
-
     def _room_still_runs(self, area_id: str) -> bool:
         """Whether a room just processed still has its area and its stored config.
 
@@ -4028,8 +3960,6 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._window_manager.remove_room(area_id)
         self._previous_modes.pop(area_id, None)
         self._override_seeded_at.pop(area_id, None)
-        self._last_plan_actions.pop(area_id, None)
-        self._zone_trajectories.pop(area_id, None)
         self._rooms_to_switch_off.discard(area_id)
         self._rooms_switched_off.discard(area_id)
         self._last_valid_temps.pop(area_id, None)

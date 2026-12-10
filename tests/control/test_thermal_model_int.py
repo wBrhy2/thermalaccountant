@@ -196,3 +196,17 @@ def test_interior_drive_accepts_series_rows():
     assert interior_drive(20.0, rising, 0) == -10.0
     assert interior_drive(20.0, rising, 2) == 10.0
     assert interior_drive(20.0, rising, 9) == 10.0  # clamped to the last point
+
+
+def test_unsupported_delta_shrinks_toward_nominal():
+    """No temperature signal at all: the adjustment decays back to zero instead
+    of holding wherever a past update left it (shrinkage prior)."""
+    est = ThermalEKF(T_init=21.0)
+    est.int_enabled = True
+    est.set_boundaries([("ghost.e1", 0.3, "linear")])
+    k = est._N_BASE + est._n_aux
+    est._x[k] = 0.2
+    for _ in range(500):
+        est._predict_step(5.0, "idle", 0.05)  # no int_temps: nothing identifies the channel
+        est._clamp_parameters()
+    assert 0.2 * 0.8 < est._x[k] < 0.2  # ~e^-0.1 per 500 steps: decaying, not zeroed

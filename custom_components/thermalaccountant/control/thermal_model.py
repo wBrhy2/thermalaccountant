@@ -411,6 +411,13 @@ class ThermalEKF:
     _Q_BETA_F: float = 0.005  # same drift as beta_c
     _Q_BETA_A: float = 0.002  # occupancy-like: an appliance's leak share changes slowly
     _Q_DELTA_G: float = 0.0004  # interior boundary conductance drift (building property, like alpha)
+    # Zero-shrinkage leak on interior deltas: an adjustment the data does not
+    # actively support relaxes back toward the pooled default (no correction).
+    # Interior channels sit on a weakly identified ridge (nearly constant
+    # neighbors are collinear with alpha); without shrinkage the deltas wander
+    # it and slowly rock the run/coast decisions of knife-edge rooms.
+    # Half-life ~1 day at the 30 s cadence.
+    _DELTA_DECAY: float = 2e-4
     _P_INIT_DELTA_G_REL: float = 0.3  # channel uncertainty at attach: ±30% of the nominal conductance
     _DELTA_G_MIN: float = -0.5  # learned adjustment bounds (1/h); the floor also lifts to -g0
     _DELTA_G_MAX: float = 1.0
@@ -1232,6 +1239,13 @@ class ThermalEKF:
         # State prediction (analytical or linearized)
         T_new = self._state_transition(T, alpha_eff, u, T_outdoor, dt_h)
         self._x = [T_new, alpha, beta_h, beta_c, beta_s, beta_o, beta_f, *self._x[self._N_BASE :]]
+        if self._int_sig:
+            # Shrinkage toward the nominal (zero delta): unidentified adjustments
+            # decay instead of wandering the alpha-collinear ridge.
+            base_i = self._N_BASE + self._n_aux
+            for j in range(len(self._int_sig)):
+                if base_i + j < len(self._x):
+                    self._x[base_i + j] *= 1.0 - self._DELTA_DECAY
 
         # Jacobian at current state
         F = self._compute_jacobian(

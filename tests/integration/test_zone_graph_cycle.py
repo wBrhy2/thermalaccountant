@@ -156,13 +156,14 @@ async def test_cycle_tracks_door_state(hass, coordinator, real_store, frozen_ts)
     edge = next(iter(coordinator._zone_graph.edges().values()))
     assert edge.state == STATE_CLOSED
     assert edge.current_g_wk() == pytest.approx(8.0)
-    assert edge.flow_law() == "linear"  # closed leaks are linear
+    assert edge.flow_law() == "power_law"  # gap leak, still nonlinear
 
 
 @pytest.mark.asyncio
-async def test_door_channels_and_trajectory_after_cycles(hass, coordinator, real_store, frozen_ts):
-    """A planned room plus a door: both state channels attach, the zone-graph
-    trajectory builds forward series once a plan exists."""
+async def test_door_channels_attach_for_both_states(hass, coordinator, real_store, frozen_ts):
+    """A door edge contributes its open and closed channels to the estimator;
+    only the observed state carries a temperature, and planner rows are the
+    persisted neighbor temps (measured-disturbance doctrine)."""
     from .test_rhc_behavior import _train_model_manager  # shared training helper
 
     room = {
@@ -214,10 +215,11 @@ async def test_door_channels_and_trajectory_after_cycles(hass, coordinator, real
     assert sigs == {"living_room:dr:o", "living_room:dr:c"}  # both states attach
     rows = coordinator._model_manager.interior_view("living_room")
     assert len(rows) == 2
-    # Closed now: the trajectory's kitchen series drives the room's rows once a
-    # plan exists; either way the graph carries nodes for both sides.
-    assert "kitchen" in coordinator._zone_trajectories or not coordinator._last_plan_actions.get("living_room")
-    kitchen_series = coordinator._zone_trajectories.get("kitchen")
-    if kitchen_series:
-        assert len(kitchen_series) >= 2
-        assert all(isinstance(v, float) for v in kitchen_series)
+    # Channel values: open 80 W/K over the default 200 Wh/K = 0.4/h, closed at
+    # the 0.12 factor = 0.048/h; both follow the doorway power law (gap airflow
+    # dominates the leak). The rows the planner receives are persisted scalar
+    # neighbor temps (measured-disturbance doctrine).
+    view = {edge: (g0, law, d) for edge, g0, law, d in rows}
+    assert view["living_room:dr:o"] == (pytest.approx(0.4), "power_law", pytest.approx(0.0))
+    assert view["living_room:dr:c"] == (pytest.approx(0.048), "power_law", pytest.approx(0.0))
+    assert coordinator._zone_graph.boundaries("living_room")[0].state == STATE_CLOSED

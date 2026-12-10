@@ -89,7 +89,7 @@ def test_flow_law_selection():
     door = Boundary("k:a", "a", "b", False, kind="door", state=STATE_OPEN)
     assert door.flow_law() == "power_law"
     door.state = STATE_CLOSED
-    assert door.flow_law() == "linear"
+    assert door.flow_law() == "power_law"  # gap airflow dominates the leak too
     forced = Boundary("k:a", "a", "b", False, kind="opening", flow="linear")
     assert forced.flow_law() == "linear"
 
@@ -183,7 +183,7 @@ def test_door_channels_split_by_state():
     edge = g.boundaries("liv")[0]
     channels = dict((c[0], (c[1], c[2])) for c in edge.channels())
     assert channels["liv:d:o"] == (80.0, "power_law")
-    assert channels["liv:d:c"] == (80.0 * edge.closed_factor, "linear")
+    assert channels["liv:d:c"] == (80.0 * edge.closed_factor, "power_law")
     edge.state = STATE_CLOSED
     assert edge.active_channel == "liv:d:c"
     edge.state = STATE_OPEN
