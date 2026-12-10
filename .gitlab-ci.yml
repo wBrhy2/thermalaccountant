@@ -11,15 +11,16 @@
 # truth) or a tag that does not sit on the tip of main. The push is exactly two
 # refs - the tagged commit as GitHub `main` and the tag itself. No branches,
 # no --mirror, no force, so a non-fast-forward push fails the job instead of
-# rewriting public history.
-#
-# Once the tag is on GitHub, publish the GitHub Release there to trigger
-# .github/workflows/release.yml (frontend asset build, HACS surface).
+# rewriting public history. The job then creates the GitHub Release through
+# the API; the `release: published` event triggers .github/workflows/release.yml
+# to build the frontend and upload thermalaccountant.zip.
 #
 # GITHUB_DEPLOY_KEY_B64 is a protected + masked CI variable holding the
 # base64 of an ed25519 key registered as a write-enabled deploy key on the
 # GitHub repo (~/.ssh/thermalaccountant_deploy_ed25519 on the laptop).
-# Protected tags (v*) expose it to this job only.
+# GITHUB_RELEASE_TOKEN_B64 is a protected + masked CI variable holding the
+# base64 of a GitHub PAT with contents:write on that repo.
+# Protected tags (v*) expose both to this job only.
 
 stages: [release]
 
@@ -30,13 +31,15 @@ mirror-to-github:
   variables:
     GIT_DEPTH: "0"
     GITHUB_REPO: "git@github.com:wBrhy2/thermalaccountant.git"
+    GITHUB_REPO_SLUG: "wBrhy2/thermalaccountant"
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
       when: manual
       allow_failure: true
   before_script:
     - 'test -n "${GITHUB_DEPLOY_KEY_B64:-}" || { echo "ERROR - GITHUB_DEPLOY_KEY_B64 is empty: add it under Settings - CI/CD - Variables as protected and masked"; exit 1; }'
-    - 'apk add --no-cache git openssh-client >/dev/null'
+    - 'test -n "${GITHUB_RELEASE_TOKEN_B64:-}" || { echo "ERROR - GITHUB_RELEASE_TOKEN_B64 is empty: add a GitHub PAT with contents:write, base64 encoded, as protected and masked"; exit 1; }'
+    - 'apk add --no-cache git openssh-client curl >/dev/null'
     - 'mkdir -p "$HOME/.ssh"'
     - 'printf "%s" "$GITHUB_DEPLOY_KEY_B64" | base64 -d > "$HOME/.ssh/github_deploy"'
     - 'chmod 600 "$HOME/.ssh/github_deploy"'
@@ -44,6 +47,8 @@ mirror-to-github:
     - 'ssh-keyscan -t ed25519 github.com > "$HOME/.ssh/github_hostkey" 2>/dev/null'
     - 'ssh-keygen -lf "$HOME/.ssh/github_hostkey" | grep -Fq "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU" || { echo "ERROR - github.com host key does not match the pinned ed25519 fingerprint"; exit 1; }'
     - 'cat "$HOME/.ssh/github_hostkey" >> "$HOME/.ssh/known_hosts"'
+    - 'export GITHUB_RELEASE_TOKEN=$(printf "%s" "$GITHUB_RELEASE_TOKEN_B64" | base64 -d)'
+    - 'test -n "$GITHUB_RELEASE_TOKEN" || { echo "ERROR - GITHUB_RELEASE_TOKEN_B64 does not decode to a token"; exit 1; }'
     - 'export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/github_deploy -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes"'
   script:
     - 'git fetch --no-tags --quiet origin "+refs/heads/main:refs/remotes/origin/main"'
@@ -51,4 +56,5 @@ mirror-to-github:
     - 'git remote add public "$GITHUB_REPO" 2>/dev/null || git remote set-url public "$GITHUB_REPO"'
     - 'git push public "$CI_COMMIT_SHA:refs/heads/main"'
     - 'git push public "refs/tags/$CI_COMMIT_TAG:refs/tags/$CI_COMMIT_TAG"'
-    - 'echo "PUBLISHED $CI_COMMIT_TAG to $GITHUB_REPO"'
+    - 'sh scripts/ci_create_github_release.sh "$CI_COMMIT_TAG"'
+    - 'echo "PUBLISHED $CI_COMMIT_TAG to $GITHUB_REPO (release created)"'
