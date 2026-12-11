@@ -738,7 +738,7 @@
   "devices.electric_heat_pump": "Heat pump (heat exchange)",
   "devices.electric_resistance": "Resistance (eta = 1)",
   "devices.fuel_dual": "Dual fuel (gas heat, electric cool)",
-  "devices.electric_unknown": "Not specified";
+  "devices.electric_unknown": "Not specified",
   "devices.fuel_dual": "Dual fuel (gas heat, electric cool)",
   "devices.electric_type": "Electric heat type",
   "devices.electric_unknown": "Not specified",
