@@ -99,6 +99,10 @@ export class RsSettingsTou extends RsSettingsBase {
   @property({ type: Number }) public touStoreGap = 1;
   /** Price-weighted RHC: energy cost competes with comfort in the plan. */
   @property({ type: Boolean }) public touPriceWeighting = true;
+  /** Unified segment solver for arrive/store shaping (off = legacy back-cast). */
+  @property({ type: Boolean }) public touArriveSolver = true;
+  /** COP-aware block pricing from device nameplate specs (phase 2). */
+  @property({ type: Boolean }) public touCopWeighting = false;
   @state() private _fineTuneOpen = false;
 
   static styles = [
@@ -607,6 +611,24 @@ export class RsSettingsTou extends RsSettingsBase {
                           this._fire("touPriceWeighting", e.detail)}
                       ></rs-list-row>
                       <div class="hint">${localize("tou.price_weighting_hint", l)}</div>
+                      <rs-list-row
+                        switch
+                        wrap
+                        .heading=${localize("tou.arrive_solver", l)}
+                        .checked=${this.touArriveSolver}
+                        @toggle-changed=${(e: CustomEvent<boolean>) =>
+                          this._fire("touArriveSolver", e.detail)}
+                      ></rs-list-row>
+                      <div class="hint">${localize("tou.arrive_solver_hint", l)}</div>
+                      <rs-list-row
+                        switch
+                        wrap
+                        .heading=${localize("tou.cop_weighting", l)}
+                        .checked=${this.touCopWeighting}
+                        @toggle-changed=${(e: CustomEvent<boolean>) =>
+                          this._fire("touCopWeighting", e.detail)}
+                      ></rs-list-row>
+                      <div class="hint">${localize("tou.cop_weighting_hint", l)}</div>
                     `
                   : nothing
               }

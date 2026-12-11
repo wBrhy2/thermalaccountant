@@ -26,6 +26,9 @@ REMOTE_CONFIG="${REMOTE_CONFIG:-/config}"
 export COPYFILE_DISABLE=1
 
 SSH_OPTS="-p ${SSH_PORT} -o StrictHostKeyChecking=no"
+# Root needs no sudo (and many HA hosts have none installed).
+SUDO="sudo "
+[[ "${SSH_USER}" == "root" ]] && SUDO=""
 [[ -n "${SSH_KEY:-}" ]] && SSH_OPTS="-i ${SSH_KEY} ${SSH_OPTS}"
 SSH_CMD="ssh ${SSH_OPTS}"
 
@@ -44,10 +47,10 @@ echo "    OK"
 # 2. Deploy integration (backend + frontend bundle)
 echo "--- Deploying integration ---"
 ${SSH_CMD} "${SSH_USER}@${HA_IP}" \
-  "sudo mkdir -p ${REMOTE_CONFIG}/custom_components/thermalaccountant && \
-   sudo find ${REMOTE_CONFIG}/custom_components/thermalaccountant -name '__pycache__' -exec rm -rf {} + 2>/dev/null; true"
+  "${SUDO}mkdir -p ${REMOTE_CONFIG}/custom_components/thermalaccountant && \
+   ${SUDO}find ${REMOTE_CONFIG}/custom_components/thermalaccountant -name '__pycache__' -exec rm -rf {} + 2>/dev/null; true"
 tar czf - -C "${SCRIPT_DIR}/custom_components/thermalaccountant" . | \
-  ${SSH_CMD} "${SSH_USER}@${HA_IP}" "sudo tar xzf - -C ${REMOTE_CONFIG}/custom_components/thermalaccountant/"
+  ${SSH_CMD} "${SSH_USER}@${HA_IP}" "${SUDO}tar xzf - -C ${REMOTE_CONFIG}/custom_components/thermalaccountant/"
 echo "    OK"
 
 echo ""

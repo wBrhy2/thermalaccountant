@@ -686,6 +686,8 @@ DEFAULT_TOU_COOL_MAX = 30.0
 DEFAULT_TOU_SWING = 3.0  # max auto deviation from the scheduled target, °C
 DEFAULT_TOU_STORE_GAP = 1.0  # min expensive/cheap price multiplier ratio
 DEFAULT_TOU_COAST_MAX_MINUTES = 480  # cap when a tier_window end is not in the timeline
+DEFAULT_TOU_ARRIVE_SOLVER = True  # unified segment solver for arrive + store shaping
+DEFAULT_TOU_COP_WEIGHTING = False  # phase 2: COP-aware block pricing (device specs)
 
 # Per-block energy-price multipliers when no settings are available at all.
 # With settings present the objective is cost-weighted kWh: cost per kWh of the

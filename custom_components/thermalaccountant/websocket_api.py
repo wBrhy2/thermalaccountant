@@ -331,6 +331,8 @@ _SETTINGS_SAVE_FIELDS = (
     "tou_rate_windows",
     "tou_flag_entities",
     "tou_price_weighting",
+    "tou_arrive_solver",
+    "tou_cop_weighting",
     "tou_peak_threshold",
     "tou_mid_threshold",
     "tou_ultra_threshold",
@@ -884,6 +886,18 @@ async def websocket_list_rooms(
                     vol.Optional("valve_closing_entity"): _number_entity_or_empty,
                     # No default: devices without it keep their stored form (#482)
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
+                    # Nameplate specs for COP/capacity modeling (optional, no defaults)
+                    vol.Optional("seer"): vol.All(vol.Coerce(float), vol.Range(min=1, max=40)),
+                    vol.Optional("seer2"): vol.All(vol.Coerce(float), vol.Range(min=1, max=40)),
+                    vol.Optional("btu_heating"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                    vol.Optional("btu_cooling"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                    vol.Optional("btu_head"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                    vol.Optional("low_temp_btu"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                    vol.Optional("low_temp_point_c"): vol.All(vol.Coerce(float), vol.Range(min=-40, max=40)),
+                    vol.Optional("min_operating_temp_c"): vol.All(
+                        vol.Coerce(float), vol.Range(min=-40, max=40)
+                    ),
+                    vol.Optional("inverter_type"): vol.In(["", "inverter", "fixed_speed", "dual_stage"]),
                 },
                 _validate_device_idle_action,
                 _validate_device_coil_dry,
@@ -1652,6 +1666,8 @@ async def websocket_get_settings(
             vol.All(str, vol.Length(min=1, max=64)): vol.In(TOU_TIERS),
         },
         vol.Optional("tou_price_weighting"): bool,
+        vol.Optional("tou_arrive_solver"): bool,
+        vol.Optional("tou_cop_weighting"): bool,
         vol.Optional("tou_peak_threshold"): vol.Any(None, vol.Coerce(float)),
         vol.Optional("tou_mid_threshold"): vol.Any(None, vol.Coerce(float)),
         vol.Optional("tou_ultra_threshold"): vol.Any(None, vol.Coerce(float)),

@@ -128,6 +128,27 @@ lets the learned room model coast through the start of the peak. Turn it off
 and the optimizer sees a flat energy price — rules and the store layer still
 move targets, but nothing is timed against the tariff.
 
+With **Efficiency-aware (COP) pricing** on (`Settings -> Energy price`),
+each block's weight is also divided by the heat pump's COP at that hour's
+outdoor temperature, so a cold morning block costs more than its tariff
+alone says. The COP curve is Carnot-shaped and anchored on the device
+nameplate specs (below) when set.
+
+## Device nameplate specs
+
+Each AC device tile (room page, device settings) can carry optional
+nameplate specs: SEER/SEER2, heating and cooling BTU/h for the compressor
+(outdoor unit), head-unit BTU/h where it differs, heating BTU/h at a
+low-temperature rating point, the minimum operating temperature, and the
+compressor type (inverter, fixed-speed, dual-stage).
+
+They feed the efficiency model only; control targets do not depend on them.
+SEER2 anchors the COP curve's efficiency factor, the low-temp point shapes
+capacity (and therefore COP) falloff in deep cold, and the compressor type
+shapes part-load efficiency in the solver's allocation: inverter units
+prefer steady mid-load runs, fixed-speed units prefer completing blocks
+over dithering at low duty. Blank fields keep the generic model.
+
 ## Tariff rules (device card)
 
 The *Energy price rules* section steers by tariff **periods** instead of the
@@ -220,6 +241,20 @@ arrive comfortable at the door" case, in two modes:
   replans every cycle against the forecast, so the pre-charge lands in the
   cheap window and the schedule series stays continuous at the arrival
   instant.
+
+  The back-cast is solved segment by segment across every tariff boundary
+  in the window, not as one pure-coast curve. Where coasting the whole way
+  is feasible, that is what happens. Where the required temperature at a
+  boundary would exceed the consent band or what the heat pump can reach,
+  the solver caps the pre-charge inside a bounded lead window and allocates
+  the remaining deficit to the cheapest effective blocks after the boundary
+  (price weighted by how much of that heat survives the decay to the
+  deadline), so the room trickles the minimum at mid-peak instead of
+  blasting to chase an unreachable temperature. The same solver owns the
+  store layer's pre-charge and evening relax floor, so arrive and store
+  shaping cannot fight each other. Repair passes stop once the plan moves
+  less than 0.1% in cost between passes (hard cap five passes), keeping the
+  best feasible plan found.
 - **When a period ends** — pick the expensive period under *Coast through*
   and leave the clock empty: the room must land on the target exactly as the
   period ends. Example: pre-charge during mid-peak so the evening peak rides
@@ -231,6 +266,8 @@ If the room decays faster than the model predicted, small top-ups are
 allowed rather than arriving cold: the temperature at arrival is the
 promise, zero energy in between is the best effort. While the thermal model
 is still immature the row degrades gracefully to holding the flat target.
+Turning **Segment solver for pre-charging** off in `Settings -> Energy price`
+restores the classic single back-cast and store shaping.
 
 ### Change mode
 
@@ -342,7 +379,10 @@ and the maximum coasting time. What drives *when* energy is spent instead:
 - **Arrive promises span flips.** A rule like "arrive 22 by 09:00" opens the
   moment its charge period is reported and keeps the derived floor until its
   own clock - the morning rise across an unannounced boundary keeps the
-  promise instead of snapping to the setback that follows.
+  promise instead of snapping to the setback that follows. The segment
+  solver prices each stretch of that span separately, so the promise after
+  the flip is a minimum-energy top-up, not a continuation of the cheap
+  window's blast.
 
 Vacation, overrides and every safety limit keep priority as always.
 

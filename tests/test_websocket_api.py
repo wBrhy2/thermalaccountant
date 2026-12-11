@@ -3292,6 +3292,42 @@ async def test_setpoint_offset_schema_default_and_range():
 
 
 @pytest.mark.asyncio
+async def test_device_spec_fields_schema():
+    """Nameplate specs (SEER/BTU/inverter/low-temp) pass through and range-check."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+
+    def _validate(device):
+        return schema({"type": "thermalaccountant/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})[
+            "devices"
+        ][0]
+
+    dev = _validate(
+        {
+            "entity_id": "climate.ac",
+            "type": "ac",
+            "seer2": 16.5,
+            "btu_heating": 24000,
+            "low_temp_btu": 18000,
+            "low_temp_point_c": -15,
+            "inverter_type": "inverter",
+        }
+    )
+    assert dev["seer2"] == 16.5
+    assert dev["btu_heating"] == 24000.0
+    assert dev["low_temp_point_c"] == -15.0
+    assert dev["inverter_type"] == "inverter"
+    # Absent specs stay absent (no defaults injected).
+    bare = _validate({"entity_id": "climate.ac", "type": "ac"})
+    assert "seer2" not in bare
+    with pytest.raises(vol.Invalid):
+        _validate({"entity_id": "climate.ac", "type": "ac", "seer2": 100})
+    with pytest.raises(vol.Invalid):
+        _validate({"entity_id": "climate.ac", "type": "ac", "inverter_type": "warp_drive"})
+
+
+@pytest.mark.asyncio
 async def test_coil_dry_rejects_on_for_trv():
     """A TRV has no evaporator coil."""
     import voluptuous as vol

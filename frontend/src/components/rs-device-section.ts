@@ -2,7 +2,7 @@ import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { HomeAssistant, HassArea, DeviceConfig, DeviceType } from "../types";
 import { getEntitiesForArea } from "../utils/room-state";
-import { localize } from "../utils/localize";
+import { localize, type TranslationKey } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
 import { tempUnit, toDisplayDelta } from "../utils/temperature";
 import { fanModeLabel, resolveHeatingSystemType } from "../utils/device-utils";
@@ -607,6 +607,7 @@ export class RsDeviceSection extends LitElement {
       ${this._renderIdleGroup(device)}
       ${isTrv && (showValve || this.valveProtectionEnabled) ? this._renderValveGroup(device) : nothing}
       ${device.type === "ac" ? this._renderCoilDryGroup(device) : nothing}
+      ${device.type === "ac" ? this._renderSpecsGroup(device) : nothing}
       <div class="group">${this._renderRemove(device)}</div>
     `;
   }
@@ -980,6 +981,93 @@ export class RsDeviceSection extends LitElement {
           : nothing
       }
     </div>`;
+  }
+
+  /** Nameplate specs (SEER/BTU/inverter/low-temp) feeding COP/capacity modeling. */
+  private _renderSpecsGroup(device: DeviceConfig) {
+    const l = this.hass.language;
+    const id = device.entity_id;
+    const num = (
+      key: "seer2" | "seer" | "btu_heating" | "btu_cooling" | "btu_head" | "low_temp_btu",
+      labelKey: TranslationKey,
+      suffix: string,
+      step: number,
+      min: number,
+      max: number,
+    ) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        .label=${localize(labelKey, l)}
+        suffix=${suffix}
+        .step=${step}
+        .min=${min}
+        .max=${max}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      ></rs-number-field>`;
+    const temp = (key: "low_temp_point_c" | "min_operating_temp_c", labelKey: TranslationKey) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        kind="temperature"
+        .label=${localize(labelKey, l)}
+        .min=${-40}
+        .max=${40}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      ></rs-number-field>`;
+    return html`<div class="group">
+      <h4 class="group-title">${localize("devices.group_specs", l)}</h4>
+      <p class="note">${localize("devices.specs_hint", l)}</p>
+      ${num("seer2", "devices.seer2", "", 0.1, 1, 40)}
+      ${num("seer", "devices.seer", "", 0.1, 1, 40)}
+      ${num("btu_heating", "devices.btu_heating", "BTU/h", 500, 1000, 200000)}
+      ${num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000)}
+      ${num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000)}
+      ${num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000)}
+      ${temp("low_temp_point_c", "devices.low_temp_point")}
+      ${temp("min_operating_temp_c", "devices.min_operating_temp")}
+      <rs-field .label=${localize("devices.inverter_type", l)}>
+        ${this._choice(
+          localize("devices.inverter_type", l),
+          [
+            { value: "", label: localize("devices.inverter_type_unknown", l) },
+            { value: "inverter", label: localize("devices.inverter_type_inverter", l) },
+            { value: "fixed_speed", label: localize("devices.inverter_type_fixed_speed", l) },
+            { value: "dual_stage", label: localize("devices.inverter_type_dual_stage", l) },
+          ],
+          device.inverter_type ?? "",
+          (v) => this._onInverterTypeChange(id, v),
+        )}
+      </rs-field>
+    </div>`;
+  }
+
+  private _onDeviceSpecChange(entityId: string, key: string, value: number | null) {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        const updated = { ...d } as Record<string, unknown>;
+        if (value === null || value === undefined || Number.isNaN(value)) delete updated[key];
+        else updated[key] = value;
+        return updated as unknown as DeviceConfig;
+      }),
+    );
+  }
+
+  private _onInverterTypeChange(entityId: string, value: string) {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        const updated = { ...d };
+        if (value === "") delete updated.inverter_type;
+        else updated.inverter_type = value as NonNullable<DeviceConfig["inverter_type"]>;
+        return updated;
+      }),
+    );
   }
 
   /** A fan speed as Home Assistant names it for this device ("low" → "Niedrig"). */

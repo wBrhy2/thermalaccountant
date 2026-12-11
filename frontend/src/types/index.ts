@@ -241,6 +241,16 @@ export interface DeviceConfig {
   valve_opening_entity?: string; // number entity for direct valve opening degree (0-100%)
   valve_closing_entity?: string; // number entity for direct valve closing degree (0-100%)
   valve_closing_mode?: "closing_degree" | "idle_opening"; // idle_opening: the second entity is the opening while idle (SONOFF TRV-ZBT)
+  // Nameplate specs for COP/capacity modeling (optional; absent = proxy model)
+  seer?: number;
+  seer2?: number;
+  btu_heating?: number; // compressor rated heating capacity, BTU/h at 47 °F
+  btu_cooling?: number; // compressor rated cooling capacity, BTU/h
+  btu_head?: number; // indoor head-unit capacity, BTU/h, when it differs
+  low_temp_btu?: number; // heating capacity at low_temp_point_c, BTU/h
+  low_temp_point_c?: number; // rating-point outdoor temp stored in °C
+  min_operating_temp_c?: number; // unit cut-out below this (°C stored)
+  inverter_type?: "" | "inverter" | "fixed_speed" | "dual_stage";
 }
 
 export type ConflictResolution =
@@ -687,6 +697,8 @@ export interface GlobalSettings {
   tou_rate_windows?: TouRateWindow[];
   tou_flag_entities?: Partial<Record<TouTier, string>>;
   tou_price_weighting?: boolean;
+  tou_arrive_solver?: boolean;
+  tou_cop_weighting?: boolean;
   tou_peak_threshold?: number | null;
   tou_mid_threshold?: number | null;
   tou_ultra_threshold?: number | null;

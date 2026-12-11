@@ -52,9 +52,11 @@ from ..const import (
     DEFAULT_COMFORT_HEAT,
     DEFAULT_ECO_COOL,
     DEFAULT_ECO_HEAT,
+    DEFAULT_TOU_ARRIVE_SOLVER,
     DEFAULT_TOU_COAST_MAX_MINUTES,
     DEFAULT_TOU_COOL_MAX,
     DEFAULT_TOU_COOL_MIN,
+    DEFAULT_TOU_COP_WEIGHTING,
     DEFAULT_TOU_HEAT_MAX,
     DEFAULT_TOU_HEAT_MIN,
     DEFAULT_TOU_STORE_GAP,
@@ -100,6 +102,7 @@ from ..utils.price_utils import (
     parse_price_forecast,
     price_thresholds,
 )
+from .tou_segment_solver import SolverDynamics, SolverSegment, SpanPlan, solve_span
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -157,6 +160,132 @@ def normalize_period_state(state: str) -> str:
     if "peak" in s or "high" in s or s in ("on", "expensive"):
         return TOU_TIER_PEAK
     return TOU_TIER_UNKNOWN
+
+
+#: Optional per-device nameplate specs on room device entries (panel tiles).
+#: All absent = Carnot-proxy COP with no part-load shape (today's behavior).
+DEVICE_SPEC_KEYS = (
+    "seer",
+    "seer2",
+    "btu_heating",
+    "btu_cooling",
+    "btu_head",
+    "low_temp_btu",
+    "low_temp_point_c",
+    "min_operating_temp_c",
+    "inverter_type",
+)
+
+
+def _device_specs(room: dict[str, Any]) -> dict[str, Any]:
+    """First device carrying any spec keys wins (the room's compressor)."""
+    for dev in room.get("devices") or []:
+        if not isinstance(dev, dict):
+            continue
+        specs = {k: dev[k] for k in DEVICE_SPEC_KEYS if dev.get(k) not in (None, "")}
+        if specs:
+            return specs
+    return {}
+
+
+def _spec_float(specs: dict[str, Any], key: str) -> float | None:
+    value = specs.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _cop_eta(specs: dict[str, Any]) -> float:
+    """Second-law efficiency anchored on SEER2 when the nameplate gives one."""
+    seer2 = _spec_float(specs, "seer2") or _spec_float(specs, "seer")
+    if seer2:
+        # SEER (BTU/Wh) to COP is /3.412; the cooling rating point's Carnot
+        # COP (24 C cold side, 35 C hot side) is ~27, a stable anchor.
+        eta = (seer2 / 3.412) / 27.0
+    else:
+        eta = 0.45
+    if str(specs.get("inverter_type") or "") == "fixed_speed":
+        eta *= 0.92
+    return min(max(eta, 0.15), 0.7)
+
+
+def _capacity_ratio(t_out_c: float, specs: dict[str, Any]) -> float:
+    """Heating capacity vs the 47 F (8.3 C) rating, from the low-temp point."""
+    low_btu = _spec_float(specs, "low_temp_btu")
+    rated = _spec_float(specs, "btu_heating") or _spec_float(specs, "btu_head")
+    low_pt = _spec_float(specs, "low_temp_point_c")
+    if not low_btu or not rated or low_pt is None:
+        return 1.0
+    ratio_low = min(max(low_btu / rated, 0.1), 1.0)
+    if t_out_c >= 8.3:
+        return 1.0
+    if t_out_c <= low_pt:
+        return ratio_low
+    frac = (t_out_c - low_pt) / max(8.3 - low_pt, 1e-9)
+    return ratio_low + (1.0 - ratio_low) * frac
+
+
+def _cop_at(t_out_c: float, specs: dict[str, Any], t_hot_c: float, mode: str = "heat") -> float:
+    """Carnot-scaled COP at outdoor temp (heating: hot side t_hot_c)."""
+    eta = _cop_eta(specs)
+    if mode == "cool":
+        t_cold_k = t_hot_c + 273.15
+        lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+        cop = eta * t_cold_k / lift
+    else:
+        t_hot_k = t_hot_c + 273.15
+        lift = max(t_hot_k - (t_out_c + 273.15), 1.0)
+        cop = eta * (t_hot_k / lift) * (0.7 + 0.3 * _capacity_ratio(t_out_c, specs))
+    return min(max(cop, 0.8), 10.0)
+
+
+def _partload_penalty(specs: dict[str, Any]) -> Callable[[float], float] | None:
+    """Efficiency penalty vs power fraction, by compressor type (or None)."""
+    kind = str(specs.get("inverter_type") or "")
+    if kind == "inverter":
+        return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2
+    if kind == "dual_stage":
+        return lambda f: 1.0 + 0.2 * (f - 0.5) ** 2
+    if kind == "fixed_speed":
+        return lambda f: 1.0 + 0.6 * (1.0 - f)
+    return None
+
+
+def _forecast_points(forecast: list[dict] | None) -> list[tuple[float | None, float]]:
+    """(epoch-or-None, temperature) hourly points from a forecast list."""
+    points: list[tuple[float | None, float]] = []
+    for entry in forecast or []:
+        if not isinstance(entry, dict):
+            continue
+        temp = entry.get("temperature")
+        if isinstance(temp, bool) or not isinstance(temp, (int, float)):
+            continue
+        raw = entry.get("datetime")
+        ts: float | None = None
+        if isinstance(raw, datetime):
+            ts = raw.timestamp()
+        elif isinstance(raw, str):
+            parsed = dt_util.parse_datetime(raw)
+            if parsed is not None:
+                ts = parsed.timestamp()
+        points.append((ts, float(temp)))
+    return points
+
+
+def _forecast_temp_at(
+    points: list[tuple[float | None, float]], ts: float, start_ts: float | None = None
+) -> float | None:
+    """Forecast temperature covering ts (index-based when entries lack times)."""
+    if not points:
+        return None
+    if points[0][0] is not None:
+        chosen = points[0][1]
+        for pts_ts, temp in points:
+            if pts_ts is not None and pts_ts <= ts:
+                chosen = temp
+        return chosen
+    idx = int(max(ts - (start_ts if start_ts is not None else ts), 0.0) // 3600.0)
+    return points[min(idx, len(points) - 1)][1]
 
 
 def _hhmm_to_minutes(raw: Any) -> int | None:
@@ -1892,7 +2021,9 @@ class TouManager:
         room_vacant: bool = False,
         presence_away: bool = False,
         mold_active: bool = False,
-        decay: DecayFn | None = None,
+        decay: SolverDynamics | DecayFn | None = None,
+        plain_series: Callable[[float], TargetTemps] | None = None,
+        outdoor_forecast: list[dict] | None = None,
     ) -> TouAdjuster | None:
         """Build the per-room adjuster, or None when the room does not
         participate.
@@ -1904,10 +2035,15 @@ class TouManager:
         resolver, so the whole RHC horizon — and the bang-bang "now" target
         — become tariff-aware.
 
-        ``decay`` is the room's learned (alpha, outdoor_temp) pair when the
-        thermal model is confident enough to derive coast curves; None keeps
-        the store layer's pre-charge and "arrive" records at their flat
-        target (classic coast behavior).
+        ``decay`` is the room's learned dynamics when the thermal model is
+        confident enough to derive coast curves: a ``SolverDynamics``
+        (alpha, outdoor, betas) enables the unified segment solver for
+        arrive/store shaping, a legacy (alpha, outdoor) tuple keeps the
+        classic back-cast/store shaping; None keeps flat targets.
+        ``plain_series`` samples the schedule targets without TOU shaping
+        (the solver's entry anchors and store landmarks read it); without
+        it the solver falls back to worst-case band entries and skips
+        store landmarks.
         """
         timeline = self._timeline
         if timeline is None:
@@ -1988,6 +2124,133 @@ class TouManager:
         def _cool_ceiling(plain: float) -> float:
             return max(plain, min(plain + swing, cool_max, eco_cool))
 
+        # Unified segment solver: full dynamics (with beta) + setting on.
+        # Plans are precomputed once here; adjust() only looks floors up.
+        dyn = decay if isinstance(decay, SolverDynamics) else None
+        legacy_decay: DecayFn | None = decay if isinstance(decay, tuple) else None
+        solver_on = bool(settings.get("tou_arrive_solver", DEFAULT_TOU_ARRIVE_SOLVER))
+        heat_solver = solver_on and dyn is not None and dyn.beta_heat > 0
+        cool_solver = solver_on and dyn is not None and dyn.beta_cool > 0
+        timeline_start = timeline.segments[0].start if timeline.segments else time.time()
+        coast_cap_s = coast_cap_minutes * 60.0
+
+        cop_on = bool(settings.get("tou_cop_weighting", DEFAULT_TOU_COP_WEIGHTING))
+        cop_specs = _device_specs(room) if cop_on else {}
+        cop_points = _forecast_points(outdoor_forecast) if cop_on else []
+        partload = _partload_penalty(cop_specs) if cop_on else None
+
+        def _solver_segments(span_start: float, span_end: float, side_name: str) -> list[SolverSegment]:
+            segs: list[SolverSegment] = []
+            for seg in timeline.segments:
+                lo, hi = max(seg.start, span_start), min(seg.end, span_end)
+                if hi <= lo:
+                    continue
+                mid = (lo + hi) / 2.0
+                price = tou_price_multiplier(seg.tier, settings, timeline.rate_at(mid))
+                if cop_on and dyn is not None:
+                    t_out_b = _forecast_temp_at(cop_points, mid, span_start)
+                    if t_out_b is None:
+                        t_out_b = dyn.t_out
+                    t_hot_side = comfort_heat if side_name == "heat" else comfort_cool
+                    price = price / _cop_at(t_out_b, cop_specs, t_hot_side, side_name)
+                segs.append(SolverSegment(start=lo, end=hi, price=price))
+            return segs
+
+        def _arrive_landmark_temp(value: Any, is_heat_side: bool) -> float | None:
+            if not isinstance(value, dict):
+                return None
+            named = str(value.get("to") or "")
+            if named == "comfort":
+                return comfort_heat if is_heat_side else comfort_cool
+            if named == "eco":
+                return eco_heat if is_heat_side else eco_cool
+            try:
+                return float(value.get("temp"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+
+        def _entry_temp(span_start: float, is_heat_side: bool) -> float:
+            if plain_series is not None:
+                plain = plain_series(span_start)
+                picked = plain.heat if is_heat_side else plain.cool
+                if picked is not None:
+                    return picked
+            return heat_min if is_heat_side else cool_max  # worst-case entry
+
+        heat_plans: list[tuple[int, SpanPlan]] = []
+        cool_plans: list[tuple[int, SpanPlan]] = []
+        if dyn is not None and (heat_solver or cool_solver):
+            for side_name, active, band_lo, band_hi in (
+                ("heat", heat_solver, heat_min, heat_max),
+                ("cool", cool_solver, cool_min, cool_max),
+            ):
+                if not active:
+                    continue
+                is_heat_side = side_name == "heat"
+                plans = heat_plans if is_heat_side else cool_plans
+                for prio, w in enumerate(tariff_windows[side_name]):
+                    value = w["rec"].get("value")
+                    if not (isinstance(value, dict) and str(value.get("mode")) == "arrive"):
+                        continue
+                    temp = _arrive_landmark_temp(value, is_heat_side)
+                    if temp is None:
+                        continue
+                    temp = min(max(temp, band_lo), band_hi)
+                    span_start = float(w["start"])
+                    if str(w["rec"].get("until") or "") == "window":
+                        # Period-end arrival: search backward into the cheaper
+                        # stretch before the period, bounded by the coast cap.
+                        span_start = max(timeline_start, span_start - coast_cap_s)
+                    plans.append(
+                        (
+                            prio,
+                            solve_span(
+                                segments=_solver_segments(span_start, float(w["end"]), side_name),
+                                dynamics=dyn,
+                                side=side_name,
+                                entry_temp=_entry_temp(span_start, is_heat_side),
+                                landmark_ts=float(w["end"]),
+                                landmark_temp=temp,
+                                band_lo=band_lo,
+                                band_hi=band_hi,
+                                partload_penalty=partload,
+                            ),
+                        )
+                    )
+                if store_enabled and plain_series is not None:
+                    for run_start, run_end in store_runs:
+                        plain_end = plain_series(run_end)
+                        plain_end_side = plain_end.heat if is_heat_side else plain_end.cool
+                        if plain_end_side is None:
+                            continue
+                        landmark = _heat_floor(plain_end_side) if is_heat_side else _cool_ceiling(plain_end_side)
+                        span_start = max(timeline_start, run_start - coast_cap_s)
+                        plans.append(
+                            (
+                                -1,
+                                solve_span(
+                                    segments=_solver_segments(span_start, run_end, side_name),
+                                    dynamics=dyn,
+                                    side=side_name,
+                                    entry_temp=_entry_temp(span_start, is_heat_side),
+                                    landmark_ts=run_end,
+                                    landmark_temp=landmark,
+                                    band_lo=band_lo,
+                                    band_hi=band_hi,
+                                    partload_penalty=partload,
+                                ),
+                            )
+                        )
+
+        def _plan_floor(plans: list[tuple[int, SpanPlan]], ts: float) -> float | None:
+            """Highest-priority plan floor covering ts (store plans rank -1)."""
+            found: float | None = None
+            for _, plan in sorted(plans, key=lambda p: p[0]):
+                fl = plan.floor_at(ts)
+                if fl is not None:
+                    found = fl
+            return found
+
         def adjust(ts: float, targets: TargetTemps) -> TargetTemps:
             heat, cool = targets.heat, targets.cool
             if heat is None and cool is None:
@@ -2002,18 +2265,18 @@ class TouManager:
             if store_runs:
                 run_now = next((r for r in store_runs if r[0] <= ts < r[1]), None)
                 run_next = None if run_now is not None else next((r for r in store_runs if r[0] > ts), None)
-                if heat is not None:
+                if heat is not None and not heat_solver:
                     if run_now is not None:
                         if not mold_active:
                             shaped_heat = _heat_floor(heat)
-                    elif run_next is not None and decay is not None and not vacation_now:
+                    elif run_next is not None and legacy_decay is not None and not vacation_now:
                         # Pre-charge only when the run is close enough to matter.
                         # Natural coast from the plain target may already cover the
                         # run; if not, limit charging to the max-coast lead window
                         # (bounded by tou_coast_max_minutes) so we never cap-and-hold
                         # all day for an infeasible long run.
                         floor_end = _heat_floor(heat)
-                        alpha, t_out = decay
+                        alpha, t_out = legacy_decay
                         if alpha > 0 and t_out < floor_end < heat:
                             run_dur_h = max((run_next[1] - run_next[0]) / 3600.0, 0.0)
                             plain_coast_h = math.log((heat - t_out) / (floor_end - t_out)) / alpha
@@ -2070,12 +2333,12 @@ class TouManager:
                                                     charge_start,
                                                     ts,
                                                 )
-                if cool is not None:
+                if cool is not None and not cool_solver:
                     if run_now is not None:
                         shaped_cool = _cool_ceiling(cool)
-                    elif run_next is not None and decay is not None and not vacation_now:
+                    elif run_next is not None and legacy_decay is not None and not vacation_now:
                         ceil_end = _cool_ceiling(cool)
-                        alpha, t_out = decay
+                        alpha, t_out = legacy_decay
                         if alpha > 0 and t_out > ceil_end > cool:
                             run_dur_h = max((run_next[1] - run_next[0]) / 3600.0, 0.0)
                             plain_coast_h = math.log((cool - t_out) / (ceil_end - t_out)) / alpha
@@ -2132,34 +2395,84 @@ class TouManager:
                                                     charge_start,
                                                     ts,
                                                 )
-            heat = _apply_tariff_windows(
-                tariff_windows["heat"],
-                ts,
-                targets.heat,
-                shaped_heat,  # type: ignore[arg-type]
-                heat_min,
-                heat_max,
-                mold_active,
-                vacation_now,
-                True,
-                decay,
-                comfort_heat,
-                eco_heat,
-            )
-            cool = _apply_tariff_windows(
-                tariff_windows["cool"],
-                ts,
-                targets.cool,
-                shaped_cool,  # type: ignore[arg-type]
-                cool_min,
-                cool_max,
-                mold_active,
-                vacation_now,
-                False,
-                decay,
-                comfort_cool,
-                eco_cool,
-            )
+            if heat_solver or cool_solver:
+                # Solver envelope: store relaxation inside a run, then the
+                # precomputed floor/ceiling (max/min merge over plain).
+                in_run = next((r for r in store_runs if r[0] <= ts < r[1]), None)
+                if heat is not None and heat_solver:
+                    if in_run is not None and not mold_active:
+                        shaped_heat = _heat_floor(heat)
+                    if not vacation_now and shaped_heat is not None:
+                        fl = _plan_floor(heat_plans, ts)
+                        if fl is not None:
+                            shaped_heat = max(shaped_heat, fl)
+                if cool is not None and cool_solver:
+                    if in_run is not None:
+                        shaped_cool = _cool_ceiling(cool)
+                    if shaped_cool is not None:
+                        ce = _plan_floor(cool_plans, ts)
+                        if ce is not None:
+                            shaped_cool = min(shaped_cool, ce)
+
+            def _non_arrive(side_windows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                return [
+                    w
+                    for w in side_windows
+                    if not (
+                        isinstance(w["rec"].get("value"), dict)
+                        and str(w["rec"]["value"].get("mode")) == "arrive"
+                    )
+                ]
+
+            def _arrive_wins(side: str, plans: list[tuple[int, SpanPlan]]) -> bool:
+                """True when the last active window on this side is an arrive
+                record with a covering solver plan: legacy priority semantics
+                say the arrive owns this ts, so the (earlier) set/shift
+                windows must not replace the solver floor."""
+                active = _active_window(tariff_windows[side], ts)
+                if active is None:
+                    return False
+                value = active["rec"].get("value")
+                return (
+                    isinstance(value, dict)
+                    and str(value.get("mode")) == "arrive"
+                    and _plan_floor(plans, ts) is not None
+                )
+
+            if heat_solver and heat is not None and _arrive_wins("heat", heat_plans):
+                heat = shaped_heat
+            else:
+                heat = _apply_tariff_windows(
+                    _non_arrive(tariff_windows["heat"]) if heat_solver else tariff_windows["heat"],
+                    ts,
+                    targets.heat,
+                    shaped_heat,  # type: ignore[arg-type]
+                    heat_min,
+                    heat_max,
+                    mold_active,
+                    vacation_now,
+                    True,
+                    legacy_decay,
+                    comfort_heat,
+                    eco_heat,
+                )
+            if cool_solver and cool is not None and _arrive_wins("cool", cool_plans):
+                cool = shaped_cool
+            else:
+                cool = _apply_tariff_windows(
+                    _non_arrive(tariff_windows["cool"]) if cool_solver else tariff_windows["cool"],
+                    ts,
+                    targets.cool,
+                    shaped_cool,  # type: ignore[arg-type]
+                    cool_min,
+                    cool_max,
+                    mold_active,
+                    vacation_now,
+                    False,
+                    legacy_decay,
+                    comfort_cool,
+                    eco_cool,
+                )
             return TargetTemps(heat=heat, cool=cool)
 
         has_to_mode = any(
@@ -2255,23 +2568,47 @@ class TouManager:
         self,
         room: dict[str, Any],
         settings: dict[str, Any],
+        outdoor_forecast: list[dict] | None = None,
     ) -> Callable[[float, int, float], list[float]] | None:
         """Return a (start_ts, n_blocks, dt_minutes) -> multiplier-list builder.
 
         None when the room does not participate or price weighting is off,
-        leaving the RHC optimizer at its flat ``w_energy`` cost.
+        leaving the RHC optimizer at its flat ``w_energy`` cost. With
+        ``tou_cop_weighting`` on, each block's multiplier is divided by the
+        COP at that block's forecast outdoor temp (heating Carnot shape,
+        nameplate-anchored when device specs exist) and the series is
+        normalized to mean 1.
         """
         timeline = self._timeline
         if timeline is None or not settings.get("tou_price_weighting", True):
             return None
         if not room.get("tou_store_enabled", False):
             return None
+        cop_on = bool(settings.get("tou_cop_weighting", DEFAULT_TOU_COP_WEIGHTING))
+        specs = _device_specs(room) if cop_on else {}
+        points = _forecast_points(outdoor_forecast) if cop_on else []
+        comfort_heat_raw = room.get("comfort_heat")
+        t_hot = (
+            float(comfort_heat_raw)
+            if isinstance(comfort_heat_raw, (int, float)) and not isinstance(comfort_heat_raw, bool)
+            else DEFAULT_COMFORT_HEAT
+        )
 
         def build(start_ts: float, n_blocks: int, dt_minutes: float) -> list[float]:
             step = dt_minutes * 60.0
-            return [
-                tou_price_multiplier(timeline.tier_at(ts), settings, timeline.rate_at(ts))
-                for ts in (start_ts + i * step for i in range(n_blocks))
-            ]
+            values: list[float] = []
+            for i in range(n_blocks):
+                ts = start_ts + i * step
+                value = tou_price_multiplier(timeline.tier_at(ts), settings, timeline.rate_at(ts))
+                if cop_on:
+                    t_out_b = _forecast_temp_at(points, ts, start_ts)
+                    if t_out_b is not None:
+                        value = value / _cop_at(t_out_b, specs, t_hot, "heat")
+                values.append(value)
+            if cop_on and values:
+                mean = sum(values) / len(values)
+                if mean > 0:
+                    values = [v / mean for v in values]
+            return values
 
         return build

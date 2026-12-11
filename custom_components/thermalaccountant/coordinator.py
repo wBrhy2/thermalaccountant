@@ -119,6 +119,7 @@ from .managers.residual_heat_tracker import AcReboundTracker, ResidualHeatLearne
 from .managers.sensor_group_manager import SensorGroupResolver
 from .managers.sensor_offset_tracker import SensorOffsetTracker
 from .managers.tou_manager import TouManager
+from .managers.tou_segment_solver import SolverDynamics
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_manager import WindowManager
@@ -1556,13 +1557,27 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # below and applied to the "now" targets here, so RHC and bang-bang see
         # one chain. Presence is judged exactly like the resolver's own pillar.
         presence_away = not room.get("ignore_presence", False) and self._is_presence_away(room, settings)
+        # Plain (pre-TOU) target series for the segment solver's entry anchors
+        # and store landmarks: same resolver pillars, no TOU, no mold delta
+        # (mold still composes after TOU below, exactly as before).
+        plain_resolver = make_target_resolver(
+            schedule_blocks,
+            room,
+            settings,
+            hass=self.hass,
+            presence_away=presence_away,
+            mold_prevention_delta=0.0,
+            room_vacant=occupancy_vacant,
+        )
         tou_adjust = self._tou_manager.make_adjuster(
             room,
             settings,
             room_vacant=occupancy_vacant,
             presence_away=presence_away,
             mold_active=mold_prevention_active_room and mold_prevention_temp_delta > 0,
-            decay=self._tou_decay_params(area_id),
+            decay=self._tou_dynamics(area_id),
+            plain_series=plain_resolver,
+            outdoor_forecast=outdoor_forecast,
         )
         if tou_adjust is not None:
             targets = tou_adjust(time.time(), targets)
@@ -1806,7 +1821,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             has_external_sensor=has_external_sensor,
             target_resolver=target_resolver,
             schedule_target_resolver=schedule_target_resolver,
-            price_series_builder=self._tou_manager.make_price_series_builder(room, settings),
+            price_series_builder=self._tou_manager.make_price_series_builder(
+                room, settings, outdoor_forecast=outdoor_forecast
+            ),
             q_solar=self._current_q_solar,
             latitude=self.hass.config.latitude,
             longitude=self.hass.config.longitude,
@@ -3405,13 +3422,13 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         return is_presence_away(self.hass, room, settings)  # all tracked persons are away
 
-    def _tou_decay_params(self, area_id: str) -> tuple[float, float] | None:
-        """Return (alpha_per_hour, outdoor_C) for coast curves, or None.
+    def _tou_dynamics(self, area_id: str) -> SolverDynamics | None:
+        """Return learned (alpha, outdoor, betas) for TOU coast curves, or None.
 
         None while the outdoor temperature is unavailable or the room's
-        thermal model is too young to trust a back-cast; the store layer
-        then holds the flat target (classic coast behavior) instead of
-        deriving the temperature the room must have at the coast boundary.
+        thermal model is too young to trust a back-cast; shaping then holds
+        the flat target (classic coast behavior). C=1 normalization on the
+        model, so alpha = U/C and the betas are Q_heat/Q_cool directly.
         """
         t_out = self.outdoor_temp_effective
         if t_out is None:
@@ -3421,7 +3438,17 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         model = self._model_manager.get_model(area_id)
         if model is None or model.C <= 0:
             return None
-        return (model.U / model.C, t_out)
+        return SolverDynamics(
+            alpha=model.U / model.C,
+            t_out=t_out,
+            beta_heat=model.Q_heat / model.C,
+            beta_cool=model.Q_cool / model.C,
+        )
+
+    def _tou_decay_params(self, area_id: str) -> tuple[float, float] | None:
+        """Legacy (alpha, outdoor) pair derived from _tou_dynamics."""
+        dyn = self._tou_dynamics(area_id)
+        return None if dyn is None else (dyn.alpha, dyn.t_out)
 
     def _get_active_schedule_index(self, room: dict) -> int:
         """Return the index of the active schedule in room['schedules'].
