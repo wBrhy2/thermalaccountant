@@ -429,6 +429,43 @@ def test_device_specs_carries_three_slot_keys() -> None:
     assert specs["cool_eta_pct"] == 120.0
 
 
+def test_device_specs_group_specs_override_and_fill() -> None:
+    """Group specs are canonical: they override stale per-device values, fill
+    gaps from them, and never touch the per-head-unit capacity."""
+    room = {
+        "devices": [
+            {
+                "entity_id": "climate.ac_a",
+                "type": "ac",
+                "btu_heating": 18000.0,  # stale per-device value
+                "low_temp_btu": 9000.0,  # gap the group does not carry
+                "btu_head": 12000.0,
+            }
+        ]
+    }
+    settings = {
+        "compressor_groups": [
+            {
+                "id": "outdoor",
+                "members": ["climate.ac_a", "climate.ac_b"],
+                "btu_heating": 36000.0,
+                "seer2": 17.5,
+            }
+        ]
+    }
+    specs = _device_specs(room, settings)
+    assert specs["btu_heating"] == 36000.0  # group wins
+    assert specs["seer2"] == 17.5  # group only
+    assert specs["low_temp_btu"] == 9000.0  # device fills the gap
+    assert specs["btu_head"] == 12000.0  # per-head value untouched
+
+    # Without settings (or without a group) the device specs stand alone.
+    solo = _device_specs(room)
+    assert solo["btu_heating"] == 18000.0 and "seer2" not in solo
+    other = _device_specs(room, {"compressor_groups": [{"members": ["climate.other"]}]})
+    assert other["btu_heating"] == 18000.0
+
+
 def test_partload_penalty_burner_shapes() -> None:
     single = _partload_penalty({"burner_stages": "single_stage"})
     assert single is not None and single(0.1) > single(0.9)
@@ -598,10 +635,6 @@ def test_solver_store_run_lands_relax_floor() -> None:
     assert adjust(now + 3600.0, TargetTemps(heat=21.0, cool=24.0)).heat == 21.0
     # At run start the room carries the precharged coast value for landing
     # the relax floor (18) at run end: 18 * e^(0.05*5) = 23.1.
-    assert adjust(now + 4 * 3600.0 + 600.0, TargetTemps(heat=21.0, cool=24.0)).heat == pytest.approx(
-        23.1, abs=1.2
-    )
+    assert adjust(now + 4 * 3600.0 + 600.0, TargetTemps(heat=21.0, cool=24.0)).heat == pytest.approx(23.1, abs=1.2)
     # Near run end the floor settles onto the relax floor (18).
-    assert adjust(now + 9 * 3600.0 - 600.0, TargetTemps(heat=21.0, cool=24.0)).heat == pytest.approx(
-        18.0, abs=1.0
-    )
+    assert adjust(now + 9 * 3600.0 - 600.0, TargetTemps(heat=21.0, cool=24.0)).heat == pytest.approx(18.0, abs=1.0)

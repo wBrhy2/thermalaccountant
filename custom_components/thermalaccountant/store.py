@@ -12,6 +12,7 @@ from .const import (
     CLIMATE_CONTROL_MODES,
     CLIMATE_MODE_OFF,
     CLIMATE_PARK_MODES,
+    COMPRESSOR_GROUP_SPEC_KEYS,
     CONTROL_MODE_RHC,
     DEFAULT_CO2_THRESHOLD,
     DEFAULT_COMFORT_COOL,
@@ -130,8 +131,26 @@ def _migrate_device_backup_ranking(room: dict) -> None:
         room["backup_temperature_sensors"] = [*backups, first_ac]
 
 
+def _drop_zone_boundaries(room: dict) -> bool:
+    """Remove interior boundaries toward virtual zones (dropped feature).
+
+    Sections on the other side of a boundary are real rooms now; the
+    backend assigns and learns the exchange parameters. Returns True when
+    anything was removed.
+    """
+    boundaries = room.get("interior_boundaries")
+    if not isinstance(boundaries, list):
+        return False
+    kept = [b for b in boundaries if not (isinstance(b, dict) and b.get("neighbor_zone_id"))]
+    if len(kept) == len(boundaries):
+        return False
+    room["interior_boundaries"] = kept
+    return True
+
+
 def _migrate_room(room: dict) -> dict:
     """Apply all read-time migrations (safety net)."""
+    _drop_zone_boundaries(room)
     _migrate_room_temps(room)
     _migrate_override_fields(room)
     _migrate_device_backup_ranking(room)
@@ -194,7 +213,10 @@ class ThermalAccountantStore:
         override_migrated = 0
         ancillary_migrated = 0
         rhc_key_migrated = 0
+        zone_boundary_migrated = 0
         for room in self._data.values():
+            if _drop_zone_boundaries(room):
+                zone_boundary_migrated += 1
             if "devices" not in room:
                 ensure_room_has_devices(room)
                 device_migrated += 1
@@ -245,7 +267,22 @@ class ThermalAccountantStore:
             if not self._settings.get("tou_enabled"):
                 self._settings["tou_enabled"] = True
         orphan_settings_removed = [k for k in _ORPHAN_SETTINGS_KEYS if self._settings.pop(k, None) is not None]
-        if device_migrated or hp_migrated or override_migrated or ancillary_migrated or rhc_mode_migrated or rhc_key_migrated or orphan_settings_removed:
+        # Virtual zones are dropped: stored zones clear out with their
+        # boundaries above (the zone machinery itself retires in a follow-up).
+        zones_dropped = len(self._zones)
+        if zones_dropped:
+            self._zones = {}
+        if (
+            device_migrated
+            or hp_migrated
+            or override_migrated
+            or ancillary_migrated
+            or rhc_mode_migrated
+            or rhc_key_migrated
+            or orphan_settings_removed
+            or zone_boundary_migrated
+            or zones_dropped
+        ):
             await self._async_save()
         if device_migrated:
             _LOGGER.info("Migrated %d room(s) to unified device model", device_migrated)
@@ -259,6 +296,12 @@ class ThermalAccountantStore:
             _LOGGER.info("Migrated legacy mpc control-mode setting/keys to rhc")
         if orphan_settings_removed:
             _LOGGER.info("Removed orphan setting(s): %s", ", ".join(orphan_settings_removed))
+        if zone_boundary_migrated or zones_dropped:
+            _LOGGER.info(
+                "Dropped zone interior boundaries in %d room(s) and %d stored virtual zone(s)",
+                zone_boundary_migrated,
+                zones_dropped,
+            )
 
     async def _async_save(self) -> None:
         """Persist current room data to the HA store."""
@@ -314,6 +357,79 @@ class ThermalAccountantStore:
             room["sensor_frozen_check"] = frozen_check
             room["sensor_auto_calibrate"] = auto_calibrate
         await self._async_save()
+
+    async def async_apply_compressor_groups(self, new_groups: list[dict]) -> list[dict]:
+        """Store compressor groups with their shared exterior-unit specs.
+
+        The group's spec keys (COMPRESSOR_GROUP_SPEC_KEYS) describe the one
+        outdoor unit or boiler the members hang on, so they live on the
+        group alone. This rewrites the stored rooms to match, in one
+        persist, and returns the seeded groups to save into settings:
+
+        - a member leaving a group (removed member or deleted group) keeps
+          the group's specs as its own device specs, its stored values
+          filling any key the group never carried;
+        - a new group seeds each spec key from its payload value if set,
+          else from the first member (in member order) whose device sets
+          it - payload always wins over stored per-device values;
+        - every member device then has its shared keys stripped (btu_head
+          and all non-spec fields stay), so head units cannot diverge.
+        """
+
+        def shared_of(obj: dict) -> dict:
+            return {key: obj[key] for key in COMPRESSOR_GROUP_SPEC_KEYS if obj.get(key) not in (None, "")}
+
+        devices_by_id: dict[str, dict] = {}
+        for room in self._data.values():
+            for dev in room.get("devices") or []:
+                if isinstance(dev, dict) and dev.get("entity_id"):
+                    devices_by_id[dev["entity_id"]] = dev
+
+        # Departures first: a head moving groups carries its old outdoor
+        # unit's specs as stored values the new group can then seed from.
+        new_members_by_id = {group.get("id"): set(group.get("members") or []) for group in new_groups}
+        for old in self._settings.get("compressor_groups") or []:
+            staying = new_members_by_id.get(old.get("id"))
+            old_specs = shared_of(old)
+            for eid in old.get("members") or []:
+                if staying is not None and eid in staying:
+                    continue
+                dev = devices_by_id.get(eid)
+                if dev is None:
+                    continue
+                effective = {**shared_of(dev), **old_specs}
+                for key in COMPRESSOR_GROUP_SPEC_KEYS:
+                    dev.pop(key, None)
+                dev.update(effective)
+
+        seeded: list[dict] = []
+        for group in new_groups:
+            seeded_group = dict(group)
+            specs = shared_of(seeded_group)
+            for eid in seeded_group.get("members") or []:
+                dev = devices_by_id.get(eid)
+                if dev is None:
+                    continue
+                for key, value in shared_of(dev).items():
+                    specs.setdefault(key, value)
+            for key in COMPRESSOR_GROUP_SPEC_KEYS:
+                seeded_group.pop(key, None)
+            seeded_group.update(specs)
+            seeded.append(seeded_group)
+
+        # The group is canonical now: member devices keep only their own
+        # (per-head) fields, btu_head included.
+        for group in seeded:
+            for eid in group.get("members") or []:
+                dev = devices_by_id.get(eid)
+                if dev is None:
+                    continue
+                for key in COMPRESSOR_GROUP_SPEC_KEYS:
+                    dev.pop(key, None)
+
+        self._settings["compressor_groups"] = seeded
+        await self._async_save()
+        return seeded
 
     def get_thermal_data(self) -> dict:
         """Return a deep copy of thermal learning data."""
@@ -551,9 +667,7 @@ class ThermalAccountantStore:
         kept = [
             b
             for b in boundaries
-            if isinstance(b, dict)
-            and b.get("neighbor_area_id") != area_id
-            and b.get("neighbor_zone_id") != area_id
+            if isinstance(b, dict) and b.get("neighbor_area_id") != area_id and b.get("neighbor_zone_id") != area_id
         ]
         if len(kept) != len(boundaries):
             room["interior_boundaries"] = kept

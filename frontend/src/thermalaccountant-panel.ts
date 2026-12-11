@@ -1,6 +1,7 @@
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type {
+  CompressorGroup,
   HomeAssistant,
   RoomConfig,
   RoomWithoutArea,
@@ -90,6 +91,8 @@ export class ThermalAccountantPanel extends LitElement {
   @state() private _touEnabled = false;
   @state() private _activityEnabled = false;
   @state() private _touRules: TouRule[] = [];
+  /** Compressor groups (rooms/list payload): device specs shared per outdoor unit. */
+  @state() private _compressorGroups: CompressorGroup[] = [];
   @state() private _touLimits: TouLimits = DEFAULT_TOU_LIMITS;
   @state() private _touExtraTiers: TouExtraTier[] = [];
   @state() private _touTierInfo: TouTierInfo | null = null;
@@ -578,6 +581,7 @@ export class ThermalAccountantPanel extends LitElement {
             .priceConfigured=${this._touEnabled}
             .touEnabled=${this._touEnabled}
             .touRules=${this._touRules}
+            .compressorGroups=${this._compressorGroups}
             .touLimits=${this._touLimits}
             .extraTiers=${this._touExtraTiers}
             .presencePersons=${this._presencePersons}
@@ -740,6 +744,7 @@ export class ThermalAccountantPanel extends LitElement {
         activity_log_enabled?: boolean;
         tou_tier_info?: TouTierInfo | null;
         tou_rules?: TouRule[];
+        compressor_groups?: CompressorGroup[];
         tou_extra_tiers?: TouExtraTier[];
         tou_limits?: TouLimits;
         anyone_home: boolean;
@@ -781,6 +786,7 @@ export class ThermalAccountantPanel extends LitElement {
       this._touEnabled = result.tou_enabled ?? false;
       this._activityEnabled = result.activity_log_enabled ?? false;
       this._touRules = result.tou_rules ?? [];
+      this._compressorGroups = result.compressor_groups ?? [];
       this._touLimits = result.tou_limits ?? DEFAULT_TOU_LIMITS;
       this._touExtraTiers = result.tou_extra_tiers ?? [];
       this._touTierInfo = result.tou_tier_info ?? null;

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 
 from ..const import (
+    COMPRESSOR_GROUP_SPEC_KEYS,
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
@@ -21,7 +22,14 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class CompressorGroupConfig:
-    """Persisted configuration for a compressor group."""
+    """Persisted configuration for a compressor group.
+
+    The optional spec fields are the shared exterior-unit nameplate
+    (COMPRESSOR_GROUP_SPEC_KEYS): capacity/efficiency/fuel facts about the
+    outdoor compressor or boiler that every member head unit shares. They
+    are carried here so the group is the single source of truth; the
+    short-cycle protection logic below does not read them.
+    """
 
     id: str
     name: str
@@ -32,6 +40,25 @@ class CompressorGroupConfig:
     conflict_resolution: str = "heating_priority"
     action_script: str = ""
     enforce_uniform_mode: bool = False
+    seer: float | None = None
+    seer2: float | None = None
+    btu_heating: float | None = None
+    btu_cooling: float | None = None
+    low_temp_btu: float | None = None
+    low_temp_point_c: float | None = None
+    min_operating_temp_c: float | None = None
+    inverter_type: str = ""
+    fuel_type: str = ""
+    electric_type: str = ""
+    afue_pct: float | None = None
+    burner_stages: str = ""
+    heat_fuel: str = ""
+    heat_fuel_aux: str = ""
+    cool_fuel: str = ""
+    cool_eta_pct: float | None = None
+    heat_active: bool | None = None
+    heat_aux_active: bool | None = None
+    cool_active: bool | None = None
 
 
 @dataclass
@@ -61,6 +88,9 @@ class CompressorGroupManager:
         new_entity_map: dict[str, str] = {}
         for g in groups:
             gid = g["id"]
+            # Shared exterior-unit specs ride along on the group config; keys
+            # the payload does not carry keep their dataclass defaults.
+            specs = {key: g[key] for key in COMPRESSOR_GROUP_SPEC_KEYS if g.get(key) not in (None, "")}
             new_groups[gid] = CompressorGroupConfig(
                 id=gid,
                 name=g.get("name", ""),
@@ -71,6 +101,7 @@ class CompressorGroupManager:
                 conflict_resolution=g.get("conflict_resolution", DEFAULT_CONFLICT_RESOLUTION),
                 action_script=g.get("action_script", ""),
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),
+                **specs,
             )
             for eid in g.get("members", []):
                 new_entity_map[eid] = gid

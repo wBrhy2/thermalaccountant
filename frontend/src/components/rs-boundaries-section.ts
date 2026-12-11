@@ -2,28 +2,32 @@
  * Interior boundaries section on the room detail page (zone graph, M2).
  *
  * Declares openings (doorless connections) and doors (with an open/closed
- * sensor) toward other rooms or virtual zones. Each connection is declared
- * from one side only: the backend mirrors the edge onto the neighbor's page,
- * where it shows here as a read-only row ("declared in ... - edit there").
- * Hallways are created inline: a zone is not a room and lives in its own
- * storage block, reached with the zones/save command.
+ * sensor) toward other room sections of the house - the same sections the
+ * Rooms tab lists. A section that does not exist yet is created here as a
+ * real Home Assistant area plus a ThermalAccountant room, exactly like
+ * setting it up from the Rooms tab. Each connection is declared from one
+ * side only: the backend mirrors the edge onto the neighbor's page, where
+ * it shows here as a read-only row ("declared in ... - edit there").
+ *
+ * The exchange parameters (conductance, exchange law, closed-door leakage)
+ * are backend-owned: the panel owns only the physical declaration, and the
+ * backend assigns defaults and learns the effective values.
  */
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, InteriorBoundary, InteriorBoundaryKind, ZoneInfo } from "../types";
+import type { HomeAssistant, InteriorBoundary, InteriorBoundaryKind } from "../types";
 import { localize } from "../utils/localize";
 import { tokens } from "../styles/tokens";
 import { formStyles } from "../styles/form-styles";
 import "./shared/rs-field";
 import "./shared/rs-list-row";
 import "./shared/rs-icon-button";
-import "./shared/rs-number-field";
 import "./shared/rs-segmented";
 
 interface NeighborOption {
   id: string;
   name: string;
-  isZone: boolean;
+  configured: boolean;
 }
 
 /** One mirrored edge as reported in the rooms/list zone_graph payload. */
@@ -32,7 +36,6 @@ interface MirroredEdge {
   declaredBy: string;
   kind: InteriorBoundaryKind;
   state: string;
-  gWk: number | null;
 }
 
 interface ZoneGraphEdge {
@@ -40,11 +43,8 @@ interface ZoneGraphEdge {
   declared_by?: string;
   kind?: string;
   state?: string;
-  g_wk?: number | null;
   mirrored?: boolean;
 }
-
-const G_WK_MAX = 2000;
 
 function newBoundaryId(): string {
   return `b${Math.random().toString(36).slice(2, 10)}`;
@@ -56,15 +56,14 @@ export class RsBoundariesSection extends LitElement {
   @property({ type: String }) public areaId = "";
   @property({ type: Boolean }) public editing = false;
   @property({ type: Array }) public boundaries: InteriorBoundary[] = [];
-  @property({ type: Number }) public cRefWhPerK = 0; // 0 = the default 200 Wh/K
-  @property({ attribute: false }) public zoneTemps: Record<string, number | null> = {};
 
   @state() private _neighbors: NeighborOption[] = [];
+  @state() private _configuredIds: Set<string> = new Set();
   @state() private _mirrored: MirroredEdge[] = [];
   @state() private _adding = false;
   @state() private _draft: InteriorBoundary = { id: "", kind: "opening" };
-  @state() private _newZoneName = "";
-  @state() private _creatingZone = false;
+  @state() private _newSectionName = "";
+  @state() private _creatingSection = false;
   @state() private _error = "";
 
   private _fireEdit(e: Event) {
@@ -148,10 +147,6 @@ export class RsBoundariesSection extends LitElement {
         gap: var(--rs-space-2);
         align-items: center;
       }
-      .cref-block {
-        margin-top: var(--rs-space-5);
-        min-width: 0;
-      }
     `,
   ];
 
@@ -170,25 +165,51 @@ export class RsBoundariesSection extends LitElement {
     if (!this.hass) return;
     try {
       const resp = await this.hass.callWS<{
-        rooms: { area_id: string; display_name?: string }[];
-        zones?: Record<string, ZoneInfo>;
+        rooms:
+          | Record<string, { display_name?: string }>
+          | { area_id: string; display_name?: string; config?: { display_name?: string } }[];
         zone_graph?: { rooms?: Record<string, ZoneGraphEdge[]> };
       }>({
         type: "thermalaccountant/rooms/list",
       });
+      // rooms/list sends rooms keyed by area_id; handle a plain list too.
+      const roomEntries: [string, { area_id?: string; display_name?: string }][] = Array.isArray(
+        resp.rooms,
+      )
+        ? resp.rooms.map((r) => [r.area_id ?? "", r])
+        : Object.entries(resp.rooms ?? {});
+      const configured = new Set<string>();
+      const displayNames = new Map<string, string>();
+      for (const [key, room] of roomEntries) {
+        const id = key || room.area_id || "";
+        if (!id) continue;
+        configured.add(id);
+        if (room.display_name) displayNames.set(id, room.display_name);
+      }
+      // Sections are the Home Assistant areas - the same list the Rooms tab
+      // shows. Configured rooms lead, then alphabetical.
       const options: NeighborOption[] = [];
-      for (const room of resp.rooms ?? []) {
-        if (room.area_id !== this.areaId)
+      const areas = this.hass.areas ?? {};
+      for (const area of Object.values(areas)) {
+        if (area.area_id !== this.areaId) {
           options.push({
-            id: room.area_id,
-            name: room.display_name || room.area_id,
-            isZone: false,
+            id: area.area_id,
+            name: displayNames.get(area.area_id) || area.name || area.area_id,
+            configured: configured.has(area.area_id),
           });
+        }
       }
-      for (const [zoneId, zone] of Object.entries(resp.zones ?? {})) {
-        options.push({ id: zoneId, name: zone?.name || zoneId, isZone: true });
+      if (!Object.keys(areas).length) {
+        for (const id of configured) {
+          if (id !== this.areaId)
+            options.push({ id, name: displayNames.get(id) || id, configured: true });
+        }
       }
+      options.sort((a, b) =>
+        a.configured !== b.configured ? (a.configured ? -1 : 1) : a.name.localeCompare(b.name),
+      );
       this._neighbors = options;
+      this._configuredIds = configured;
       const edges = resp.zone_graph?.rooms?.[this.areaId] ?? [];
       this._mirrored = edges
         .filter((e) => e.mirrored && e.other)
@@ -197,11 +218,82 @@ export class RsBoundariesSection extends LitElement {
           declaredBy: e.declared_by || (e.other as string),
           kind: (e.kind === "door" ? "door" : "opening") as InteriorBoundaryKind,
           state: e.state ?? "",
-          gWk: typeof e.g_wk === "number" ? e.g_wk : null,
         }));
     } catch {
       this._neighbors = [];
       this._mirrored = [];
+    }
+  }
+
+  /** A section needs a ThermalAccountant room before a boundary may name it. */
+  private async _ensureConfigured(areaId: string): Promise<boolean> {
+    if (!areaId || this._configuredIds.has(areaId)) return true;
+    try {
+      await this.hass.callWS({ type: "thermalaccountant/rooms/save", area_id: areaId });
+    } catch (err) {
+      this._error = (err as Error)?.message ?? String(err);
+      this.requestUpdate();
+      return false;
+    }
+    this._configuredIds = new Set([...this._configuredIds, areaId]);
+    this._neighbors = [...this._neighbors].sort((a, b) =>
+      a.id === areaId ? -1 : b.id === areaId ? 1 : 0,
+    );
+    this._neighbors = this._neighbors.map((n) =>
+      n.id === areaId ? { ...n, configured: true } : n,
+    );
+    return true;
+  }
+
+  private async _pickNeighbor(
+    value: string,
+    onPatch: (patch: Partial<InteriorBoundary>) => void,
+    isDraft: boolean,
+  ): Promise<void> {
+    if (isDraft && value === "new") {
+      this._creatingSection = true;
+      this.requestUpdate();
+      return;
+    }
+    this._error = "";
+    const id = value;
+    if (id && !(await this._ensureConfigured(id))) {
+      this.requestUpdate();
+      return;
+    }
+    onPatch(id ? { neighbor_area_id: id } : { neighbor_area_id: undefined });
+  }
+
+  /** Create a brand-new section: HA area plus ThermalAccountant room. */
+  private async _createSection(): Promise<void> {
+    const name = this._newSectionName.trim();
+    if (!name) return;
+    try {
+      const existing = Object.values(this.hass.areas ?? {}).find(
+        (a) => a.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      );
+      let areaId = existing?.area_id ?? "";
+      if (!areaId) {
+        const created = await this.hass.callWS<{ area_id: string; name?: string }>({
+          type: "config/area_registry/create",
+          name,
+        });
+        areaId = created.area_id;
+        if (areaId && !this._neighbors.some((n) => n.id === areaId)) {
+          this._neighbors = [
+            ...this._neighbors,
+            { id: areaId, name: created.name || name, configured: false },
+          ];
+        }
+      }
+      if (!areaId || !(await this._ensureConfigured(areaId))) return;
+      this._creatingSection = false;
+      this._newSectionName = "";
+      this._patchDraft({ neighbor_area_id: areaId });
+      void this._fetchNeighbors();
+    } catch (err) {
+      this._error = (err as Error)?.message ?? String(err);
+      this.requestUpdate();
     }
   }
 
@@ -231,24 +323,13 @@ export class RsBoundariesSection extends LitElement {
   }
 
   private _startAdd(): void {
-    this._draft = {
-      id: newBoundaryId(),
-      kind: "opening",
-      g_nominal_wk: 0,
-      closed_factor: 0.12,
-      flow: "auto",
-      default_state: "closed",
-    };
+    this._draft = { id: newBoundaryId(), kind: "opening", default_state: "closed" };
     this._error = "";
     this._adding = true;
   }
 
-  private _draftNeighborId(): string {
-    return this._draft.neighbor_area_id ?? this._draft.neighbor_zone_id ?? "";
-  }
-
   private async _saveDraft(): Promise<void> {
-    if (!this._draftNeighborId()) {
+    if (!this._draft.neighbor_area_id) {
       this._error = localize("detail.boundaries.err_no_neighbor", this.hass.language);
       return;
     }
@@ -258,51 +339,19 @@ export class RsBoundariesSection extends LitElement {
     this._error = "";
   }
 
-  private async _createZone(): Promise<void> {
-    const name = this._newZoneName.trim();
-    if (!name) return;
-    const zoneId = `hall-${name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "")}`;
-    try {
-      await this.hass.callWS({ type: "thermalaccountant/zones/save", zone_id: zoneId, name });
-      this._creatingZone = false;
-      this._newZoneName = "";
-      await this._fetchNeighbors();
-      this._patchDraft({ neighbor_zone_id: zoneId, neighbor_area_id: undefined });
-    } catch (err) {
-      this._error = (err as Error)?.message ?? String(err);
-    }
-  }
-
   // ---------------------------------------------------------------- labels
 
   private _neighborById(id: string): NeighborOption | undefined {
     return this._neighbors.find((n) => n.id === id);
   }
 
-  private _boundaryTargetId(b: InteriorBoundary): string {
-    return b.neighbor_area_id ?? b.neighbor_zone_id ?? "";
-  }
-
-  private _heading(
-    kind: InteriorBoundaryKind,
-    otherId: string,
-    isZone: boolean,
-    l: string,
-  ): string {
+  private _heading(kind: InteriorBoundaryKind, otherId: string, l: string): string {
     const kindLabel = localize(
       kind === "door" ? "detail.boundaries.kind_door" : "detail.boundaries.kind_opening",
       l,
     );
     const name = this._neighborById(otherId)?.name ?? otherId;
-    const target = isZone ? `${name} (${localize("detail.boundaries.zone_suffix", l)})` : name;
-    return `${kindLabel} ${localize("detail.boundaries.to", l)} ${target}`;
-  }
-
-  private _gValue(g: number | null | undefined, l: string): string {
-    return g != null && g > 0 ? `${g} W/K` : localize("detail.boundaries.g_default", l);
+    return `${kindLabel} ${localize("detail.boundaries.to", l)} ${name}`;
   }
 
   private _doorStateNote(b: InteriorBoundary, l: string): string {
@@ -316,18 +365,6 @@ export class RsBoundariesSection extends LitElement {
     if (sensor === "on") return localize("detail.boundaries.state_open", l);
     if (sensor === "off") return localize("detail.boundaries.state_closed", l);
     return localize("detail.boundaries.state_unknown", l);
-  }
-
-  private _ownSecondary(b: InteriorBoundary, l: string): string {
-    const parts: string[] = [];
-    const state = this._doorStateNote(b, l);
-    if (state) parts.push(state);
-    if (b.neighbor_zone_id) {
-      const t = this.zoneTemps[b.neighbor_zone_id];
-      if (t != null)
-        parts.push(localize("detail.boundaries.zone_temp_value", l, { temp: t.toFixed(1) }));
-    }
-    return parts.join(" · ");
   }
 
   private _mirroredSecondary(m: MirroredEdge, l: string): string {
@@ -352,6 +389,7 @@ export class RsBoundariesSection extends LitElement {
     const l = this.hass.language;
     if (!this.editing) return this._renderView(l);
     return html`
+      ${this._error && !this._adding ? html`<div class="error">${this._error}</div>` : nothing}
       ${this.boundaries.map((b) => this._renderEditorBlock(b, l))}
       ${
         this._mirrored.length
@@ -360,9 +398,7 @@ export class RsBoundariesSection extends LitElement {
               ${this._mirrored.map(
                 (m) =>
                   html`<div class="mirrored-block">
-                    <div class="mirrored-head">
-                      ${this._heading(m.kind, m.other, this._neighborById(m.other)?.isZone ?? false, l)}
-                    </div>
+                    <div class="mirrored-head">${this._heading(m.kind, m.other, l)}</div>
                     <div>${this._mirroredSecondary(m, l)}</div>
                   </div>`,
               )}
@@ -378,23 +414,6 @@ export class RsBoundariesSection extends LitElement {
               </ha-button>
             </div>`
       }
-      <div class="cref-block">
-        <rs-number-field
-          label=${localize("detail.boundaries.cref", l)}
-          .min=${20}
-          .max=${20000}
-          .step=${10}
-          .value=${this.cRefWhPerK || 200}
-          @value-changed=${(e: CustomEvent<{ value: number }>) =>
-            this.dispatchEvent(
-              new CustomEvent("c-ref-changed", {
-                detail: { value: e.detail.value },
-                bubbles: true,
-                composed: true,
-              }),
-            )}
-        ></rs-number-field>
-      </div>
     `;
   }
 
@@ -426,9 +445,8 @@ export class RsBoundariesSection extends LitElement {
             chevron
             wrap
             icon=${this._kindIcon(b.kind)}
-            .heading=${this._heading(b.kind, this._boundaryTargetId(b), !!b.neighbor_zone_id, l)}
-            .secondary=${this._ownSecondary(b, l)}
-            .value=${this._gValue(b.g_nominal_wk, l)}
+            .heading=${this._heading(b.kind, b.neighbor_area_id ?? "", l)}
+            .secondary=${this._doorStateNote(b, l)}
             @row-click=${this._fireEdit}
           ></rs-list-row>`,
       )}
@@ -437,9 +455,8 @@ export class RsBoundariesSection extends LitElement {
           html`<rs-list-row
             wrap
             icon=${this._kindIcon(m.kind)}
-            .heading=${this._heading(m.kind, m.other, this._neighborById(m.other)?.isZone ?? false, l)}
+            .heading=${this._heading(m.kind, m.other, l)}
             .secondary=${this._mirroredSecondary(m, l)}
-            .value=${this._gValue(m.gWk, l)}
           ></rs-list-row>`,
       )}
       ${this.boundaries.length ? nothing : this._renderAddRow(l)}
@@ -447,9 +464,8 @@ export class RsBoundariesSection extends LitElement {
   }
 
   private _blockTitle(b: InteriorBoundary, l: string): string {
-    const targetId = this._boundaryTargetId(b);
-    if (!targetId) return localize("detail.boundaries.new_connection", l);
-    return this._heading(b.kind, targetId, !!b.neighbor_zone_id, l);
+    if (!b.neighbor_area_id) return localize("detail.boundaries.new_connection", l);
+    return this._heading(b.kind, b.neighbor_area_id, l);
   }
 
   private _renderEditorBlock(b: InteriorBoundary, l: string) {
@@ -486,50 +502,16 @@ export class RsBoundariesSection extends LitElement {
     </div>`;
   }
 
-  private _neighborKey(b: InteriorBoundary): string {
-    return b.neighbor_zone_id ? `z:${b.neighbor_zone_id}` : `r:${b.neighbor_area_id ?? ""}`;
-  }
-
-  private _splitNeighbor(key: string): Partial<InteriorBoundary> {
-    if (key === "") return { neighbor_area_id: undefined, neighbor_zone_id: undefined };
-    if (key.startsWith("z:"))
-      return { neighbor_zone_id: key.slice(2), neighbor_area_id: undefined };
-    return { neighbor_area_id: key.slice(2), neighbor_zone_id: undefined };
-  }
-
-  private _takenKeys(currentId?: string): Set<string> {
+  private _takenIds(currentId?: string): Set<string> {
     const taken = new Set(
-      this.boundaries.filter((b) => b.id !== currentId).map((b) => this._neighborKey(b)),
+      this.boundaries
+        .filter((b) => b.id !== currentId && b.neighbor_area_id)
+        .map((b) => b.neighbor_area_id as string),
     );
     // Mirrored neighbors are already declared from the other side; offering
     // them here would only earn the backend duplicate rejection.
-    for (const m of this._mirrored) taken.add(`r:${m.other}`);
+    for (const m of this._mirrored) taken.add(m.other);
     return taken;
-  }
-
-  private _neighborOptions(currentKey: string, taken: Set<string>) {
-    const option = (n: NeighborOption) => {
-      const key = `${n.isZone ? "z" : "r"}:${n.id}`;
-      return html`<option value=${key} ?selected=${key === currentKey}>${n.name}</option>`;
-    };
-    const rooms = this._neighbors.filter((n) => !n.isZone && !taken.has(`r:${n.id}`));
-    const zones = this._neighbors.filter((n) => n.isZone && !taken.has(`z:${n.id}`));
-    return html`
-      ${
-        rooms.length
-          ? html`<optgroup label=${localize("detail.boundaries.rooms_group", this.hass.language)}>
-              ${rooms.map(option)}
-            </optgroup>`
-          : nothing
-      }
-      ${
-        zones.length
-          ? html`<optgroup label=${localize("detail.boundaries.zones_group", this.hass.language)}>
-              ${zones.map(option)}
-            </optgroup>`
-          : nothing
-      }
-    `;
   }
 
   private _renderBoundaryFields(
@@ -538,46 +520,45 @@ export class RsBoundariesSection extends LitElement {
     onPatch: (patch: Partial<InteriorBoundary>) => void,
     isDraft: boolean,
   ) {
-    const currentKey = this._neighborKey(b);
-    const taken = this._takenKeys(isDraft ? undefined : b.id);
-    // The current side of this very boundary must stay selectable even
-    // though it is "taken" by definition.
-    taken.delete(currentKey);
+    const currentId = b.neighbor_area_id ?? "";
+    const taken = this._takenIds(isDraft ? undefined : b.id);
+    taken.delete(currentId);
+    const notSetUp = localize("card.not_set_up", l);
     return html`<div class="boundary-fields">
       <rs-field .label=${localize("detail.boundaries.neighbor", l)}>
         <select
-          .value=${currentKey}
-          @change=${(e: Event) => {
-            const v = (e.target as HTMLSelectElement).value;
-            if (isDraft && v === "new") {
-              this._creatingZone = true;
-              this.requestUpdate();
-            } else {
-              onPatch(this._splitNeighbor(v));
-            }
-          }}
+          .value=${currentId}
+          @change=${(e: Event) =>
+            void this._pickNeighbor((e.target as HTMLSelectElement).value, onPatch, isDraft)}
         >
           <option value="">-</option>
-          ${this._neighborOptions(currentKey, taken)}
+          ${this._neighbors
+            .filter((n) => !taken.has(n.id))
+            .map(
+              (n) =>
+                html`<option value=${n.id} ?selected=${n.id === currentId}>
+                  ${n.name}${n.configured ? "" : ` (${notSetUp})`}
+                </option>`,
+            )}
           ${
             isDraft
-              ? html`<option value="new">${localize("detail.boundaries.new_zone", l)}</option>`
+              ? html`<option value="new">${localize("detail.boundaries.new_section", l)}</option>`
               : nothing
           }
         </select>
       </rs-field>
       ${
-        isDraft && this._creatingZone
+        isDraft && this._creatingSection
           ? html`<div class="draft-actions">
               <input
                 type="text"
                 part="input"
-                placeholder=${localize("detail.boundaries.zone_name", l)}
-                .value=${this._newZoneName}
-                @input=${(e: Event) => (this._newZoneName = (e.target as HTMLInputElement).value)}
+                placeholder=${localize("detail.boundaries.section_name", l)}
+                .value=${this._newSectionName}
+                @input=${(e: Event) => (this._newSectionName = (e.target as HTMLInputElement).value)}
               />
-              <ha-button @click=${() => void this._createZone()}>
-                ${localize("detail.boundaries.create_zone", l)}
+              <ha-button @click=${() => void this._createSection()}>
+                ${localize("detail.boundaries.create_section", l)}
               </ha-button>
             </div>`
           : nothing
@@ -593,14 +574,6 @@ export class RsBoundariesSection extends LitElement {
         @value-changed=${(e: CustomEvent<{ value: string }>) =>
           onPatch({ kind: e.detail.value as InteriorBoundary["kind"] })}
       ></rs-segmented>
-      <rs-number-field
-        label=${localize("detail.boundaries.g_nominal", l)}
-        .min=${0}
-        .max=${G_WK_MAX}
-        .step=${5}
-        .value=${b.g_nominal_wk ?? 0}
-        @value-changed=${(e: CustomEvent<{ value: number }>) => onPatch({ g_nominal_wk: e.detail.value })}
-      ></rs-number-field>
       ${
         b.kind === "door"
           ? html`
@@ -612,41 +585,26 @@ export class RsBoundariesSection extends LitElement {
                 @value-changed=${(e: CustomEvent) =>
                   onPatch({ sensor_entity: (e.detail?.value as string) ?? "" })}
               ></ha-entity-picker>
-              <rs-number-field
-                label=${localize("detail.boundaries.closed_factor", l)}
-                .min=${0.01}
-                .max=${1}
-                .step=${0.01}
-                .value=${b.closed_factor ?? 0.12}
-                @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                  onPatch({ closed_factor: e.detail.value })}
-              ></rs-number-field>
-              <rs-segmented
-                wrap
-                .label=${localize("detail.boundaries.default_state", l)}
-                .options=${[
-                  { value: "open", label: localize("detail.boundaries.state_open", l) },
-                  { value: "closed", label: localize("detail.boundaries.state_closed", l) },
-                ]}
-                .value=${b.default_state ?? "closed"}
-                @value-changed=${(e: CustomEvent<{ value: string }>) =>
-                  onPatch({ default_state: e.detail.value as InteriorBoundary["default_state"] })}
-              ></rs-segmented>
+              ${
+                b.sensor_entity
+                  ? nothing
+                  : html`<rs-segmented
+                      wrap
+                      .label=${localize("detail.boundaries.default_state", l)}
+                      .options=${[
+                        { value: "open", label: localize("detail.boundaries.state_open", l) },
+                        { value: "closed", label: localize("detail.boundaries.state_closed", l) },
+                      ]}
+                      .value=${b.default_state ?? "closed"}
+                      @value-changed=${(e: CustomEvent<{ value: string }>) =>
+                        onPatch({
+                          default_state: e.detail.value as InteriorBoundary["default_state"],
+                        })}
+                    ></rs-segmented>`
+              }
             `
           : nothing
       }
-      <rs-segmented
-        wrap
-        .label=${localize("detail.boundaries.flow", l)}
-        .options=${[
-          { value: "auto", label: localize("detail.boundaries.flow_auto", l) },
-          { value: "power_law", label: localize("detail.boundaries.flow_power_law", l) },
-          { value: "linear", label: localize("detail.boundaries.flow_linear", l) },
-        ]}
-        .value=${b.flow ?? "auto"}
-        @value-changed=${(e: CustomEvent<{ value: string }>) =>
-          onPatch({ flow: e.detail.value as InteriorBoundary["flow"] })}
-      ></rs-segmented>
     </div>`;
   }
 }

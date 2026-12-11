@@ -48,6 +48,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     CLIMATE_MODES,
+    COMPRESSOR_GROUP_SPEC_KEYS,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
     DEFAULT_ECO_COOL,
@@ -61,6 +62,7 @@ from ..const import (
     DEFAULT_TOU_HEAT_MIN,
     DEFAULT_TOU_STORE_GAP,
     DEFAULT_TOU_SWING,
+    DEVICE_SPEC_KEYS,
     DOMAIN,
     TOU_ARRIVAL_EXPONENT_CAP,
     TOU_LAST_RATE_TIER_MAX_AGE_S,
@@ -165,30 +167,9 @@ def normalize_period_state(state: str) -> str:
     return TOU_TIER_UNKNOWN
 
 
-#: Optional per-device nameplate specs on room device entries (panel tiles).
-#: All absent = Carnot-proxy COP with no part-load shape (today's behavior).
-DEVICE_SPEC_KEYS = (
-    "seer",
-    "seer2",
-    "btu_heating",
-    "btu_cooling",
-    "btu_head",
-    "low_temp_btu",
-    "low_temp_point_c",
-    "min_operating_temp_c",
-    "inverter_type",
-    "fuel_type",
-    "electric_type",
-    "afue_pct",
-    "burner_stages",
-    "heat_fuel",
-    "heat_fuel_aux",
-    "cool_fuel",
-    "cool_eta_pct",
-    "heat_active",
-    "heat_aux_active",
-    "cool_active",
-)
+#: DEVICE_SPEC_KEYS / COMPRESSOR_GROUP_SPEC_KEYS live in const.py: the spec
+#: keys a device entry may carry, and the subset describing the shared
+#: exterior unit that is stored once on the compressor group instead.
 
 #: Fuels whose heat is priced from a typed fuel cost, not the tariff.
 _FUEL_BURNING = ("gas", "oil", "propane")
@@ -325,15 +306,43 @@ def _is_resistance_primary(specs: dict[str, Any]) -> bool:
     return _active_heat_fuels(specs)[0] == "resistance"
 
 
-def _device_specs(room: dict[str, Any]) -> dict[str, Any]:
-    """First device carrying any spec keys wins (the room's compressor)."""
+def _compressor_group_specs(settings: dict[str, Any] | None, entity_id: str) -> dict[str, Any]:
+    """Shared exterior-unit specs of the compressor group holding this device.
+
+    Empty when the device belongs to no group (or no settings were given):
+    its own stored specs then carry the whole nameplate, as before.
+    """
+    if not settings or not entity_id:
+        return {}
+    for group in settings.get("compressor_groups") or []:
+        if entity_id in (group.get("members") or []):
+            return {key: group[key] for key in COMPRESSOR_GROUP_SPEC_KEYS if group.get(key) not in (None, "")}
+    return {}
+
+
+def _device_specs(room: dict[str, Any], settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Effective nameplate specs for pricing this room's heating/cooling.
+
+    The room's compressor device wins. Specs stored on its compressor group
+    (the shared exterior unit) override the same keys stored on the device,
+    which only fill gaps - that keeps pre-migration per-device values working
+    until the first group save strips them. ``btu_head`` is not a group key,
+    so the per-head-unit value always comes from the device itself.
+    """
+    fallback: dict[str, Any] = {}
     for dev in room.get("devices") or []:
         if not isinstance(dev, dict):
             continue
-        specs = {k: dev[k] for k in DEVICE_SPEC_KEYS if dev.get(k) not in (None, "")}
-        if specs:
+        own = {k: dev[k] for k in DEVICE_SPEC_KEYS if dev.get(k) not in (None, "")}
+        group_specs = _compressor_group_specs(settings, str(dev.get("entity_id") or ""))
+        specs = {**own, **group_specs}
+        if not specs:
+            continue
+        if any(key in specs for key in COMPRESSOR_GROUP_SPEC_KEYS):
             return specs
-    return {}
+        if not fallback:
+            fallback = specs
+    return fallback
 
 
 def _spec_float(specs: dict[str, Any], key: str) -> float | None:
@@ -2441,7 +2450,7 @@ class TouManager:
         coast_cap_s = coast_cap_minutes * 60.0
 
         cop_on = bool(settings.get("tou_cop_weighting", DEFAULT_TOU_COP_WEIGHTING))
-        cop_specs = _device_specs(room) if cop_on else {}
+        cop_specs = _device_specs(room, settings) if cop_on else {}
         cop_points = _forecast_points(outdoor_forecast) if cop_on else []
         partload = _partload_penalty(cop_specs) if cop_on else None
 
@@ -2724,10 +2733,7 @@ class TouManager:
                 return [
                     w
                     for w in side_windows
-                    if not (
-                        isinstance(w["rec"].get("value"), dict)
-                        and str(w["rec"]["value"].get("mode")) == "arrive"
-                    )
+                    if not (isinstance(w["rec"].get("value"), dict) and str(w["rec"]["value"].get("mode")) == "arrive")
                 ]
 
             def _arrive_wins(side: str, plans: list[tuple[int, SpanPlan]]) -> bool:
@@ -2891,7 +2897,7 @@ class TouManager:
         if not room.get("tou_store_enabled", False):
             return None
         cop_on = bool(settings.get("tou_cop_weighting", DEFAULT_TOU_COP_WEIGHTING))
-        specs = _device_specs(room) if cop_on else {}
+        specs = _device_specs(room, settings) if cop_on else {}
         points = _forecast_points(outdoor_forecast) if cop_on else []
         comfort_heat_raw = room.get("comfort_heat")
         t_hot = (

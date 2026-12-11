@@ -910,6 +910,24 @@ async def test_room_save_stores_boundaries(store):
 
 
 @pytest.mark.asyncio
+async def test_zone_boundaries_are_dropped_on_read(store):
+    await store.async_load()
+    await store.async_save_room(
+        "kitchen",
+        {
+            "interior_boundaries": [
+                {"id": "b1", "neighbor_area_id": "dining", "kind": "opening", "g_nominal_wk": 75.0},
+                {"id": "b2", "neighbor_zone_id": "hall", "kind": "opening"},
+            ]
+        },
+    )
+    # The read-time migration drops the zone edge, keeps the room edge.
+    kept = store.get_room("kitchen")["interior_boundaries"]
+    assert [b["id"] for b in kept] == ["b1"]
+    assert kept[0]["g_nominal_wk"] == 75.0
+
+
+@pytest.mark.asyncio
 async def test_zone_crud_roundtrip(store):
     await store.async_load()
     assert store.get_zones() == {}

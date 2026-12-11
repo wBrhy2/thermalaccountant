@@ -1,6 +1,6 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, HassArea, DeviceConfig, DeviceType } from "../types";
+import type { CompressorGroup, HomeAssistant, HassArea, DeviceConfig, DeviceType } from "../types";
 import { getEntitiesForArea } from "../utils/room-state";
 import { localize, type TranslationKey } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
@@ -31,6 +31,34 @@ const INHERIT = "__inherit__";
 
 const fromInherit = (value: string | undefined): string => (value === INHERIT ? "" : (value ?? ""));
 
+/**
+ * Spec keys that describe the shared exterior unit (outdoor compressor or
+ * boiler), stored once on the compressor group - everything except btu_head,
+ * which is the one per-head-unit spec. Mirrors COMPRESSOR_GROUP_SPEC_KEYS in
+ * const.py.
+ */
+const COMPRESSOR_SPEC_KEYS = [
+  "seer",
+  "seer2",
+  "btu_heating",
+  "btu_cooling",
+  "low_temp_btu",
+  "low_temp_point_c",
+  "min_operating_temp_c",
+  "inverter_type",
+  "fuel_type",
+  "electric_type",
+  "afue_pct",
+  "burner_stages",
+  "heat_fuel",
+  "heat_fuel_aux",
+  "cool_fuel",
+  "cool_eta_pct",
+  "heat_active",
+  "heat_aux_active",
+  "cool_active",
+] as const;
+
 /** Below this own width the dialog shows the device list and one device's settings in turn. */
 const NARROW_PX = 600;
 
@@ -44,6 +72,8 @@ export class RsDeviceSection extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public area!: HassArea;
   @property({ attribute: false }) public devices: DeviceConfig[] = [];
+  /** Compressor groups (rooms/list payload): exterior-unit specs shared by member heads. */
+  @property({ type: Array }) public compressorGroups: CompressorGroup[] = [];
   @property({ type: String }) public selectedTempSensor = "";
   @property({ attribute: false }) public valveProtectionExclude: Set<string> = new Set();
   @property({ type: Boolean }) public valveProtectionEnabled = false;
@@ -249,6 +279,22 @@ export class RsDeviceSection extends LitElement {
         margin-top: var(--rs-space-6);
         padding-top: var(--rs-space-5);
         border-top: 1px solid var(--rs-border);
+      }
+
+      /* Nameplate specs: the head unit's own capacity vs the shared exterior unit. */
+      .specs-subhead {
+        margin: var(--rs-space-4) 0 var(--rs-space-1);
+        font-size: var(--rs-font-sm);
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--secondary-text-color);
+      }
+
+      .specs-separator {
+        border: none;
+        border-top: 1px solid var(--rs-border);
+        margin: var(--rs-space-4) 0 0;
       }
     `,
   ];
@@ -994,11 +1040,18 @@ export class RsDeviceSection extends LitElement {
     const id = device.entity_id;
     const burning = (f: string) => f === "gas" || f === "oil" || f === "propane";
 
+    // Grouped heads show the compressor group's shared specs (the exterior
+    // unit's nameplate); the device's own stored values only fill gaps the
+    // group does not carry yet. btu_head is never a group key, so the head
+    // unit capacity always stays this device's own.
+    const group = this._compressorGroupFor(id);
+    const specs = this._effectiveSpecs(device, group);
+
     // Effective slots: stored three-slot values win, the legacy pair derives.
-    const legacyFuel = device.fuel_type ?? "";
-    const legacyElectric = device.electric_type ?? "";
+    const legacyFuel = specs.fuel_type ?? "";
+    const legacyElectric = specs.electric_type ?? "";
     const heatFuel =
-      device.heat_fuel ||
+      specs.heat_fuel ||
       (legacyFuel === "dual_fuel"
         ? "gas"
         : burning(legacyFuel)
@@ -1008,9 +1061,9 @@ export class RsDeviceSection extends LitElement {
             : legacyFuel === "electric" || legacyElectric === "heat_pump"
               ? "heat_pump"
               : "");
-    const heatFuelAux = device.heat_fuel_aux || "";
+    const heatFuelAux = specs.heat_fuel_aux || "";
     const coolFuel =
-      device.cool_fuel ||
+      specs.cool_fuel ||
       (legacyElectric === "resistance"
         ? ""
         : legacyFuel === "dual_fuel" || legacyFuel === "electric" || legacyElectric === "heat_pump"
@@ -1088,7 +1141,7 @@ export class RsDeviceSection extends LitElement {
         .step=${step}
         .min=${min}
         .max=${max}
-        .value=${device[key] ?? null}
+        .value=${specs[key] ?? null}
         @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
           this._onDeviceSpecChange(id, key, e.detail.value)}
       ></rs-number-field>`;
@@ -1101,7 +1154,7 @@ export class RsDeviceSection extends LitElement {
         .label=${localize(labelKey, l)}
         .min=${-40}
         .max=${40}
-        .value=${device[key] ?? null}
+        .value=${specs[key] ?? null}
         @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
           this._onDeviceSpecChange(id, key, e.detail.value)}
       ></rs-number-field>`;
@@ -1129,6 +1182,25 @@ export class RsDeviceSection extends LitElement {
     return html`<div class="group">
       <h4 class="group-title">${localize("devices.group_specs", l)}</h4>
       <p class="note">${localize("devices.specs_hint", l)}</p>
+      ${
+        showHpSpecs
+          ? html`
+              <h5 class="specs-subhead">${localize("devices.specs_head_unit", l)}</h5>
+              ${num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000)}
+              <hr class="specs-separator" />
+              <h5 class="specs-subhead">${localize("devices.specs_exterior_unit", l)}</h5>
+            `
+          : nothing
+      }
+      ${
+        group
+          ? html`<p class="note">
+              ${localize("devices.shared_compressor_note", l, {
+                group: group.name || group.id,
+              })}
+            </p>`
+          : nothing
+      }
       ${fuelSlot(
         "heat_fuel",
         "heat_active",
@@ -1136,7 +1208,7 @@ export class RsDeviceSection extends LitElement {
         "devices.heat_fuel",
         heatFuel,
         heatOptions,
-        device.heat_active !== false,
+        specs.heat_active !== false,
       )}
       ${fuelSlot(
         "heat_fuel_aux",
@@ -1145,7 +1217,7 @@ export class RsDeviceSection extends LitElement {
         "devices.heat_fuel_aux",
         heatFuelAux,
         heatOptions,
-        device.heat_aux_active !== false,
+        specs.heat_aux_active !== false,
       )}
       ${fuelSlot(
         "cool_fuel",
@@ -1154,7 +1226,7 @@ export class RsDeviceSection extends LitElement {
         "devices.cool_fuel",
         coolFuel,
         coolOptions,
-        device.cool_active !== false,
+        specs.cool_active !== false,
       )}
       ${heatBurning ? num("afue_pct", "devices.afue_pct", "%", 0.5, 40, 100) : nothing}
       ${
@@ -1168,7 +1240,7 @@ export class RsDeviceSection extends LitElement {
                 { value: "two_stage", labelKey: "devices.burner_two" },
                 { value: "modulating", labelKey: "devices.burner_modulating" },
               ],
-              device.burner_stages ?? "",
+              specs.burner_stages ?? "",
             )
           : nothing
       }
@@ -1184,7 +1256,6 @@ export class RsDeviceSection extends LitElement {
           ? num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000)
           : nothing
       }
-      ${showHpSpecs ? num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000) : nothing}
       ${
         heatPumpHeat
           ? num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000)
@@ -1210,12 +1281,49 @@ export class RsDeviceSection extends LitElement {
                 },
                 { value: "dual_stage", labelKey: "devices.inverter_type_dual_stage" },
               ],
-              device.inverter_type ?? "",
+              specs.inverter_type ?? "",
             )
           : nothing
       }
       ${burning(coolFuel) ? num("cool_eta_pct", "devices.cool_eta_pct", "%", 1, 1, 200) : nothing}
     </div>`;
+  }
+
+  /** The compressor group this head unit belongs to, if any (shared outdoor unit). */
+  private _compressorGroupFor(entityId: string): CompressorGroup | undefined {
+    return this.compressorGroups.find((g) => g.members.includes(entityId));
+  }
+
+  /** Device view with the group's shared specs overlaid (device values fill gaps). */
+  private _effectiveSpecs(device: DeviceConfig, group?: CompressorGroup): DeviceConfig {
+    if (!group) return device;
+    const shared: Record<string, unknown> = {};
+    const groupRecord = group as unknown as Record<string, unknown>;
+    for (const key of COMPRESSOR_SPEC_KEYS) {
+      const value = groupRecord[key];
+      if (value !== undefined && value !== null && value !== "") shared[key] = value;
+    }
+    return { ...device, ...shared } as DeviceConfig;
+  }
+
+  /** Route one shared-spec edit to the compressor group instead of the device. */
+  private _updateGroupSpec(
+    group: CompressorGroup,
+    mutate: (updated: Record<string, unknown>) => void,
+  ) {
+    const updated = { ...group } as unknown as Record<string, unknown>;
+    mutate(updated);
+    this.dispatchEvent(
+      new CustomEvent("compressor-group-changed", {
+        detail: {
+          compressorGroups: this.compressorGroups.map((g) =>
+            g.id === group.id ? (updated as unknown as CompressorGroup) : g,
+          ),
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private _onFuelSlotChange(
@@ -1229,6 +1337,22 @@ export class RsDeviceSection extends LitElement {
         : key === "heat_fuel_aux"
           ? "heat_aux_active"
           : "cool_active";
+    const group = this._compressorGroupFor(entityId);
+    if (group) {
+      this._updateGroupSpec(group, (updated) => {
+        if (value === "") {
+          delete updated[key];
+          delete updated[activeKey];
+        } else {
+          updated[key] = value;
+          // The stored slot is authoritative now; the legacy pair would
+          // otherwise keep deriving the untouched slots behind it.
+          delete updated.fuel_type;
+          delete updated.electric_type;
+        }
+      });
+      return;
+    }
     this._fireDeviceChanged(
       this.devices.map((d) => {
         if (d.entity_id !== entityId) return d;
@@ -1253,6 +1377,13 @@ export class RsDeviceSection extends LitElement {
     key: "heat_active" | "heat_aux_active" | "cool_active",
     checked: boolean,
   ) {
+    const group = this._compressorGroupFor(entityId);
+    if (group) {
+      this._updateGroupSpec(group, (updated) => {
+        updated[key] = checked;
+      });
+      return;
+    }
     this._fireDeviceChanged(
       this.devices.map((d) => {
         if (d.entity_id !== entityId) return d;
@@ -1264,6 +1395,14 @@ export class RsDeviceSection extends LitElement {
   }
 
   private _onEnumSpecChange(entityId: string, key: string, value: string) {
+    const group = this._compressorGroupFor(entityId);
+    if (group) {
+      this._updateGroupSpec(group, (updated) => {
+        if (value === "") delete updated[key];
+        else updated[key] = value;
+      });
+      return;
+    }
     this._fireDeviceChanged(
       this.devices.map((d) => {
         if (d.entity_id !== entityId) return d;
@@ -1276,6 +1415,16 @@ export class RsDeviceSection extends LitElement {
   }
 
   private _onDeviceSpecChange(entityId: string, key: string, value: number | null) {
+    // btu_head is the one per-head-unit spec; every other numeric spec
+    // belongs to the shared exterior unit when the device is grouped.
+    const group = key === "btu_head" ? undefined : this._compressorGroupFor(entityId);
+    if (group) {
+      this._updateGroupSpec(group, (updated) => {
+        if (value === null || value === undefined || Number.isNaN(value)) delete updated[key];
+        else updated[key] = value;
+      });
+      return;
+    }
     this._fireDeviceChanged(
       this.devices.map((d) => {
         if (d.entity_id !== entityId) return d;

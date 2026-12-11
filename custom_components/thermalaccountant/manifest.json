@@ -10,5 +10,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/wBrhy2/thermalaccountant/issues",
   "requirements": [],
-  "version": "4.0.9"
+  "version": "4.1.0"
 }

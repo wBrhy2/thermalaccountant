@@ -7,6 +7,7 @@ import type {
   ClimateMode,
   ScheduleEntry,
   CoverScheduleEntry,
+  CompressorGroup,
   DeviceConfig,
   DeviceType,
   DeviceRole,
@@ -182,7 +183,8 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["window_close_delay", plain("_windowCloseDelay", (c) => c?.window_close_delay ?? 0)],
   ["ancillary_sources", plain("_ancillarySources", (c) => c?.ancillary_sources ?? [])],
   ["interior_boundaries", plain("_boundaries", (c) => c?.interior_boundaries ?? [])],
-  ["c_ref_wh_per_k", plain("_cRefWhPerK", (c) => c?.c_ref_wh_per_k ?? 0)],
+  // c_ref_wh_per_k is backend-owned now (no UI in the boundaries dialog);
+  // leaving it out of the diff fields keeps any stored value untouched.
   ["climate_mode", plain("_climateMode", (c) => c?.climate_mode ?? "auto")],
   ["schedules", plain("_schedules", (c) => c?.schedules ?? [])],
   [
@@ -291,6 +293,8 @@ export class RsRoomDetail extends LitElement {
   @property({ type: Boolean }) public touEnabled = false;
   /** Shared tariff rule library (rooms/list payload): rows resolve rule_id -> definition. */
   @property({ type: Array }) public touRules: TouRule[] = [];
+  /** Compressor groups (rooms/list payload): exterior-unit specs shared by member heads. */
+  @property({ type: Array }) public compressorGroups: CompressorGroup[] = [];
   /** Global store limits in force (rooms/list `tou_limits` view): what an
    * empty per-room override inherits. */
   @property({ attribute: false }) public touLimits: TouLimits = DEFAULT_TOU_LIMITS;
@@ -359,7 +363,6 @@ export class RsRoomDetail extends LitElement {
   /** Ancillary heat sources (ovens, water heaters, dryers) for the model's beta_a channel. */
   @state() private _ancillarySources: AncillarySource[] = [];
   @state() private _boundaries: InteriorBoundary[] = [];
-  @state() private _cRefWhPerK = 0;
   @state() private _climateMode: ClimateMode = "auto";
   @state() private _schedules: ScheduleEntry[] = [];
   @state() private _scheduleSelectorEntity = "";
@@ -860,6 +863,7 @@ export class RsRoomDetail extends LitElement {
           .coilDryMinutesGlobal=${this.coilDryMinutes}
           .coilDryModeGlobal=${this.coilDryMode}
           .coilDryFanModeGlobal=${this.coilDryFanMode}
+          .compressorGroups=${this.compressorGroups}
         ></rs-device-section>
       </rs-list-card>
 
@@ -939,8 +943,6 @@ export class RsRoomDetail extends LitElement {
           .areaId=${this.area.area_id}
           .editing=${false}
           .boundaries=${this._boundaries}
-          .cRefWhPerK=${this._cRefWhPerK}
-          .zoneTemps=${this.zoneTemps}
         ></rs-boundaries-section>
       </rs-list-card>
     `;
@@ -1178,7 +1180,9 @@ export class RsRoomDetail extends LitElement {
             .coilDryMinutesGlobal=${this.coilDryMinutes}
             .coilDryModeGlobal=${this.coilDryMode}
             .coilDryFanModeGlobal=${this.coilDryFanMode}
+            .compressorGroups=${this.compressorGroups}
             @device-changed=${this._onDeviceChanged}
+            @compressor-group-changed=${this._onCompressorGroupChanged}
             @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}
           ></rs-device-section>
         </rs-edit-dialog>`;
@@ -1314,10 +1318,7 @@ export class RsRoomDetail extends LitElement {
             .areaId=${this.area.area_id}
             .editing=${true}
             .boundaries=${this._boundaries}
-            .cRefWhPerK=${this._cRefWhPerK}
-            .zoneTemps=${this.zoneTemps}
             @boundaries-changed=${this._onBoundariesChanged}
-            @c-ref-changed=${this._onCrefChanged}
           ></rs-boundaries-section>
         </rs-edit-dialog>`;
       case "heatSource":
@@ -1488,11 +1489,6 @@ export class RsRoomDetail extends LitElement {
     this._autoSave();
   }
 
-  private _onCrefChanged(e: CustomEvent<{ value: number }>) {
-    this._cRefWhPerK = e.detail.value;
-    this._autoSave();
-  }
-
   private _onBoundariesChanged(e: CustomEvent<{ boundaries: InteriorBoundary[] }>) {
     this._boundaries = e.detail.boundaries;
     this._autoSave();
@@ -1583,6 +1579,30 @@ export class RsRoomDetail extends LitElement {
     }
 
     this._autoSave();
+  }
+
+  /**
+   * A grouped head unit edited one of its shared exterior-unit specs: the
+   * value lives on the compressor group, so save the groups through
+   * settings/save (which seeds/strips server-side) instead of the room.
+   * The local copy updates at once; the next poll confirms it.
+   */
+  private _onCompressorGroupChanged(e: CustomEvent<{ compressorGroups: CompressorGroup[] }>) {
+    this.compressorGroups = e.detail.compressorGroups;
+    fireSaveStatus(this, "saving");
+    void (async () => {
+      try {
+        await this.hass.callWS({
+          type: "thermalaccountant/settings/save",
+          compressor_groups: this.compressorGroups,
+        });
+        fireSaveStatus(this, "saved");
+      } catch (err: unknown) {
+        const l = this.hass.language;
+        this._error = errorText(err, localize("room.error_save_fallback", l), l);
+        fireSaveStatus(this, "error");
+      }
+    })();
   }
 
   private _onSensorChanged(

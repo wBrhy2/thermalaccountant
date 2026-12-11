@@ -3348,6 +3348,257 @@ async def test_device_spec_fields_schema():
         _validate({"entity_id": "climate.ac", "type": "ac", "inverter_type": "warp_drive"})
 
 
+def test_compressor_group_spec_schema():
+    """Shared exterior-unit specs validate on the group, with the device ranges."""
+    import voluptuous as vol
+
+    schema = websocket_save_settings._ws_schema
+
+    def _validate(group):
+        return schema(
+            {
+                "type": "thermalaccountant/settings/save",
+                "id": 1,
+                "compressor_groups": [group],
+            }
+        )["compressor_groups"][0]
+
+    base = {"id": "g1", "name": "Outdoor", "members": ["climate.ac_a"]}
+    group = _validate(
+        {
+            **base,
+            "btu_heating": 36000,
+            "btu_cooling": 34000,
+            "seer2": 17.5,
+            "inverter_type": "inverter",
+            "heat_fuel": "heat_pump",
+            "heat_active": False,
+        }
+    )
+    assert group["btu_heating"] == 36000.0
+    assert group["seer2"] == 17.5
+    assert group["heat_active"] is False
+    # Absent specs stay absent; seeding fills them from member devices.
+    bare = _validate(base)
+    assert "btu_heating" not in bare
+    with pytest.raises(vol.Invalid):
+        _validate({**base, "btu_heating": 10})
+    with pytest.raises(vol.Invalid):
+        _validate({**base, "inverter_type": "warp_drive"})
+    with pytest.raises(vol.Invalid):
+        _validate({**base, "btu_head": 12000})
+
+
+async def _seed_two_head_rooms(ws_hass, connection):
+    """Two rooms whose heads carry divergent per-device specs."""
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 1,
+            "type": "thermalaccountant/rooms/save",
+            "area_id": "living_room",
+            "devices": [
+                {
+                    "entity_id": "climate.ac_a",
+                    "type": "ac",
+                    "btu_heating": 24000,
+                    "seer2": 16.0,
+                    "heat_fuel": "heat_pump",
+                    "btu_head": 12000,
+                }
+            ],
+        },
+    )
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 2,
+            "type": "thermalaccountant/rooms/save",
+            "area_id": "bedroom",
+            "devices": [
+                {
+                    "entity_id": "climate.ac_b",
+                    "type": "ac",
+                    "btu_heating": 18000,
+                    "btu_cooling": 17000,
+                    "btu_head": 9000,
+                }
+            ],
+        },
+    )
+    connection.send_result.reset_mock()
+    connection.send_error.reset_mock()
+
+
+@pytest.mark.asyncio
+async def test_compressor_group_specs_seed_first_member_and_strip(ws_hass, store, connection):
+    """Forming a group seeds specs per key (first member wins) and strips devices."""
+    await store.async_load()
+    await _seed_two_head_rooms(ws_hass, connection)
+
+    await _save_settings(
+        ws_hass,
+        connection,
+        {
+            "id": 3,
+            "type": "thermalaccountant/settings/save",
+            "compressor_groups": [
+                {
+                    "id": "outdoor",
+                    "name": "Outdoor",
+                    "members": ["climate.ac_a", "climate.ac_b"],
+                }
+            ],
+        },
+    )
+
+    connection.send_result.assert_called_once()
+    group = connection.send_result.call_args[0][1]["settings"]["compressor_groups"][0]
+    # First member wins per key; keys only the second member sets still seed.
+    assert group["btu_heating"] == 24000.0
+    assert group["btu_cooling"] == 17000.0
+    assert group["seer2"] == 16.0
+    assert group["heat_fuel"] == "heat_pump"
+
+    rooms = store.get_rooms()
+    dev_a = rooms["living_room"]["devices"][0]
+    dev_b = rooms["bedroom"]["devices"][0]
+    # Shared keys stripped from member devices; per-head capacity stays.
+    assert "btu_heating" not in dev_a and "seer2" not in dev_a and "heat_fuel" not in dev_a
+    assert "btu_heating" not in dev_b and "btu_cooling" not in dev_b
+    assert dev_a["btu_head"] == 12000
+    assert dev_b["btu_head"] == 9000
+
+
+@pytest.mark.asyncio
+async def test_compressor_group_payload_specs_win_over_devices(ws_hass, store, connection):
+    """Specs carried by the group payload beat stored per-device values."""
+    await store.async_load()
+    await _seed_two_head_rooms(ws_hass, connection)
+
+    await _save_settings(
+        ws_hass,
+        connection,
+        {
+            "id": 3,
+            "type": "thermalaccountant/settings/save",
+            "compressor_groups": [
+                {
+                    "id": "outdoor",
+                    "name": "Outdoor",
+                    "members": ["climate.ac_a", "climate.ac_b"],
+                    "btu_heating": 36000,
+                }
+            ],
+        },
+    )
+
+    group = connection.send_result.call_args[0][1]["settings"]["compressor_groups"][0]
+    assert group["btu_heating"] == 36000.0
+    # Unset keys still seed from the first member that sets them.
+    assert group["seer2"] == 16.0
+
+
+@pytest.mark.asyncio
+async def test_compressor_group_dissolve_materializes_specs(ws_hass, store, connection):
+    """Deleting the group writes its specs back onto each former member device."""
+    await store.async_load()
+    await _seed_two_head_rooms(ws_hass, connection)
+    await _save_settings(
+        ws_hass,
+        connection,
+        {
+            "id": 3,
+            "type": "thermalaccountant/settings/save",
+            "compressor_groups": [
+                {
+                    "id": "outdoor",
+                    "name": "Outdoor",
+                    "members": ["climate.ac_a", "climate.ac_b"],
+                    "btu_heating": 36000,
+                }
+            ],
+        },
+    )
+    connection.send_result.reset_mock()
+
+    await _save_settings(
+        ws_hass,
+        connection,
+        {"id": 4, "type": "thermalaccountant/settings/save", "compressor_groups": []},
+    )
+
+    rooms = store.get_rooms()
+    dev_a = rooms["living_room"]["devices"][0]
+    dev_b = rooms["bedroom"]["devices"][0]
+    assert dev_a["btu_heating"] == 36000.0
+    assert dev_a["seer2"] == 16.0
+    assert dev_a["btu_head"] == 12000
+    assert dev_b["btu_heating"] == 36000.0
+    assert dev_b["btu_cooling"] == 17000.0
+
+
+@pytest.mark.asyncio
+async def test_save_room_strips_grouped_device_shared_specs(ws_hass, store, connection):
+    """rooms/save cannot reintroduce shared specs on a grouped device; solo keeps them."""
+    await store.async_load()
+    await _save_settings(
+        ws_hass,
+        connection,
+        {
+            "id": 1,
+            "type": "thermalaccountant/settings/save",
+            "compressor_groups": [
+                {
+                    "id": "outdoor",
+                    "name": "Outdoor",
+                    "members": ["climate.ac_a"],
+                    "btu_heating": 36000,
+                }
+            ],
+        },
+    )
+    connection.send_result.reset_mock()
+
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 2,
+            "type": "thermalaccountant/rooms/save",
+            "area_id": "living_room",
+            "devices": [
+                {
+                    "entity_id": "climate.ac_a",
+                    "type": "ac",
+                    "btu_heating": 12000,
+                    "heat_fuel": "gas",
+                    "btu_head": 12000,
+                }
+            ],
+        },
+    )
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 3,
+            "type": "thermalaccountant/rooms/save",
+            "area_id": "office",
+            "devices": [{"entity_id": "climate.ac_solo", "type": "ac", "btu_heating": 12000, "btu_head": 12000}],
+        },
+    )
+
+    rooms = store.get_rooms()
+    grouped = rooms["living_room"]["devices"][0]
+    solo = rooms["office"]["devices"][0]
+    assert "btu_heating" not in grouped and "heat_fuel" not in grouped
+    assert grouped["btu_head"] == 12000
+    assert solo["btu_heating"] == 12000 and solo["btu_head"] == 12000
+
+
 @pytest.mark.asyncio
 async def test_coil_dry_rejects_on_for_trv():
     """A TRV has no evaporator coil."""
@@ -4998,6 +5249,28 @@ async def test_save_room_accepts_interior_boundaries(ws_hass, store, connection)
 
 
 @pytest.mark.asyncio
+async def test_save_room_boundary_without_tuning_fields_is_accepted(ws_hass, store, connection):
+    """The panel sends only neighbor and kind; the tuning fields stay optional.
+
+    (The schema defaults themselves apply in real dispatch, which the
+    __wrapped__ test helper bypasses, so this asserts acceptance only.)
+    """
+    await store.async_load()
+    await store.async_save_room("dining", {})
+    msg = {
+        "id": 59,
+        "type": "thermalaccountant/rooms/save",
+        "area_id": "kitchen",
+        "interior_boundaries": [{"id": "b1", "neighbor_area_id": "dining", "kind": "door"}],
+    }
+    await _save_room(ws_hass, connection, msg)
+    connection.send_result.assert_called_once()
+    saved = connection.send_result.call_args[0][1]["room"]["interior_boundaries"][0]
+    assert saved["neighbor_area_id"] == "dining"
+    assert saved["kind"] == "door"
+
+
+@pytest.mark.asyncio
 async def test_save_room_rejects_unknown_boundary_neighbor(ws_hass, store, connection):
     await store.async_load()
     await store.async_save_room("kitchen", {})
@@ -5024,6 +5297,7 @@ async def test_save_room_rejects_boundary_to_zone_that_is_not_stored(ws_hass, st
     }
     await _save_room(ws_hass, connection, msg)
     connection.send_error.assert_called_once()
+    assert "zone" in connection.send_error.call_args[0][2]
 
 
 @pytest.mark.asyncio

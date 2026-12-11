@@ -262,7 +262,11 @@ ANCILLARY_INNOV_EMA_ALPHA = 0.02  # |innovation| EMA weight per update (~35-upda
 # ---------------------------------------------------------------------------
 INTERIOR_BOUNDARIES_MAX = 8  # Declared boundaries per room (panel validation)
 INTERIOR_BOUNDARY_KINDS = ("opening", "door")
-INTERIOR_BOUNDARY_FLOWS = ("auto", "linear", "power_law")  # auto: every doorway uses the power law (gap airflow dominates); linear is for conductive links
+INTERIOR_BOUNDARY_FLOWS = (
+    "auto",
+    "linear",
+    "power_law",
+)  # auto: every doorway uses the power law (gap airflow dominates); linear is for conductive links
 INTERIOR_G_OPENING_WK_DEFAULT = 60.0  # Wide doorless connection (kitchen-dining, hallway)
 INTERIOR_G_DOOR_WK_DEFAULT = 80.0  # Open door
 INTERIOR_G_WK_MAX = 2000.0  # Panel range ceiling for a declared conductance
@@ -555,6 +559,34 @@ HEAT_SOURCE_SECONDARY_POWER_SCALE = 0.7  # throttle secondary when both active (
 # Compressor group defaults
 DEFAULT_COMPRESSOR_MIN_RUN_MINUTES = 15
 DEFAULT_COMPRESSOR_MIN_OFF_MINUTES = 5
+# Optional per-device nameplate specs (panel device tiles). All absent = the
+# generic proxy COP with no part-load shape (the default behavior).
+DEVICE_SPEC_KEYS = (
+    "seer",
+    "seer2",
+    "btu_heating",
+    "btu_cooling",
+    "btu_head",
+    "low_temp_btu",
+    "low_temp_point_c",
+    "min_operating_temp_c",
+    "inverter_type",
+    "fuel_type",
+    "electric_type",
+    "afue_pct",
+    "burner_stages",
+    "heat_fuel",
+    "heat_fuel_aux",
+    "cool_fuel",
+    "cool_eta_pct",
+    "heat_active",
+    "heat_aux_active",
+    "cool_active",
+)
+# Specs that describe the shared exterior unit (outdoor compressor or boiler),
+# not the indoor head unit: stored once on the compressor group, never per
+# head unit. btu_head is the one per-head spec and stays on the device.
+COMPRESSOR_GROUP_SPEC_KEYS = tuple(key for key in DEVICE_SPEC_KEYS if key != "btu_head")
 # Devices without usable state (IR blasters) get an unchanged command once more after this long.
 # Long enough that it is not audible as a beep pattern (#416), short enough to heal a lost frame,
 # a change on the remote or a restarted device within one comfortable stretch.

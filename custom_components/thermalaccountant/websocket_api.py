@@ -17,6 +17,7 @@ from .const import (
     C_REF_WH_PER_K_MAX,
     C_REF_WH_PER_K_MIN,
     CLIMATE_MODES,
+    COMPRESSOR_GROUP_SPEC_KEYS,
     CONFLICT_RESOLUTIONS,
     CONTROL_MODE_BANGBANG,
     CONTROL_MODE_RHC,
@@ -643,22 +644,20 @@ def _validate_interior_boundaries(store, area_id: str, config: dict) -> str | No
     if boundaries is None:
         return None
     rooms = store.get_rooms()
-    zones = store.get_zones()
     for b in boundaries:
         if not isinstance(b, dict):
             return "interior boundary is malformed"
         target_area = str(b.get("neighbor_area_id") or "")
-        target_zone = str(b.get("neighbor_zone_id") or "")
-        if not target_area and not target_zone:
-            return "an interior boundary needs a neighbor room or zone"
-        if target_area and (target_area == area_id or target_area not in rooms):
+        if b.get("neighbor_zone_id"):
+            return "interior boundaries to virtual zones are no longer supported: use a room section"
+        if not target_area:
+            return "an interior boundary needs a neighbor room"
+        if target_area == area_id or target_area not in rooms:
             return f"interior boundary neighbor room '{target_area}' does not exist"
-        if target_zone and target_zone not in zones:
-            return f"interior boundary neighbor zone '{target_zone}' does not exist"
-        target = target_area or target_zone
+        target = target_area
         # The other side declaring the same edge would double its conductance.
         for ob in (rooms.get(target, {}) or {}).get("interior_boundaries") or []:
-            if isinstance(ob, dict) and (ob.get("neighbor_area_id") or ob.get("neighbor_zone_id")) == area_id:
+            if isinstance(ob, dict) and ob.get("neighbor_area_id") == area_id:
                 return f"room '{target}' already declares the boundary between you: edit it there"
     return None
 
@@ -803,7 +802,6 @@ async def websocket_list_rooms(
             "room_order": settings.get("room_order", []),
             "zones": store.get_zones(),
             "zone_graph": coordinator._zone_graph.for_diagnostics() if coordinator else {},
-
             "group_by_floor": settings.get("group_by_floor", False),
             "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
             "climate_control_active": settings.get("climate_control_active", True),
@@ -895,9 +893,7 @@ async def websocket_list_rooms(
                     vol.Optional("btu_head"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
                     vol.Optional("low_temp_btu"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
                     vol.Optional("low_temp_point_c"): vol.All(vol.Coerce(float), vol.Range(min=-40, max=40)),
-                    vol.Optional("min_operating_temp_c"): vol.All(
-                        vol.Coerce(float), vol.Range(min=-40, max=40)
-                    ),
+                    vol.Optional("min_operating_temp_c"): vol.All(vol.Coerce(float), vol.Range(min=-40, max=40)),
                     vol.Optional("inverter_type"): vol.In(["", "inverter", "fixed_speed", "dual_stage"]),
                     vol.Optional("fuel_type"): vol.In(["", "electric", "gas", "oil", "propane", "dual_fuel"]),
                     vol.Optional("electric_type"): vol.In(["", "heat_pump", "resistance"]),
@@ -971,8 +967,11 @@ async def websocket_list_rooms(
                 )
             ],
         ),
-        # Interior boundaries toward rooms or virtual zones (control/zone_graph.py):
-        # exactly one neighbor id, conductance nominal in W/K, door state from a sensor.
+        # Interior boundaries toward room sections (control/zone_graph.py):
+        # exactly one neighbor room id, door state from a sensor. The tuning
+        # fields below are backend-owned (defaults when the panel omits them);
+        # neighbor_zone_id stays in the schema only so _validate_interior_
+        # boundaries can reject legacy clients with a clear message.
         vol.Optional("interior_boundaries"): vol.All(
             vol.Length(max=INTERIOR_BOUNDARIES_MAX),
             [
@@ -990,9 +989,7 @@ async def websocket_list_rooms(
                             vol.Coerce(float), vol.Range(min=0.01, max=1.0)
                         ),
                         vol.Optional("flow", default="auto"): vol.In(INTERIOR_BOUNDARY_FLOWS),
-                        vol.Optional("default_state", default=INTERIOR_DOOR_DEFAULT_STATE): vol.In(
-                            ["open", "closed"]
-                        ),
+                        vol.Optional("default_state", default=INTERIOR_DOOR_DEFAULT_STATE): vol.In(["open", "closed"]),
                         vol.Optional("label", default=""): str,
                     }
                 )
@@ -1180,6 +1177,19 @@ async def websocket_save_room(
             area_id,
         )
 
+    # Shared exterior-unit specs live on the compressor group, not on the
+    # head unit: a grouped device saved here keeps only its per-head fields
+    # (btu_head included), so a stale client cannot reintroduce divergent
+    # per-head values. Solo devices keep their specs as before.
+    group_members = {
+        eid for group in store.get_settings().get("compressor_groups") or [] for eid in group.get("members") or []
+    }
+    if group_members:
+        for dev in config.get("devices") or []:
+            if dev.get("entity_id") in group_members:
+                for key in COMPRESSOR_GROUP_SPEC_KEYS:
+                    dev.pop(key, None)
+
     old_valves = get_valve_entities((store.get_room(area_id) or {}).get("devices", []))
     room = await store.async_save_room(area_id, config)
     new_valves = get_valve_entities(room.get("devices", []))
@@ -1204,10 +1214,7 @@ async def websocket_save_room(
 
 def _valid_zone_id(zone_id: str) -> bool:
     return (
-        bool(zone_id)
-        and len(zone_id) <= 48
-        and zone_id[0].isalpha()
-        and all(c.isalnum() or c in "-_" for c in zone_id)
+        bool(zone_id) and len(zone_id) <= 48 and zone_id[0].isalpha() and all(c.isalnum() or c in "-_" for c in zone_id)
     )
 
 
@@ -1622,6 +1629,29 @@ async def websocket_get_settings(
                 vol.Optional("conflict_resolution", default=DEFAULT_CONFLICT_RESOLUTION): vol.In(CONFLICT_RESOLUTIONS),
                 vol.Optional("action_script", default=""): str,
                 vol.Optional("enforce_uniform_mode", default=False): bool,
+                # Shared exterior-unit nameplate (one outdoor unit/boiler for
+                # all members; btu_head stays per device). Same ranges as the
+                # per-device specs in rooms/save. Optional, no defaults:
+                # absent keys seed from the members' stored device specs.
+                vol.Optional("seer"): vol.All(vol.Coerce(float), vol.Range(min=1, max=40)),
+                vol.Optional("seer2"): vol.All(vol.Coerce(float), vol.Range(min=1, max=40)),
+                vol.Optional("btu_heating"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                vol.Optional("btu_cooling"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                vol.Optional("low_temp_btu"): vol.All(vol.Coerce(float), vol.Range(min=1000, max=200000)),
+                vol.Optional("low_temp_point_c"): vol.All(vol.Coerce(float), vol.Range(min=-40, max=40)),
+                vol.Optional("min_operating_temp_c"): vol.All(vol.Coerce(float), vol.Range(min=-40, max=40)),
+                vol.Optional("inverter_type"): vol.In(["", "inverter", "fixed_speed", "dual_stage"]),
+                vol.Optional("fuel_type"): vol.In(["", "electric", "gas", "oil", "propane", "dual_fuel"]),
+                vol.Optional("electric_type"): vol.In(["", "heat_pump", "resistance"]),
+                vol.Optional("heat_fuel"): vol.In(["", "heat_pump", "resistance", "gas", "oil", "propane"]),
+                vol.Optional("heat_fuel_aux"): vol.In(["", "heat_pump", "resistance", "gas", "oil", "propane"]),
+                vol.Optional("cool_fuel"): vol.In(["", "heat_pump", "gas", "oil", "propane"]),
+                vol.Optional("cool_eta_pct"): vol.All(vol.Coerce(float), vol.Range(min=1, max=200)),
+                vol.Optional("heat_active"): bool,
+                vol.Optional("heat_aux_active"): bool,
+                vol.Optional("cool_active"): bool,
+                vol.Optional("afue_pct"): vol.All(vol.Coerce(float), vol.Range(min=40, max=100)),
+                vol.Optional("burner_stages"): vol.In(["", "single_stage", "two_stage", "modulating"]),
             }
         ],
         # Time-of-Use tariff sources (the TOU manager reads them each cycle;
@@ -1954,6 +1984,12 @@ async def websocket_save_settings(
                         msg["id"], "invalid_tou_schedule", "'shift' needs direction and a delta 0.5-8"
                     )
                     return
+
+    if "compressor_groups" in changes:
+        # The group carries the shared exterior-unit specs: seed it from the
+        # members' stored values, strip the member devices, and materialize
+        # departing members - all in the store, before the settings merge.
+        changes["compressor_groups"] = await store.async_apply_compressor_groups(changes["compressor_groups"])
 
     settings = await store.async_save_settings(changes)
     if "sensor_frozen_check_enabled" in changes or "sensor_auto_calibrate_enabled" in changes:

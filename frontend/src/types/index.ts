@@ -283,6 +283,27 @@ export interface CompressorGroup {
   conflict_resolution: ConflictResolution;
   action_script: string;
   enforce_uniform_mode: boolean;
+  // Shared exterior-unit nameplate (one outdoor unit/boiler for all members).
+  // Mirrors the DeviceConfig spec fields except btu_head, which is per head unit.
+  seer?: number;
+  seer2?: number;
+  btu_heating?: number;
+  btu_cooling?: number;
+  low_temp_btu?: number;
+  low_temp_point_c?: number;
+  min_operating_temp_c?: number;
+  inverter_type?: "" | "inverter" | "fixed_speed" | "dual_stage";
+  fuel_type?: "" | "electric" | "gas" | "oil" | "propane" | "dual_fuel";
+  electric_type?: "" | "heat_pump" | "resistance";
+  afue_pct?: number;
+  burner_stages?: "" | "single_stage" | "two_stage" | "modulating";
+  heat_fuel?: "" | "heat_pump" | "resistance" | "gas" | "oil" | "propane";
+  heat_fuel_aux?: "" | "heat_pump" | "resistance" | "gas" | "oil" | "propane";
+  cool_fuel?: "" | "heat_pump" | "gas" | "oil" | "propane";
+  cool_eta_pct?: number;
+  heat_active?: boolean;
+  heat_aux_active?: boolean;
+  cool_active?: boolean;
 }
 
 /** How a room's ancillary heat source reports itself; "" auto-detects from the entity. */
@@ -297,35 +318,28 @@ export interface AncillarySource {
   label: string;
 }
 
-/** Interior boundary toward a room or a virtual zone (control/zone_graph.py). */
+/** Interior boundary toward another room section (control/zone_graph.py). */
 export type InteriorBoundaryKind = "opening" | "door";
 export type InteriorBoundaryFlow = "auto" | "linear" | "power_law";
 
 export interface InteriorBoundary {
   id: string;
-  /** Exactly one of the two names the other side of the edge. */
+  /** The room section on the other side of the edge. */
   neighbor_area_id?: string;
-  neighbor_zone_id?: string;
   kind: InteriorBoundaryKind;
   /** Door edges only: binary sensor that says open/closed. */
   sensor_entity?: string;
-  /** Nominal conductance in W/K; 0 = the default for the kind. Learned adjustment joins from M3. */
+  /**
+   * Backend-owned exchange tuning, kept in the type because stored values
+   * pass through untouched on save. The panel never sets these: absent or
+   * 0/auto means the backend default, then learning takes over.
+   */
   g_nominal_wk?: number;
-  /** Closed-door conductance as a fraction of the open value. */
   closed_factor?: number;
-  /** Exchange law; auto: openings and open doors use the ΔT^1.5 power law. */
   flow?: InteriorBoundaryFlow;
   /** Door without a readable sensor: assumed state. */
   default_state?: "open" | "closed";
   label?: string;
-}
-
-/** A virtual zone (hallway): no sensors, no devices, never controlled. */
-export interface ZoneInfo {
-  zone_id: string;
-  name?: string;
-  c_wh_per_k?: number | null;
-  alpha_out_wk?: number | null;
 }
 
 /** Aggregate-vs-per-source estimator comparison for the ancillary heat channels. */
@@ -653,10 +667,24 @@ export interface GlobalSettings {
   /** Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure, 5 response). */
   model_complexity?: number;
   /** Stored virtual zones (hallways) and the zone graph's live estimates. */
-  zones?: Record<string, { zone_id: string; name?: string; c_wh_per_k?: number | null; alpha_out_wk?: number | null }>;
+  zones?: Record<
+    string,
+    { zone_id: string; name?: string; c_wh_per_k?: number | null; alpha_out_wk?: number | null }
+  >;
   zone_graph?: {
-    zones: Record<string, { name: string; temp: number | null; alpha_out_wk?: number; boundaries: Array<{ other: string; kind: string; state: string; g_wk: number }> }>;
-    rooms: Record<string, Array<{ other: string; kind: string; state: string; g_wk: number; mirrored: boolean }>>;
+    zones: Record<
+      string,
+      {
+        name: string;
+        temp: number | null;
+        alpha_out_wk?: number;
+        boundaries: Array<{ other: string; kind: string; state: string; g_wk: number }>;
+      }
+    >;
+    rooms: Record<
+      string,
+      Array<{ other: string; kind: string; state: string; g_wk: number; mirrored: boolean }>
+    >;
   };
   hidden_rooms?: string[];
   prediction_enabled?: boolean;
