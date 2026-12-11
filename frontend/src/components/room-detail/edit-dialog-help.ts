@@ -163,6 +163,12 @@ export function coversHelp(lang: string) {
   </div>`;
 }
 
+export function boundariesHelp(lang: string) {
+  return html`<div slot="info">
+    <p>${localize("detail.boundaries.help_body", lang)}</p>
+  </div>`;
+}
+
 export function heatSourceHelp(lang: string) {
   return html`<div slot="info">
     <b>${localize("heat_source.help_title", lang)}</b><br />

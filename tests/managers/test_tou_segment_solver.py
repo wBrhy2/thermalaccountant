@@ -30,7 +30,10 @@ from custom_components.thermalaccountant.managers.tou_manager import (
     _capacity_ratio,
     _cop_at,
     _device_specs,
+    _effective_price,
     _efficiency_at,
+    _fuel_cost_for,
+    _normalize_fuel_specs,
     _partload_penalty,
 )
 from custom_components.thermalaccountant.managers.tou_segment_solver import (
@@ -332,6 +335,98 @@ def test_fuel_efficiency_dispatch() -> None:
 
     # Heat pump default is untouched by the fuel dispatch.
     assert _efficiency_at(0.0, {}, 21.0) < _efficiency_at(10.0, {}, 21.0)
+
+
+def test_three_slot_aux_switchover() -> None:
+    resistance_aux = {
+        "heat_fuel": "heat_pump",
+        "heat_fuel_aux": "resistance",
+        "min_operating_temp_c": -5.0,
+    }
+    # Below the cutoff the resistance aux carries the heat at eta 1.0.
+    assert _efficiency_at(-10.0, resistance_aux, 21.0) == pytest.approx(1.0)
+    assert _efficiency_at(10.0, resistance_aux, 21.0) > 2.0
+
+    gas_aux = {
+        "heat_fuel": "heat_pump",
+        "heat_fuel_aux": "gas",
+        "afue_pct": 95.0,
+        "min_operating_temp_c": -5.0,
+    }
+    assert _efficiency_at(-10.0, gas_aux, 21.0) == pytest.approx(0.95)
+    assert _efficiency_at(10.0, gas_aux, 21.0) > 2.0
+
+    settings = {"fuel_costs": {"gas": 0.05}}
+    # The typed gas cost applies only in the aux band.
+    assert _fuel_cost_for(gas_aux, settings, "heat", -10.0) == pytest.approx(0.05)
+    assert _fuel_cost_for(gas_aux, settings, "heat", 10.0) is None
+
+
+def test_three_slot_active_flags_gate_pricing() -> None:
+    inactive_gas = {"heat_fuel": "gas", "afue_pct": 96.0, "heat_active": False}
+    # Heat falls back to the generic heat-pump proxy, not the AFUE constant.
+    assert _efficiency_at(0.0, inactive_gas, 21.0) > 2.0
+    assert _fuel_cost_for(inactive_gas, {"fuel_costs": {"gas": 0.05}}, "heat") is None
+
+    inactive_cool = {"cool_fuel": "gas", "cool_eta_pct": 150.0, "cool_active": False}
+    assert _efficiency_at(35.0, inactive_cool, 24.0, "cool") > 2.0
+
+
+def test_three_slot_fuel_fired_cooling_and_split() -> None:
+    fuel_cool = {"cool_fuel": "propane", "cool_eta_pct": 150.0}
+    assert _efficiency_at(35.0, fuel_cool, 24.0, "cool") == pytest.approx(1.5)
+
+    split = {
+        "heat_fuel": "gas",
+        "afue_pct": 96.0,
+        "cool_fuel": "heat_pump",
+        "seer2": 16.0,
+    }
+    assert _efficiency_at(-10.0, split, 21.0) == pytest.approx(0.96)
+    assert _efficiency_at(35.0, split, 24.0, "cool") > 2.0
+
+    # Fuel-fired cooling prices from its typed cost over cool_eta_pct,
+    # against the shared reference mean of electricity and fuel costs.
+    settings = {"fuel_costs": {"gas": 0.05}, "tou_price_history": {"off": {"rate": 0.1}}}
+    weight = _effective_price(1.0, {"cool_fuel": "gas", "cool_eta_pct": 150.0}, settings, 35.0, 24.0, "cool")
+    assert weight == pytest.approx((0.05 / 1.5) / 0.075)
+    # Inactive cool slot falls back to the electric COP path (capped COP 10).
+    inactive = {"cool_fuel": "gas", "cool_eta_pct": 150.0, "cool_active": False}
+    assert _effective_price(1.0, inactive, settings, 35.0, 24.0, "cool") == pytest.approx(0.1)
+
+
+def test_normalize_preserves_nameplate_specs() -> None:
+    normalized = _normalize_fuel_specs({"fuel_type": "gas", "afue_pct": 96.0, "seer2": 16.0})
+    assert normalized["heat_fuel"] == "gas"
+    assert normalized["heat_fuel_aux"] == ""
+    assert normalized["cool_fuel"] == ""
+    assert normalized["afue_pct"] == 96.0
+    assert normalized["seer2"] == 16.0
+
+    dual = _normalize_fuel_specs({"fuel_type": "dual_fuel", "afue_pct": 95.0})
+    assert dual["heat_fuel"] == "gas"
+    assert dual["cool_fuel"] == "heat_pump"
+    assert dual["afue_pct"] == 95.0
+
+
+def test_device_specs_carries_three_slot_keys() -> None:
+    specs = _device_specs(
+        {
+            "devices": [
+                {"entity_id": "climate.ac", "type": "ac"},
+                {
+                    "entity_id": "climate.hp",
+                    "type": "ac",
+                    "heat_fuel": "resistance",
+                    "heat_active": False,
+                    "cool_eta_pct": 120.0,
+                },
+            ]
+        }
+    )
+    assert specs["heat_fuel"] == "resistance"
+    assert specs["heat_active"] is False
+    assert specs["cool_eta_pct"] == 120.0
 
 
 def test_partload_penalty_burner_shapes() -> None:

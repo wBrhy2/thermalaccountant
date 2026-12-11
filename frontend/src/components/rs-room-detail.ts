@@ -40,6 +40,7 @@ import "./shared/rs-list-card";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
 import {
+  boundariesHelp,
   coversHelp,
   devicesHelp,
   editDialogHelpStyles,
@@ -1307,6 +1308,7 @@ export class RsRoomDetail extends LitElement {
           .error=${this._error}
           @rs-dialog-closed=${this._closeEdit}
         >
+          ${boundariesHelp(lang)}
           <rs-boundaries-section
             .hass=${this.hass}
             .areaId=${this.area.area_id}

@@ -223,6 +223,21 @@
   "detail.boundaries.state_closed": "closed",
   "detail.boundaries.state_unknown": "state unknown",
   "detail.boundaries.state_default": "assumed {state}",
+  "detail.boundaries.to": "to",
+  "detail.boundaries.zone_suffix": "zone",
+  "detail.boundaries.g_default": "default",
+  "detail.boundaries.declared_in": "Declared in {name} - edit there",
+  "detail.boundaries.mirrored_hint": "These connections are declared from the other room. They count here too, but can only be edited there, so they are left out of the pickers.",
+  "detail.boundaries.new_connection": "New connection",
+  "detail.boundaries.flow": "Exchange law",
+  "detail.boundaries.flow_auto": "Auto",
+  "detail.boundaries.flow_power_law": "Power law",
+  "detail.boundaries.flow_linear": "Linear",
+  "detail.boundaries.default_state": "Assumed state without sensor",
+  "detail.boundaries.rooms_group": "Rooms",
+  "detail.boundaries.zones_group": "Zones",
+  "detail.boundaries.zone_temp_value": "{temp} °C",
+  "detail.boundaries.help_body": "Each connection is declared once, on one side. The other room sees it too and cannot declare it again - edit it on the side that declares it, which the row names. An opening is a doorless connection that always exchanges heat. A door exchanges at full conductance while open and at the closed fraction while closed, following its sensor; without a sensor the assumed state applies. Conductance 0 means the default (60 W/K for an opening, 80 W/K for an open door). A hallway or zone is a virtual neighbor with no sensors or devices of its own; its temperature is estimated from the rooms connected to it.",
   "covers.auto_control": "Control covers automatically",
   "covers.auto_control_hint": "Off: ThermalAccountant does not move the covers at all, not by schedule and not at night either.",
   "covers.deploy_threshold": "Deploy threshold",
@@ -337,19 +352,6 @@
   "settings.control_mode_simple": "Simple (on/off)",
   "settings.control_mode_rhc": "Predictive (RHC)",
   "settings.control_mode_hint": "Predictive: ThermalAccountant plans with the learned room model. While it is still learning, it simply switches on and off. Simple: always just on and off. The model keeps learning anyway, and the covers then use a simpler sun estimate.",
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   "settings.weather_entity": "Weather forecast",
   "settings.weather_entity_hint": "Optional. Gives the outdoor temperature for the next hours and steps in when the outdoor sensor fails.",
@@ -717,6 +719,8 @@
   "devices.heat_fuel": "Heating fuel",
   "devices.heat_fuel_aux": "Aux heating fuel",
   "devices.cool_fuel": "Cooling fuel",
+  "devices.fuel_heat_pump": "Heat pump",
+  "devices.fuel_resistance": "Resistance",
   "devices.cool_eta_pct": "Cooling efficiency %",
   "devices.heat_active": "Active for pricing",
   "devices.heat_aux_active": "Aux active for pricing",
