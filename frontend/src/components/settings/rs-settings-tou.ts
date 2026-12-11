@@ -103,6 +103,10 @@ export class RsSettingsTou extends RsSettingsBase {
   @property({ type: Boolean }) public touArriveSolver = true;
   /** COP-aware block pricing from device nameplate specs (phase 2). */
   @property({ type: Boolean }) public touCopWeighting = false;
+  /** Typed fuel costs ($/input-kWh) for gas/oil/propane devices. */
+  @property({ attribute: false }) public touFuelCosts: Partial<
+    Record<"gas" | "oil" | "propane", number>
+  > = {};
   @state() private _fineTuneOpen = false;
 
   static styles = [
@@ -629,6 +633,11 @@ export class RsSettingsTou extends RsSettingsBase {
                           this._fire("touCopWeighting", e.detail)}
                       ></rs-list-row>
                       <div class="hint">${localize("tou.cop_weighting_hint", l)}</div>
+                      <div class="section-label">${localize("tou.fuel_prices", l)}</div>
+                      <div class="hint">${localize("tou.fuel_prices_hint", l)}</div>
+                      ${this._fuelCostField("gas", "tou.fuel_gas")}
+                      ${this._fuelCostField("oil", "tou.fuel_oil")}
+                      ${this._fuelCostField("propane", "tou.fuel_propane")}
                     `
                   : nothing
               }
@@ -636,6 +645,26 @@ export class RsSettingsTou extends RsSettingsBase {
           : nothing
       }
     `;
+  }
+
+  private _fuelCostField(fuel: "gas" | "oil" | "propane", labelKey: TranslationKey) {
+    const l = this.hass.language;
+    return html`<rs-number-field
+      allow-empty
+      .hass=${this.hass}
+      .label=${localize(labelKey, l)}
+      suffix="$/kWh"
+      .step=${0.001}
+      .min=${0}
+      .max=${10}
+      .value=${this.touFuelCosts[fuel] ?? null}
+      @value-changed=${(e: CustomEvent<{ value: number | null }>) => {
+        const updated = { ...this.touFuelCosts };
+        if (e.detail.value === null) delete updated[fuel];
+        else updated[fuel] = e.detail.value;
+        this._fire("touFuelCosts", updated);
+      }}
+    ></rs-number-field>`;
   }
 
   private _radioOption(

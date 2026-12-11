@@ -983,12 +983,20 @@ export class RsDeviceSection extends LitElement {
     </div>`;
   }
 
-  /** Nameplate specs (SEER/BTU/inverter/low-temp) feeding COP/capacity modeling. */
+  /** Nameplate specs (fuel/SEER/BTU/AFUE/staging) feeding efficiency modeling. */
   private _renderSpecsGroup(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
+    const fuel = device.fuel_type ?? "";
+    const electricType = device.electric_type ?? "";
+    const fuelBurning = fuel === "gas" || fuel === "oil" || fuel === "propane";
+    const showAfue = fuelBurning || fuel === "dual_fuel";
+    const showBurner = showAfue || electricType === "resistance";
+    const showSeer =
+      fuel === "" || fuel === "dual_fuel" || (fuel === "electric" && electricType !== "resistance");
     const num = (
-      key: "seer2" | "seer" | "btu_heating" | "btu_cooling" | "btu_head" | "low_temp_btu",
+      key:
+        "seer2" | "seer" | "btu_heating" | "btu_cooling" | "btu_head" | "low_temp_btu" | "afue_pct",
       labelKey: TranslationKey,
       suffix: string,
       step: number,
@@ -1019,31 +1027,102 @@ export class RsDeviceSection extends LitElement {
         @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
           this._onDeviceSpecChange(id, key, e.detail.value)}
       ></rs-number-field>`;
+    const choice = (
+      key: "fuel_type" | "electric_type" | "inverter_type" | "burner_stages",
+      labelKey: TranslationKey,
+      options: { value: string; labelKey: TranslationKey }[],
+      value: string,
+    ) =>
+      html`<rs-field .label=${localize(labelKey, l)}>
+        ${this._choice(
+          localize(labelKey, l),
+          options.map((o) => ({ value: o.value, label: localize(o.labelKey, l) })),
+          value,
+          (v) => this._onEnumSpecChange(id, key, v),
+        )}
+      </rs-field>`;
     return html`<div class="group">
       <h4 class="group-title">${localize("devices.group_specs", l)}</h4>
       <p class="note">${localize("devices.specs_hint", l)}</p>
-      ${num("seer2", "devices.seer2", "", 0.1, 1, 40)}
-      ${num("seer", "devices.seer", "", 0.1, 1, 40)}
+      ${choice(
+        "fuel_type",
+        "devices.fuel_type",
+        [
+          { value: "", labelKey: "devices.fuel_unknown" },
+          { value: "electric", labelKey: "devices.fuel_electric" },
+          { value: "gas", labelKey: "devices.fuel_gas" },
+          { value: "oil", labelKey: "devices.fuel_oil" },
+          { value: "propane", labelKey: "devices.fuel_propane" },
+          { value: "dual_fuel", labelKey: "devices.fuel_dual" },
+        ],
+        fuel,
+      )}
+      ${
+        fuel === "" || fuel === "electric"
+          ? choice(
+              "electric_type",
+              "devices.electric_type",
+              [
+                { value: "", labelKey: "devices.electric_unknown" },
+                { value: "heat_pump", labelKey: "devices.electric_heat_pump" },
+                { value: "resistance", labelKey: "devices.electric_resistance" },
+              ],
+              electricType,
+            )
+          : nothing
+      }
+      ${showSeer ? num("seer2", "devices.seer2", "", 0.1, 1, 40) : nothing}
+      ${showSeer ? num("seer", "devices.seer", "", 0.1, 1, 40) : nothing}
       ${num("btu_heating", "devices.btu_heating", "BTU/h", 500, 1000, 200000)}
-      ${num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000)}
-      ${num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000)}
-      ${num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000)}
-      ${temp("low_temp_point_c", "devices.low_temp_point")}
-      ${temp("min_operating_temp_c", "devices.min_operating_temp")}
-      <rs-field .label=${localize("devices.inverter_type", l)}>
-        ${this._choice(
-          localize("devices.inverter_type", l),
-          [
-            { value: "", label: localize("devices.inverter_type_unknown", l) },
-            { value: "inverter", label: localize("devices.inverter_type_inverter", l) },
-            { value: "fixed_speed", label: localize("devices.inverter_type_fixed_speed", l) },
-            { value: "dual_stage", label: localize("devices.inverter_type_dual_stage", l) },
-          ],
-          device.inverter_type ?? "",
-          (v) => this._onInverterTypeChange(id, v),
-        )}
-      </rs-field>
+      ${showSeer ? num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000) : nothing}
+      ${showSeer ? num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000) : nothing}
+      ${showAfue ? num("afue_pct", "devices.afue_pct", "%", 0.5, 40, 100) : nothing}
+      ${
+        showBurner
+          ? choice(
+              "burner_stages",
+              "devices.burner_stages",
+              [
+                { value: "", labelKey: "devices.burner_unknown" },
+                { value: "single_stage", labelKey: "devices.burner_single" },
+                { value: "two_stage", labelKey: "devices.burner_two" },
+                { value: "modulating", labelKey: "devices.burner_modulating" },
+              ],
+              device.burner_stages ?? "",
+            )
+          : nothing
+      }
+      ${
+        showSeer
+          ? choice(
+              "inverter_type",
+              "devices.inverter_type",
+              [
+                { value: "", labelKey: "devices.inverter_type_unknown" },
+                { value: "inverter", labelKey: "devices.inverter_type_inverter" },
+                { value: "fixed_speed", labelKey: "devices.inverter_type_fixed_speed" },
+                { value: "dual_stage", labelKey: "devices.inverter_type_dual_stage" },
+              ],
+              device.inverter_type ?? "",
+            )
+          : nothing
+      }
+      ${showSeer ? num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000) : nothing}
+      ${showSeer ? temp("low_temp_point_c", "devices.low_temp_point") : nothing}
+      ${showSeer ? temp("min_operating_temp_c", "devices.min_operating_temp") : nothing}
     </div>`;
+  }
+
+  private _onEnumSpecChange(entityId: string, key: string, value: string) {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        const updated = { ...d } as Record<string, unknown>;
+        if (value === "") delete updated[key];
+        else updated[key] = value;
+        return updated as unknown as DeviceConfig;
+      }),
+    );
   }
 
   private _onDeviceSpecChange(entityId: string, key: string, value: number | null) {
@@ -1054,18 +1133,6 @@ export class RsDeviceSection extends LitElement {
         if (value === null || value === undefined || Number.isNaN(value)) delete updated[key];
         else updated[key] = value;
         return updated as unknown as DeviceConfig;
-      }),
-    );
-  }
-
-  private _onInverterTypeChange(entityId: string, value: string) {
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        const updated = { ...d };
-        if (value === "") delete updated.inverter_type;
-        else updated.inverter_type = value as NonNullable<DeviceConfig["inverter_type"]>;
-        return updated;
       }),
     );
   }

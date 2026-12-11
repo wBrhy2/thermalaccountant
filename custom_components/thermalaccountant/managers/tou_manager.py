@@ -65,6 +65,8 @@ from ..const import (
     TOU_ARRIVAL_EXPONENT_CAP,
     TOU_LAST_RATE_TIER_MAX_AGE_S,
     TOU_LEVEL_HOLD_S,
+    TOU_MULTIPLIER_CAP,
+    TOU_MULTIPLIER_FLOOR,
     TOU_PARK_PRIORITY,
     TOU_PRICE_HISTORY_SAVE_MIN_INTERVAL_S,
     TOU_PRICE_HISTORY_WINDOW_S,
@@ -83,6 +85,7 @@ from ..const import (
     TOU_TIMELINE_HORIZON_MINUTES,
     TOU_WEEKDAYS,
     TargetTemps,
+    energy_cost_reference,
     tier_entry,
     tou_cost_for_tier,
     tou_price_multiplier,
@@ -174,7 +177,24 @@ DEVICE_SPEC_KEYS = (
     "low_temp_point_c",
     "min_operating_temp_c",
     "inverter_type",
+    "fuel_type",
+    "electric_type",
+    "afue_pct",
+    "burner_stages",
 )
+
+#: Fuels whose heat is priced from a typed fuel cost, not the tariff.
+_FUEL_BURNING = ("gas", "oil", "propane")
+
+
+def _fuel_type(specs: dict[str, Any]) -> str:
+    """Declared fuel ('' = unspecified, treated as electric heat pump)."""
+    return str(specs.get("fuel_type") or "")
+
+
+def _is_resistance(specs: dict[str, Any]) -> bool:
+    """Electric resistance heat (eta = 1) vs heat-exchange heat pump (COP)."""
+    return _fuel_type(specs) == "electric" and str(specs.get("electric_type") or "") == "resistance"
 
 
 def _device_specs(room: dict[str, Any]) -> dict[str, Any]:
@@ -210,7 +230,13 @@ def _cop_eta(specs: dict[str, Any]) -> float:
 
 
 def _capacity_ratio(t_out_c: float, specs: dict[str, Any]) -> float:
-    """Heating capacity vs the 47 F (8.3 C) rating, from the low-temp point."""
+    """Heating capacity vs the 47 F (8.3 C) rating, from the low-temp point.
+
+    Fuel-burning and resistance heat deliver rated output regardless of
+    outdoor temperature: ratio stays 1.0.
+    """
+    if _fuel_type(specs) in (*_FUEL_BURNING, "dual_fuel") or _is_resistance(specs):
+        return 1.0
     low_btu = _spec_float(specs, "low_temp_btu")
     rated = _spec_float(specs, "btu_heating") or _spec_float(specs, "btu_head")
     low_pt = _spec_float(specs, "low_temp_point_c")
@@ -225,22 +251,108 @@ def _capacity_ratio(t_out_c: float, specs: dict[str, Any]) -> float:
     return ratio_low + (1.0 - ratio_low) * frac
 
 
-def _cop_at(t_out_c: float, specs: dict[str, Any], t_hot_c: float, mode: str = "heat") -> float:
-    """Carnot-scaled COP at outdoor temp (heating: hot side t_hot_c)."""
-    eta = _cop_eta(specs)
-    if mode == "cool":
-        t_cold_k = t_hot_c + 273.15
-        lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
-        cop = eta * t_cold_k / lift
-    else:
+def _efficiency_at(t_out_c: float, specs: dict[str, Any], t_hot_c: float, mode: str = "heat") -> float:
+    """Delivered-heat efficiency at outdoor temp, by fuel and mode.
+
+    - Fuel-burning heat (gas/oil/propane, dual-fuel heat): AFUE, constant.
+    - Electric resistance heat: 1.0, constant.
+    - Heat pump (default electric): Carnot-scaled COP curve, SEER2-anchored
+      eta, low-temp capacity derate. Cooling mirrors it; a pure fuel-burning
+      device has no cooling efficiency to model (neutral 1.0).
+    """
+    fuel = _fuel_type(specs)
+    if mode == "heat":
+        if fuel in _FUEL_BURNING or fuel == "dual_fuel":
+            afue = _spec_float(specs, "afue_pct")
+            eta = 0.80 if afue is None else min(max(afue / 100.0, 0.4), 1.0)
+            return eta
+        if _is_resistance(specs):
+            return 1.0
+        eta = _cop_eta(specs)
         t_hot_k = t_hot_c + 273.15
         lift = max(t_hot_k - (t_out_c + 273.15), 1.0)
         cop = eta * (t_hot_k / lift) * (0.7 + 0.3 * _capacity_ratio(t_out_c, specs))
+        return min(max(cop, 0.8), 10.0)
+    # cooling
+    if fuel in _FUEL_BURNING:
+        return 1.0
+    if _is_resistance(specs) and not (_spec_float(specs, "seer2") or _spec_float(specs, "seer")):
+        return 1.0
+    eta = _cop_eta(specs)
+    t_cold_k = t_hot_c + 273.15
+    lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+    cop = eta * t_cold_k / lift
     return min(max(cop, 0.8), 10.0)
 
 
+def _cop_at(t_out_c: float, specs: dict[str, Any], t_hot_c: float, mode: str = "heat") -> float:
+    """COP at outdoor temp (heating: hot side t_hot_c); see _efficiency_at."""
+    return _efficiency_at(t_out_c, specs, t_hot_c, mode)
+
+
+def _fuel_cost_for(specs: dict[str, Any], settings: dict[str, Any], mode: str) -> float | None:
+    """Typed $/input-kWh cost for fuel-burning heat, or None (electric/unpriced)."""
+    if mode != "heat":
+        return None
+    fuel = _fuel_type(specs)
+    if fuel not in (*_FUEL_BURNING, "dual_fuel"):
+        return None
+    key = "gas" if fuel == "dual_fuel" else fuel
+    costs = settings.get("fuel_costs")
+    if not isinstance(costs, dict):
+        return None
+    value = costs.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _effective_price(
+    base_multiplier: float,
+    specs: dict[str, Any],
+    settings: dict[str, Any],
+    t_out_c: float | None,
+    t_hot_c: float,
+    mode: str,
+) -> float:
+    """Per-block price weight: fuel cost / efficiency, unified $/kWh accounting.
+
+    Fuel-burning heat is priced from its typed fuel cost per delivered kWh
+    against the shared cost reference (unpriced fuel inherits the average,
+    so its weight is flat). Electric heat divides the tariff multiplier by
+    COP (heat pump) or 1.0 (resistance).
+    """
+    fuel_cost = _fuel_cost_for(specs, settings, mode)
+    if fuel_cost is not None:
+        eta = _efficiency_at(t_out_c if t_out_c is not None else 0.0, specs, t_hot_c, mode)
+        reference = energy_cost_reference(settings)
+        if reference > 0 and eta > 0:
+            weight = (fuel_cost / eta) / reference
+            return min(max(weight, TOU_MULTIPLIER_FLOOR), TOU_MULTIPLIER_CAP)
+        return base_multiplier
+    if t_out_c is None:
+        return base_multiplier
+    eta = _efficiency_at(t_out_c, specs, t_hot_c, mode)
+    return base_multiplier / eta if eta > 0 else base_multiplier
+
+
 def _partload_penalty(specs: dict[str, Any]) -> Callable[[float], float] | None:
-    """Efficiency penalty vs power fraction, by compressor type (or None)."""
+    """Efficiency penalty vs power fraction, by modulation type (or None).
+
+    Burner staging (fuel-burning and resistance heat) wins over compressor
+    type: single-stage prefers completing blocks (the fixed-speed shape),
+    two-stage has a mild mid-load sweet spot, modulating is inverter-like
+    with a turndown penalty at very low fire.
+    """
+    burner = str(specs.get("burner_stages") or "")
+    if burner == "single_stage":
+        return lambda f: 1.0 + 0.6 * (1.0 - f)
+    if burner == "two_stage":
+        return lambda f: 1.0 + 0.25 * (f - 0.65) ** 2
+    if burner == "modulating":
+        return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2 + 1.2 * max(0.0, 0.35 - f)
+    if _is_resistance(specs):
+        return lambda f: 1.0 + 0.6 * (1.0 - f)
     kind = str(specs.get("inverter_type") or "")
     if kind == "inverter":
         return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2
@@ -2152,7 +2264,7 @@ class TouManager:
                     if t_out_b is None:
                         t_out_b = dyn.t_out
                     t_hot_side = comfort_heat if side_name == "heat" else comfort_cool
-                    price = price / _cop_at(t_out_b, cop_specs, t_hot_side, side_name)
+                    price = _effective_price(price, cop_specs, settings, t_out_b, t_hot_side, side_name)
                 segs.append(SolverSegment(start=lo, end=hi, price=price))
             return segs
 
@@ -2602,8 +2714,7 @@ class TouManager:
                 value = tou_price_multiplier(timeline.tier_at(ts), settings, timeline.rate_at(ts))
                 if cop_on:
                     t_out_b = _forecast_temp_at(points, ts, start_ts)
-                    if t_out_b is not None:
-                        value = value / _cop_at(t_out_b, specs, t_hot, "heat")
+                    value = _effective_price(value, specs, settings, t_out_b, t_hot, "heat")
                 values.append(value)
             if cop_on and values:
                 mean = sum(values) / len(values)

@@ -3318,6 +3318,27 @@ async def test_device_spec_fields_schema():
     assert dev["btu_heating"] == 24000.0
     assert dev["low_temp_point_c"] == -15.0
     assert dev["inverter_type"] == "inverter"
+    fuel_dev = _validate(
+        {
+            "entity_id": "climate.furnace",
+            "type": "ac",
+            "fuel_type": "gas",
+            "afue_pct": 96,
+            "burner_stages": "modulating",
+            "btu_heating": 60000,
+        }
+    )
+    assert fuel_dev["fuel_type"] == "gas"
+    assert fuel_dev["afue_pct"] == 96.0
+    assert fuel_dev["burner_stages"] == "modulating"
+    resistance = _validate(
+        {"entity_id": "climate.baseboard", "type": "ac", "fuel_type": "electric", "electric_type": "resistance"}
+    )
+    assert resistance["electric_type"] == "resistance"
+    with pytest.raises(vol.Invalid):
+        _validate({"entity_id": "climate.ac", "type": "ac", "fuel_type": "plasma"})
+    with pytest.raises(vol.Invalid):
+        _validate({"entity_id": "climate.ac", "type": "ac", "afue_pct": 120})
     # Absent specs stay absent (no defaults injected).
     bare = _validate({"entity_id": "climate.ac", "type": "ac"})
     assert "seer2" not in bare

@@ -251,6 +251,10 @@ export interface DeviceConfig {
   low_temp_point_c?: number; // rating-point outdoor temp stored in °C
   min_operating_temp_c?: number; // unit cut-out below this (°C stored)
   inverter_type?: "" | "inverter" | "fixed_speed" | "dual_stage";
+  fuel_type?: "" | "electric" | "gas" | "oil" | "propane" | "dual_fuel";
+  electric_type?: "" | "heat_pump" | "resistance"; // heat exchange (COP) vs resistive (eta 1.0)
+  afue_pct?: number; // fuel-burning efficiency, percent (nameplate AFUE)
+  burner_stages?: "" | "single_stage" | "two_stage" | "modulating";
 }
 
 export type ConflictResolution =
@@ -699,6 +703,7 @@ export interface GlobalSettings {
   tou_price_weighting?: boolean;
   tou_arrive_solver?: boolean;
   tou_cop_weighting?: boolean;
+  fuel_costs?: Partial<Record<"gas" | "oil" | "propane", number>>;
   tou_peak_threshold?: number | null;
   tou_mid_threshold?: number | null;
   tou_ultra_threshold?: number | null;

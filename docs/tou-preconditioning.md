@@ -137,17 +137,25 @@ nameplate specs (below) when set.
 ## Device nameplate specs
 
 Each AC device tile (room page, device settings) can carry optional
-nameplate specs: SEER/SEER2, heating and cooling BTU/h for the compressor
-(outdoor unit), head-unit BTU/h where it differs, heating BTU/h at a
-low-temperature rating point, the minimum operating temperature, and the
-compressor type (inverter, fixed-speed, dual-stage).
+nameplate specs, starting with the fuel type: electric, gas, oil, propane,
+or dual-fuel (gas heat, electric cooling). Electric heat is further split
+into heat pump (heat exchange, COP varies with outdoor temperature) and
+resistance (eta exactly 1.0 at every temperature).
 
 They feed the efficiency model only; control targets do not depend on them.
-SEER2 anchors the COP curve's efficiency factor, the low-temp point shapes
-capacity (and therefore COP) falloff in deep cold, and the compressor type
-shapes part-load efficiency in the solver's allocation: inverter units
-prefer steady mid-load runs, fixed-speed units prefer completing blocks
-over dithering at low duty. Blank fields keep the generic model.
+For heat pumps, SEER2 anchors the COP curve's efficiency factor and the
+low-temperature BTU point shapes capacity (and therefore COP) falloff in
+deep cold. Fuel-burning heat instead uses its AFUE rating (constant
+delivered efficiency, no outdoor falloff, capacity flat), priced from the
+typed fuel costs in `Settings -> Energy price` (per input kWh; conversions:
+$/GJ divided by 3.6, $/therm by 29.3, $/m³ gas by roughly 10.5). Compressor
+inverter type and burner staging (single-stage, two-stage, modulating)
+shape part-load efficiency in the solver's allocation: inverter and
+modulating units prefer steady mid-load runs, fixed-speed and single-stage
+units prefer completing blocks over dithering at low duty. Blank fields
+keep the generic model. One accounting scale prices every fuel: delivered
+cost per kWh divided by the shared cost reference, electric and fuel-burning
+alike.
 
 ## Tariff rules (device card)
 

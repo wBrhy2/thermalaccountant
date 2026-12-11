@@ -21,6 +21,7 @@ from custom_components.thermalaccountant.const import (
     TOU_TIER_PEAK,
     TOU_TIER_ULTRA_LOW,
     TargetTemps,
+    _positive_known_costs,
 )
 from custom_components.thermalaccountant.managers.tou_manager import (
     TouManager,
@@ -29,6 +30,8 @@ from custom_components.thermalaccountant.managers.tou_manager import (
     _capacity_ratio,
     _cop_at,
     _device_specs,
+    _efficiency_at,
+    _partload_penalty,
 )
 from custom_components.thermalaccountant.managers.tou_segment_solver import (
     MAX_SWEEPS,
@@ -307,6 +310,86 @@ def test_cop_anchors_and_capacity_ratio() -> None:
     assert _cop_at(-15.0, specs, 21.0) / _cop_at(-15.0, {}, 21.0) == pytest.approx(0.33, abs=0.05)
     # Colder outdoors always mean worse heating COP.
     assert _cop_at(0.0, specs, 21.0) < _cop_at(10.0, specs, 21.0)
+
+
+def test_fuel_efficiency_dispatch() -> None:
+    gas = {"fuel_type": "gas", "afue_pct": 96.0}
+    # AFUE is constant across outdoor temperature (no heat-pump falloff).
+    assert _efficiency_at(-15.0, gas, 21.0) == pytest.approx(0.96)
+    assert _efficiency_at(10.0, gas, 21.0) == pytest.approx(0.96)
+    assert _capacity_ratio(-15.0, gas) == 1.0
+    # Unrated fuel-burning defaults to a legacy 80% furnace.
+    assert _efficiency_at(0.0, {"fuel_type": "oil"}, 21.0) == pytest.approx(0.80)
+
+    dual = {"fuel_type": "dual_fuel", "afue_pct": 95.0, "seer2": 16.0}
+    assert _efficiency_at(-10.0, dual, 21.0) == pytest.approx(0.95)  # heat: gas
+    assert _efficiency_at(35.0, dual, 24.0, "cool") > 2.0  # cool: heat pump COP
+
+    resistance = {"fuel_type": "electric", "electric_type": "resistance"}
+    assert _efficiency_at(-10.0, resistance, 21.0) == pytest.approx(1.0)
+    assert _efficiency_at(10.0, resistance, 21.0) == pytest.approx(1.0)
+    assert _capacity_ratio(-10.0, resistance) == 1.0
+
+    # Heat pump default is untouched by the fuel dispatch.
+    assert _efficiency_at(0.0, {}, 21.0) < _efficiency_at(10.0, {}, 21.0)
+
+
+def test_partload_penalty_burner_shapes() -> None:
+    single = _partload_penalty({"burner_stages": "single_stage"})
+    assert single is not None and single(0.1) > single(0.9)
+    modulating = _partload_penalty({"burner_stages": "modulating"})
+    assert modulating is not None and modulating(0.1) > modulating(0.6)
+    # Resistance without staging info behaves like fixed-speed electric.
+    resistance = _partload_penalty({"fuel_type": "electric", "electric_type": "resistance"})
+    assert resistance is not None and resistance(0.1) > resistance(0.9)
+    assert _partload_penalty({}) is None
+
+
+def test_fuel_costs_join_known_costs() -> None:
+    settings = {
+        "tou_price_history": {"off": {"rate": 0.1}},
+        "fuel_costs": {"gas": 0.05, "oil": 0.09, "propane": 0.0},
+    }
+    costs = _positive_known_costs(settings)
+    assert 0.1 in costs and 0.05 in costs and 0.09 in costs
+    assert 0.0 not in costs  # typed zero is not a positive known cost
+
+
+def test_cop_builder_gas_room_flat_across_outdoor() -> None:
+    mgr = TouManager(_make_hass())
+    now = time.time()
+    mgr._timeline = TouTimeline(
+        [TouSegment(start=now, end=now + 16 * 3600.0, tier=TOU_TIER_OFF, rate=0.1)],
+        current_tier=TOU_TIER_OFF,
+        current_rate=0.1,
+    )
+    room = _room(
+        tou_store_enabled=True,
+        comfort_heat=21.0,
+        devices=[
+            {
+                "entity_id": "climate.furnace",
+                "type": "ac",
+                "role": "auto",
+                "fuel_type": "gas",
+                "afue_pct": 96.0,
+                "burner_stages": "modulating",
+            }
+        ],
+    )
+    settings = {
+        "tou_cop_weighting": True,
+        "fuel_costs": {"gas": 0.05},
+        "tou_price_history": {"off": {"rate": 0.1}},
+    }
+    forecast = [{"temperature": 10.0}, {"temperature": -10.0}]
+    builder = mgr.make_price_series_builder(room, settings, outdoor_forecast=forecast)
+    assert builder is not None
+    values = builder(now, 2, 60.0)
+    # Gas efficiency is outdoor-independent: both blocks weigh the same.
+    assert values[0] == pytest.approx(values[1])
+    # Delivered cost: (0.05/0.96) / mean-known ((0.1+0.05)/2) = 0.694, normalized to mean 1.
+    assert values[0] == pytest.approx(1.0)
 
 
 # ---------------------------------------------------------------------------

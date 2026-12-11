@@ -743,6 +743,12 @@ def _positive_known_costs(settings: dict[str, Any]) -> list[float]:
         cost = entry.get("cost")
         if _is_number(cost) and float(cost) > 0:
             costs.append(float(cost))
+    # Typed fuel costs ($/input-kWh) join the same delivered-energy scale.
+    fuel_costs = settings.get("fuel_costs")
+    if isinstance(fuel_costs, dict):
+        for value in fuel_costs.values():
+            if _is_number(value) and float(value) > 0:
+                costs.append(float(value))
     return costs
 
 

@@ -216,6 +216,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["tou_price_weighting", plain("touPriceWeighting", true)],
   ["tou_arrive_solver", plain("touArriveSolver", true)],
   ["tou_cop_weighting", plain("touCopWeighting", false)],
+  ["fuel_costs", plain("touFuelCosts", {})],
   ["tou_extra_tiers", plain("touExtraTiers", [])],
 ];
 
@@ -269,6 +270,7 @@ export class RsSettings extends LitElement {
   @state() private _touPriceWeighting = true;
   @state() private _touArriveSolver = true;
   @state() private _touCopWeighting = false;
+  @state() private _touFuelCosts: Partial<Record<"gas" | "oil" | "propane", number>> = {};
   @state() private _touExtraTiers: TouExtraTier[] = [];
   @state() private _outdoorHumiditySensor = "";
   @state() private _outdoorCoolingMin = 16;
@@ -605,6 +607,7 @@ export class RsSettings extends LitElement {
           .touPriceWeighting=${this._touPriceWeighting}
           .touArriveSolver=${this._touArriveSolver}
           .touCopWeighting=${this._touCopWeighting}
+          .touFuelCosts=${this._touFuelCosts}
           .touExtraTiers=${this._touExtraTiers}
           .touTierInfo=${this.touTierInfo}
           @setting-changed=${this._onSettingChanged}
