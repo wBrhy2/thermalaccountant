@@ -1026,11 +1026,12 @@ export class RsDeviceSection extends LitElement {
       html`<rs-field .label=${localize(labelKey, l)}>
         <ha-switch
           ?checked=${isActive}
-          @change=${(e: Event) => this._onFuelSlotChange(id, key, e.target["checked"] ? "true" : "false")}
+          @change=${(e: Event) => this._onFuelSlotChange(id, key, (e.target as HTMLInputElement).checked ? "true" : "false")}
         ></ha-switch>
         ${localize(labelKey, l)}
       </rs-field>`;
 
+  }
   private _onFuelSlotChange(entityId: string, key: string, value: string) {
     this._fireDeviceChanged(
       this.devices.map((d) => {
@@ -1452,7 +1453,6 @@ export class RsDeviceSection extends LitElement {
     picker.value = "";
     if (!entityId || !entityId.startsWith("climate.")) return;
     this._addDevice(entityId);
-  }
 }
 
   private _seerFields(
