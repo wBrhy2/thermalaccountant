@@ -45,6 +45,11 @@ export class RsBoundariesSection extends LitElement {
   @state() private _creatingZone = false;
   @state() private _error = "";
 
+  private _fireEdit(e: Event) {
+    e.stopPropagation();
+    this.dispatchEvent(new CustomEvent("edit-click", { bubbles: true, composed: true }));
+  }
+
   static styles = [
     tokens,
     formStyles,
@@ -203,12 +208,15 @@ export class RsBoundariesSection extends LitElement {
     const l = this.hass.language;
     if (!this.editing) {
       if (!this.boundaries.length) {
-        return html`<rs-list-row variant="secondary">${localize("detail.boundaries.none", l)}</rs-list-row>`;
+        return html`<rs-list-row variant="secondary" clickable @row-click=${this._fireEdit}>${localize("detail.boundaries.none", l)}</rs-list-row>`;
       }
       return html`${this.boundaries.map(
-        (b) => html`<rs-list-row variant="primary">
-          <span slot="label">${this._boundaryLabel(b, l)}${this._stateNote(b, l)}${this._zoneNote(b, l)}</span>
-          <span slot="value">${b.g_nominal_wk ? `${b.g_nominal_wk} W/K` : ""}</span>
+        (b) => html`<rs-list-row variant="primary" clickable chevron @row-click=${this._fireEdit}>
+          <span class="txt">
+            <div class="heading">${this._boundaryLabel(b, l)}</div>
+            <div class="secondary">${this._stateNote(b, l)}${this._zoneNote(b, l)}</div>
+          </span>
+          <span class="value">${b.g_nominal_wk ?? ""} W/K</span>
         </rs-list-row>`,
       )}`;
     }

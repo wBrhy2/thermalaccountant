@@ -105,7 +105,7 @@ export class RsSettingsTou extends RsSettingsBase {
   @property({ type: Boolean }) public touCopWeighting = false;
   /** Typed fuel costs ($/input-kWh) for gas/oil/propane devices. */
   @property({ attribute: false }) public touFuelCosts: Partial<
-    Record<"gas" | "oil" | "propane", number>
+    Record<"gas" | "oil" | "propane", number | null>
   > = {};
   @state() private _fineTuneOpen = false;
 

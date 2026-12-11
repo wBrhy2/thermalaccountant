@@ -186,6 +186,10 @@ DEVICE_SPEC_KEYS = (
 #: Fuels whose heat is priced from a typed fuel cost, not the tariff.
 _FUEL_BURNING = ("gas", "oil", "propane")
 
+#: All known heat + cool fuels. keymap: gas / oil / propane / heat_pump / resistance
+_HEAT_FUELS = ("heat_pump", "resistance", "gas", "oil", "propane")
+_COOL_FUELS = ("heat_pump", "gas", "oil", "propane")
+
 
 def _fuel_type(specs: dict[str, Any]) -> str:
     """Declared fuel ('' = unspecified, treated as electric heat pump)."""
@@ -197,15 +201,530 @@ def _is_resistance(specs: dict[str, Any]) -> bool:
     return _fuel_type(specs) == "electric" and str(specs.get("electric_type") or "") == "resistance"
 
 
-def _device_specs(room: dict[str, Any]) -> dict[str, Any]:
-    """First device carrying any spec keys wins (the room's compressor)."""
-    for dev in room.get("devices") or []:
-        if not isinstance(dev, dict):
+def _normalize_fuel_specs(specs: dict[str, Any]) -> dict[str, Any]:
+    """Map a device dict with heat_fuel/heat_fuel_aux/cool_fuel/cool_eta_pct into a canonical flat dict.
+
+    Returns {heat_fuel: ..., heat_fuel_aux: ..., cool_fuel: ..., ...} where
+    keys absent were not in the input.  All optional values may be "" = not selected.
+    """
+    # Detect legacy / fallback: if old fields present, derive new slots.
+    legacy_fuel = _fuel_type(specs)
+    legacy_electric = str(specs.get("electric_type") or "")
+
+    # Seed defaults from legacy if we have no new-style fields
+    if not specs.get("heat_fuel") and legacy_fuel:
+        out: dict[str, Any] = {}
+        # legacy electric_type = resistance → heat resistance, legacy electric_type = heat_pump → heat heat_pump
+        if legacy_electric == "resistance":
+            out["heat_fuel"] = "resistance"
+        else:
+            # anything else (including blank, heat_pump, or unknown) = heat pump proxy
+            out["heat_fuel"] = "heat_pump"
+        # legacy electric_type is not used directly for aux; derive from same logic
+        out["heat_fuel_aux"] = out["heat_fuel"]
+        # dual_fuel legacy = gas heat, electric cool
+        if legacy_fuel == "dual_fuel":
+            out["cool_fuel"] = "heat_pump"
+        else:
+            out["cool_fuel"] = "heat_pump"
+        # cool_eta_pct absent from legacy → no override (eta 1.0 default)
+        if specs.get("cool_eta_pct") is not None:
+            out["cool_eta_pct"] = float(specs["cool_eta_pct"])
+        return out
+
+    # New-style: just read the three slot values; absent = ""
+    out = dict(specs)
+    # Ensure all three keys exist
+    for k in ("heat_fuel", "heat_fuel_aux", "cool_fuel", "cool_eta_pct"):
+        if k not in out:
+            out[k] = ""
+    # Normalize cool_eta_pct to float when set
+    if out["cool_eta_pct"] not in ("", None):
+        try:
+            out["cool_eta_pct"] = float(out["cool_eta_pct"])
+        except (ValueError, TypeError):
+            out["cool_eta_pct"] = 1.0
+    return out
+
+
+def _heat_fuel(specs: dict[str, Any]) -> str:
+    """Return the *active* heat fuel for pricing, per the new three-slot model."""
+    normalized = _normalize_fuel_specs(specs)
+    hf = str(normalized.get("heat_fuel") or "")
+    if hf not in _HEAT_FUELS:
+        hf = ""
+    return hf
+
+
+def _heat_aux_fuel(specs: dict[str, Any]) -> str:
+    """Return the auxiliary heat fuel, if any (empty = none)."""
+    normalized = _normalize_fuel_specs(specs)
+    hf = str(normalized.get("heat_fuel_aux") or "")
+    if hf not in _HEAT_FUELS:
+        hf = ""
+    return hf
+
+
+def _cool_fuel(specs: dict[str, Any]) -> str:
+    """Return the cooling fuel, if any (empty = none)."""
+    normalized = _normalize_fuel_specs(specs)
+    cf = str(normalized.get("cool_fuel") or "")
+    if cf not in _COOL_FUELS:
+        cf = ""
+    return cf
+
+
+def _cool_eta_pct(specs: dict[str, Any]) -> float | None:
+    """Return cooling efficiency percent from the new slot, or None if absent."""
+    normalized = _normalize_fuel_specs(specs)
+    val = normalized.get("cool_eta_pct")
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return None
+
+
+def _is_any_heat_fuel_burning(specs: dict[str, Any]) -> bool:
+    """True when any active heat fuel is gas/oil/propane (i.e. needs AFUE pricing)."""
+    normalized = _normalize_fuel_specs(specs)
+    for k in ("heat_fuel", "heat_fuel_aux"):
+        if str(normalized.get(k, "")) in _FUEL_BURNING:
+            return True
+    return False
+
+
+def _is_heat_pump_primary(specs: dict[str, Any]) -> bool:
+    """True when the primary heat fuel is heat_pump."""
+    normalized = _normalize_fuel_specs(specs)
+    return str(normalized.get("heat_fuel", "")) == "heat_pump"
+
+
+def _is_resistance_primary(specs: dict[str, Any]) -> bool:
+    """True when the primary heat fuel is resistance."""
+    normalized = _normalize_fuel_specs(specs)
+    return str(normalized.get("heat_fuel", "")) == "resistance"
+
+
+def _fuel_cost_for(specs: dict[str, Any], settings: dict[str, Any], mode: str) -> float | None:
+    """Typed $/input-kWh cost for fuel-burning heat, or None (electric/unpriced).
+
+    Now handles: the three-slot model with per-fuel-type pricing, including
+    fuel-fired cooling (cool_eta_pct) and aux-heat switchovers.
+    """
+    if mode != "heat":
+        return None
+    normalized = _normalize_fuel_specs(specs)
+    # Build a list of candidate heat fuels that are *active* (not blank = excluded)
+    candidates: list[str] = []
+    for k in ("heat_fuel", "heat_fuel_aux"):
+        v = str(normalized.get(k, ""))
+        if v and v != "":
+            candidates.append(v)
+    # If no active heat fuel, return None (no fuel-burning pricing path)
+    if not candidates:
+        return None
+    # For each candidate, compute its efficiency and weight; pick the cheapest per block
+    # (The per-block dropping happens in _effective_price; here we just pick the best single weight.)
+    best_weight: float | None = None
+    for fuel in candidates:
+        if fuel in _FUEL_BURNING:
+            afue = _spec_float(normalized, "afue_pct")
+            eta = 0.80 if afue is None else min(max(afue / 100.0, 0.4), 1.0)
+            key = fuel  # gas / oil / propane
+        elif fuel == "resistance":
+            eta = 1.0
+            key = None  # resistance has no typed cost, so None will be handled downstream
+        elif fuel == "heat_pump":
+            eta = _cop_eta(normalized)  # existing COP curve helper
+            key = "electric"  # no typed fuel cost
+        else:
             continue
-        specs = {k: dev[k] for k in DEVICE_SPEC_KEYS if dev.get(k) not in (None, "")}
-        if specs:
-            return specs
-    return {}
+        # Get typed fuel cost for this fuel
+        if key is not None:
+            costs = settings.get("fuel_costs")
+            if not isinstance(costs, dict):
+                continue
+            value = costs.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                # If the fuel_costs entry is absent/None, treat as unpriced → skip this candidate
+                continue
+            fuel_cost = float(value)
+        else:
+            # heat_pump or resistance: no typed cost, use base efficiency path
+            fuel_cost = None
+        # Compute weight = fuel_cost / eta against shared reference
+        reference = energy_cost_reference(settings)
+        if reference > 0 and eta > 0 and fuel_cost is not None:
+            weight = (fuel_cost / eta) / reference
+            if best_weight is None or weight < best_weight:
+                best_weight = weight
+        # When fuel_cost is None (heat pump, resistance, or absent fuel_costs),
+        # fall through to the base_multiplier path in _effective_price.
+        # We only set a weight here when a true typed cost exists.
+    return best_weight  # may be None if no candidate had a typed cost
+
+
+def _capacity_ratio(t_out_c: float, specs: dict[str, Any]) -> float:
+    """Heating capacity vs the 47 F (8.3 C) rating, from the low-temp point.
+
+    Fuel-burning heat (gas/oil/propane, dual-fuel heat): ratio stays 1.0.
+    Heat pump heat: low-temp capacity derate using new heat_fuel slot.
+    Electric resistance heat: ratio stays 1.0.
+    """
+    normalized = _normalize_fuel_specs(specs)
+    hf = str(normalized.get("heat_fuel", ""))
+    # Fuel-burning: resistance stays flat regardless of outdoor temp
+    if hf in _FUEL_BURNING or hf == "dual_fuel":
+        return 1.0
+    # Heat pump heat: apply low-temp derate
+    if hf == "heat_pump":
+        low_btu = _spec_float(normalized, "low_temp_btu")
+        rated = _spec_float(normalized, "btu_heating") or _spec_float(normalized, "btu_head")
+        low_pt = _spec_float(normalized, "low_temp_point_c")
+        if not low_btu or not rated or low_pt is None:
+            return 1.0
+        ratio_low = min(max(low_btu / rated, 0.1), 1.0)
+        if t_out_c >= 8.3:
+            return 1.0
+        if t_out_c <= low_pt:
+            return ratio_low
+        frac = (t_out_c - low_pt) / max(8.3 - low_pt, 1e-9)
+        return ratio_low + (1.0 - ratio_low) * frac
+    # Resistance heat: flat regardless
+    if hf == "resistance":
+        return 1.0
+    # Unknown / blank → generic proxy
+    return 1.0
+
+
+def _efficiency_at(t_out_c: float, specs: dict[str, Any], t_hot_c: float, mode: str = "heat") -> float:
+    """Delivered-heat efficiency at outdoor temp, by fuel and mode.
+
+    Now uses the three-slot model: heat_fuel / heat_fuel_aux / cool_fuel / cool_eta_pct.
+    Backward-compatible: legacy electric_type / fuel_type still works via normalization.
+    """
+
+    normalized = _normalize_fuel_specs(specs)
+    fuel = str(normalized.get("fuel_type", _fuel_type(specs)) or "")
+
+    if mode == "heat":
+        # Check auxiliary heat: if primary is heat pump and aux is resistance,
+        # switch to resistance efficiency below min operating temp.
+        hf = str(normalized.get("heat_fuel", "") or "")
+        hf_aux = str(normalized.get("heat_fuel_aux", "") or "")
+
+        # Fuel-burning heat (gas/oil/propane, or aux also burning)
+        if hf in _FUEL_BURNING or hf_aux in _FUEL_BURNING:
+            afue = _spec_float(normalized, "afue_pct")
+            eta = 0.80 if afue is None else min(max(afue / 100.0, 0.4), 1.0)
+            return eta
+
+        # Heat pump primary with resistance aux → switch to resistance below min operating temp
+        if hf == "heat_pump" and hf_aux == "resistance":
+            low_pt = _spec_float(normalized, "min_operating_temp_c")
+            # Below the min operating temp, resistance eta 1.0 applies
+            if t_out_c <= (low_pt if low_pt is not None else -50):
+                return 1.0
+            # Above the cutoff, use heat pump COP curve
+            eta = _cop_eta(normalized)
+            t_hot_k = t_hot_c + 273.15
+            lift = max(t_hot_k - (t_out_c + 273.15), 1.0)
+            cop = eta * (t_hot_k / lift) * (0.7 + 0.3 * _capacity_ratio(t_out_c, normalized))
+            return min(max(cop, 0.8), 10.0)
+
+        # Pure heat pump (no aux) — existing COP curve
+        if hf == "heat_pump":
+            eta = _cop_eta(normalized)
+            t_hot_k = t_hot_c + 273.15
+            lift = max(t_hot_k - (t_out_c + 273.15), 1.0)
+            cop = eta * (t_hot_k / lift) * (0.7 + 0.3 * _capacity_ratio(t_out_c, normalized))
+            return min(max(cop, 0.8), 10.0)
+
+        # Resistance heat — eta 1.0 constant
+        if _is_resistance(normalized):
+            return 1.0
+
+        # Blank / generic — fallback heat-pump proxy
+        eta = _cop_eta(normalized)
+        t_hot_k = t_hot_c + 273.15
+        lift = max(t_hot_k - (t_out_c + 273.15), 1.0)
+        cop = eta * (t_hot_k / lift) * (0.7 + 0.3 * _capacity_ratio(t_out_c, normalized))
+        return min(max(cop, 0.8), 10.0)
+
+    # cooling mode
+    cf = str(normalized.get("cool_fuel", "") or "")
+    cool_eta = _cool_eta_pct(specs)  # may be None
+
+    if cf in _FUEL_BURNING:
+        # Fuel-fired cooling: use cool_eta_pct if set, otherwise eta 1.0
+        if cool_eta is not None:
+            return min(max(cool_eta / 100.0, 0.1), 2.0)  # clamp reasonable range
+        return 1.0
+
+    if cf == "heat_pump" or cf == "":
+        # Electric heat pump or no cooling fuel specified → existing COP curve
+        eta = _cop_eta(normalized)
+        t_cold_k = t_hot_c + 273.15
+        lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+        cop = eta * t_cold_k / lift
+        return min(max(cop, 0.8), 10.0)
+
+    # resistance cannot cool
+    if _is_resistance(normalized) and cf != "heat_pump":
+        return 1.0
+
+    # fallback
+    eta = _cop_eta(normalized)
+    t_cold_k = t_hot_c + 273.15
+    lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+    cop = eta * t_cold_k / lift
+    return min(max(cop, 0.8), 10.0)
+
+
+def _cop_at(t_out_c: float, specs: dict[str, Any], t_hot_c: float, mode: str = "heat") -> float:
+    """COP at outdoor temp (heating: hot side t_hot_c); see _efficiency_at."""
+    return _efficiency_at(t_out_c, specs, t_hot_c, mode)
+
+
+def _fuel_cost_for(specs: dict[str, Any], settings: dict[str, Any], mode: str) -> float | None:
+    """Typed $/input-kWh cost for fuel-burning heat, or None (electric/unpriced).
+
+    Handles the three-slot model: heat_fuel, heat_fuel_aux, cool_fuel, cool_eta_pct,
+    while staying backward-compatible with legacy fuel_type / electric_type.
+    """
+    if mode != "heat":
+        return None
+    normalized = _normalize_fuel_specs(specs)
+    # Gather every active heat fuel from the three-slot model
+    candidates: list[str] = []
+    for k in ("heat_fuel", "heat_fuel_aux"):
+        v = str(normalized.get(k, ""))
+        if v and v != "":
+            candidates.append(v)
+    # If no active heat fuel candidates, return None (no fuel-burning pricing path)
+    if not candidates:
+        return None
+    # For each candidate, compute its per-unit cost and pick the cheapest
+    best_weight: float | None = None
+    for fuel in candidates:
+        if fuel in _FUEL_BURNING:
+            afue = _spec_float(normalized, "afue_pct")
+            eta = 0.80 if afue is None else min(max(afue / 100.0, 0.4), 1.0)
+            key = fuel  # gas / oil / propane
+        elif fuel == "resistance":
+            eta = 1.0
+            key = None  # resistance has no typed fuel cost
+        elif fuel == "heat_pump":
+            eta = _cop_eta(normalized)
+            key = "electric"  # no typed fuel cost entry
+        else:
+            continue
+        # Get typed fuel cost; skip when absent so the backend falls through to
+        # the base_multiplier path (unpriced) rather than forcing a zero cost.
+        if key is not None:
+            costs = settings.get("fuel_costs")
+            if not isinstance(costs, dict):
+                continue
+            value = costs.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                # absent / null → treat as unpriced → skip this candidate
+                continue
+            fuel_cost = float(value)
+        else:
+            fuel_cost = None
+        # Compute weight against shared reference; only record when a typed cost exists
+        reference = energy_cost_reference(settings)
+        if reference > 0 and eta > 0 and fuel_cost is not None:
+            weight = (fuel_cost / eta) / reference
+            if best_weight is None or weight < best_weight:
+                best_weight = weight
+        # When fuel_cost is None we let _effective_price fall through to the base path.
+    return best_weight
+
+
+def _effective_price(
+    base_multiplier: float,
+    specs: dict[str, Any],
+    settings: dict[str, Any],
+    t_out_c: float | None,
+    t_hot_c: float,
+    mode: str,
+) -> float:
+    """Per-block price weight: fuel cost / efficiency, unified $/kWh accounting.
+
+    Now the cheapest-per-block heat fuel wins, with heat-pump cut-out below min operating
+    temp when an aux heat is present. Cooling uses the single active cool fuel.
+    """
+    # For heat mode, compute per-block weight by the cheapest active heat fuel
+    if mode == "heat":
+        normalized = _normalize_fuel_specs(specs)
+        # Build active candidates (non-blank heat fuels)
+        candidates: list[str] = []
+        for k in ("heat_fuel", "heat_fuel_aux"):
+            v = str(normalized.get(k, ""))
+            if v and v != "":
+                candidates.append(v)
+        # If no active heat fuel, fall through to base-only path
+        if not candidates:
+            # compute standard efficiency path (backward-compatible)
+            eta = _efficiency_at(t_out_c if t_out_c is not None else 0.0, normalized, t_hot_c, mode)
+            if t_out_c is None:
+                return base_multiplier
+            return base_multiplier / eta if eta > 0 else base_multiplier
+
+        # We have candidates: pick the cheapest per block
+        # (the block-level outdoor temp is already baked into _efficiency_at; we just
+        # need the cheapest weight across candidates at that same outdoor temp)
+        best_weight: float | None = None
+        for fuel in candidates:
+            if fuel in _FUEL_BURNING:
+                afue = _spec_float(normalized, "afue_pct")
+                eta = 0.80 if afue is None else min(max(afue / 100.0, 0.4), 1.0)
+                key = fuel
+            elif fuel == "resistance":
+                eta = 1.0
+                key = None
+            elif fuel == "heat_pump":
+                eta = _cop_eta(normalized)
+                key = "electric"
+            else:
+                continue
+            # Get typed fuel cost for this candidate
+            if key is not None:
+                costs = settings.get("fuel_costs")
+                if not isinstance(costs, dict):
+                    continue
+                value = costs.get(key)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    # absent / null → unpriced → this candidate has no typed cost, skip weight calc
+                    # but we still compute eta below for the fallback
+                    fuel_cost = None
+                else:
+                    fuel_cost = float(value)
+            else:
+                fuel_cost = None
+            # Compute weight when a typed cost exists
+            reference = energy_cost_reference(settings)
+            if reference > 0 and eta > 0 and fuel_cost is not None:
+                weight = (fuel_cost / eta) / reference
+                if best_weight is None or weight < best_weight:
+                    best_weight = weight
+            # When fuel_cost is None, fall through to the base path after the loop
+
+        # After checking all candidates, if we found a cheapest weight, return it;
+        # otherwise fall through to the standard efficiency path below.
+        if best_weight is not None:
+            return min(max(best_weight, TOU_MULTIPLIER_FLOOR), TOU_MULTIPLIER_CAP)
+
+        # No candidate had a typed cost → fall to standard efficiency path
+        eta = _efficiency_at(t_out_c if t_out_c is not None else 0.0, normalized, t_hot_c, mode)
+        if t_out_c is None:
+            return base_multiplier
+        return base_multiplier / eta if eta > 0 else base_multiplier
+
+    # cooling mode — single active cool fuel
+    normalized = _normalize_fuel_specs(specs)
+    cf = str(normalized.get("cool_fuel", "") or "")
+    # When no active cool fuel, default to generic electric COP path
+    if not cf:
+        eta = _cop_eta(normalized)
+        t_cold_k = t_hot_c + 273.15
+        lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+        cop = eta * t_cold_k / lift
+        return min(max(cop, 0.8), 10.0)
+
+    # Fuel-fired cooling
+    if cf in _FUEL_BURNING:
+        cool_eta = _cool_eta_pct(normalized)
+        if cool_eta is not None:
+            # eta from the nameplate percent; default to 1.0 if absent
+            eta = min(max(cool_eta / 100.0, 0.1), 2.0)
+        else:
+            eta = 1.0
+        # Fuel-fired cooling has no COP curve; weight = fuel cost / eta against reference
+        reference = energy_cost_reference(settings)
+        if reference > 0 and eta > 0:
+            costs = settings.get("fuel_costs")
+            if isinstance(costs, dict):
+                value = costs.get(cf)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    fuel_cost = float(value)
+                    weight = (fuel_cost / eta) / reference
+                    return min(max(weight, TOU_MULTIPLIER_FLOOR), TOU_MULTIPLIER_CAP)
+        # Fall back to base when no fuel cost known
+        return base_multiplier
+
+    # Electric heat pump cooling
+    if cf == "heat_pump":
+        eta = _cop_eta(normalized)
+        t_cold_k = t_hot_c + 273.15
+        lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+        cop = eta * t_cold_k / lift
+        return min(max(cop, 0.8), 10.0)
+
+    # Fallback
+    eta = _cop_eta(normalized)
+    t_cold_k = t_hot_c + 273.15
+    lift = max((t_out_c + 273.15) - t_cold_k, 1.0)
+    cop = eta * t_cold_k / lift
+    return min(max(cop, 0.8), 10.0)
+
+
+def _partload_penalty(specs: dict[str, Any]) -> Callable[[float], float] | None:
+    """Efficiency penalty vs power fraction, by modulation type (or None).
+
+    Burner staging (fuel-burning and resistance heat) wins over compressor
+    type: single-stage prefers completing blocks (the fixed-speed shape),
+    two-stage has a mild mid-load sweet spot, modulating is inverter-like
+    with a turndown penalty at very low fire.
+    Also handles the new three-slot model: heat_fuel / heat_fuel_aux.
+    """
+    normalized = _normalize_fuel_specs(specs)
+    hf = str(normalized.get("heat_fuel", "") or "")
+    hf_aux = str(normalized.get("heat_fuel_aux", "") or "")
+
+    # If any active heat fuel is fuel-burning or resistance, use burner staging
+    if hf in _FUEL_BURNING or hf_aux in _FUEL_BURNING or hf == "resistance" or hf_aux == "resistance":
+        burner = str(normalized.get("burner_stages") or "")
+        if burner == "single_stage":
+            return lambda f: 1.0 + 0.6 * (1.0 - f)
+        if burner == "two_stage":
+            return lambda f: 1.0 + 0.25 * (f - 0.65) ** 2
+        if burner == "modulating":
+            return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2 + 1.2 * max(0.0, 0.35 - f)
+        if _is_resistance(normalized):
+            return lambda f: 1.0 + 0.6 * (1.0 - f)
+        kind = str(normalized.get("inverter_type") or "")
+        if kind == "inverter":
+            return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2
+        if kind == "dual_stage":
+            return lambda f: 1.0 + 0.2 * (f - 0.5) ** 2
+        if kind == "fixed_speed":
+            return lambda f: 1.0 + 0.6 * (1.0 - f)
+        return None
+
+    # Primary heat is heat pump — compressor-type penalties apply
+    if hf == "heat_pump":
+        burner = str(normalized.get("burner_stages") or "")
+        if burner == "single_stage":
+            return lambda f: 1.0 + 0.6 * (1.0 - f)
+        if burner == "two_stage":
+            return lambda f: 1.0 + 0.25 * (f - 0.65) ** 2
+        if burner == "modulating":
+            return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2 + 1.2 * max(0.0, 0.35 - f)
+        kind = str(normalized.get("inverter_type") or "")
+        if kind == "inverter":
+            return lambda f: 1.0 + 0.35 * (f - 0.6) ** 2
+        if kind == "dual_stage":
+            return lambda f: 1.0 + 0.2 * (f - 0.5) ** 2
+        if kind == "fixed_speed":
+            return lambda f: 1.0 + 0.6 * (1.0 - f)
+        return None
+
+    # No active heat fuel (blank) → no penalty (None signals legacy behavior)
+    return None
 
 
 def _spec_float(specs: dict[str, Any], key: str) -> float | None:

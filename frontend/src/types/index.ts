@@ -252,6 +252,13 @@ export interface DeviceConfig {
   min_operating_temp_c?: number; // unit cut-out below this (°C stored)
   inverter_type?: "" | "inverter" | "fixed_speed" | "dual_stage";
   fuel_type?: "" | "electric" | "gas" | "oil" | "propane" | "dual_fuel";
+  heat_fuel?: "" | "heat_pump" | "resistance" | "gas" | "oil" | "propane";
+  heat_fuel_aux?: "" | "heat_pump" | "resistance" | "gas" | "oil" | "propane";
+  cool_fuel?: "" | "heat_pump" | "gas" | "oil" | "propane";
+  cool_eta_pct?: number;
+  heat_active?: boolean;
+  heat_aux_active?: boolean;
+  cool_active?: boolean;
   electric_type?: "" | "heat_pump" | "resistance"; // heat exchange (COP) vs resistive (eta 1.0)
   afue_pct?: number; // fuel-burning efficiency, percent (nameplate AFUE)
   burner_stages?: "" | "single_stage" | "two_stage" | "modulating";

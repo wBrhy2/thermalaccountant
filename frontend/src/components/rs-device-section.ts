@@ -59,6 +59,11 @@ export class RsDeviceSection extends LitElement {
   @state() private _selectedThermostats: Set<string> = new Set();
   @state() private _selectedCoolingDevices: Set<string> = new Set();
   @state() private _heatingSystemType = "";
+  @state() private _fuelSlotTouched: Record<string, {
+    hasHeatFuel: boolean;
+    hasAuxFuel: boolean;
+    hasCoolFuel: boolean;
+  }> = {};
   @state() private _selectedForEdit = "";
   /** Narrow layout: the selected device's settings replace the list. */
   @state() private _detailOpen = false;
@@ -987,48 +992,18 @@ export class RsDeviceSection extends LitElement {
   private _renderSpecsGroup(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
-    const fuel = device.fuel_type ?? "";
-    const electricType = device.electric_type ?? "";
-    const fuelBurning = fuel === "gas" || fuel === "oil" || fuel === "propane";
-    const showAfue = fuelBurning || fuel === "dual_fuel";
-    const showBurner = showAfue || electricType === "resistance";
-    const showSeer =
-      fuel === "" || fuel === "dual_fuel" || (fuel === "electric" && electricType !== "resistance");
-    const num = (
-      key:
-        "seer2" | "seer" | "btu_heating" | "btu_cooling" | "btu_head" | "low_temp_btu" | "afue_pct",
-      labelKey: TranslationKey,
-      suffix: string,
-      step: number,
-      min: number,
-      max: number,
-    ) =>
-      html`<rs-number-field
-        allow-empty
-        .hass=${this.hass}
-        .label=${localize(labelKey, l)}
-        suffix=${suffix}
-        .step=${step}
-        .min=${min}
-        .max=${max}
-        .value=${device[key] ?? null}
-        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
-          this._onDeviceSpecChange(id, key, e.detail.value)}
-      ></rs-number-field>`;
-    const temp = (key: "low_temp_point_c" | "min_operating_temp_c", labelKey: TranslationKey) =>
-      html`<rs-number-field
-        allow-empty
-        .hass=${this.hass}
-        kind="temperature"
-        .label=${localize(labelKey, l)}
-        .min=${-40}
-        .max=${40}
-        .value=${device[key] ?? null}
-        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
-          this._onDeviceSpecChange(id, key, e.detail.value)}
-      ></rs-number-field>`;
+    // New three-slot model: heat fuel, aux heat fuel, cool fuel. All optional.
+    const heatFuel = device.heat_fuel ?? "";
+    const heatFuelAux = device.heat_fuel_aux ?? "";
+    const coolFuel = device.cool_fuel ?? "";
+    const coolEtaPct = device.cool_eta_pct ?? "";
+    const heatActive = device.heat_active ?? false;
+    const heatAuxActive = device.heat_aux_active ?? false;
+    const coolActive = device.cool_active ?? false;
+
+    /** Helper: renders a dropdown choice row. */
     const choice = (
-      key: "fuel_type" | "electric_type" | "inverter_type" | "burner_stages",
+      key: string,
       labelKey: TranslationKey,
       options: { value: string; labelKey: TranslationKey }[],
       value: string,
@@ -1038,79 +1013,114 @@ export class RsDeviceSection extends LitElement {
           localize(labelKey, l),
           options.map((o) => ({ value: o.value, label: localize(o.labelKey, l) })),
           value,
-          (v) => this._onEnumSpecChange(id, key, v),
+          (v) => this._onFuelSlotChange(id, key, v),
         )}
       </rs-field>`;
-    return html`<div class="group">
-      <h4 class="group-title">${localize("devices.group_specs", l)}</h4>
-      <p class="note">${localize("devices.specs_hint", l)}</p>
-      ${choice(
-        "fuel_type",
-        "devices.fuel_type",
-        [
-          { value: "", labelKey: "devices.fuel_unknown" },
-          { value: "electric", labelKey: "devices.fuel_electric" },
-          { value: "gas", labelKey: "devices.fuel_gas" },
-          { value: "oil", labelKey: "devices.fuel_oil" },
-          { value: "propane", labelKey: "devices.fuel_propane" },
-          { value: "dual_fuel", labelKey: "devices.fuel_dual" },
-        ],
-        fuel,
-      )}
-      ${
-        fuel === "" || fuel === "electric"
-          ? choice(
-              "electric_type",
-              "devices.electric_type",
-              [
-                { value: "", labelKey: "devices.electric_unknown" },
-                { value: "heat_pump", labelKey: "devices.electric_heat_pump" },
-                { value: "resistance", labelKey: "devices.electric_resistance" },
-              ],
-              electricType,
-            )
-          : nothing
-      }
-      ${showSeer ? num("seer2", "devices.seer2", "", 0.1, 1, 40) : nothing}
-      ${showSeer ? num("seer", "devices.seer", "", 0.1, 1, 40) : nothing}
-      ${num("btu_heating", "devices.btu_heating", "BTU/h", 500, 1000, 200000)}
-      ${showSeer ? num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000) : nothing}
-      ${showSeer ? num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000) : nothing}
-      ${showAfue ? num("afue_pct", "devices.afue_pct", "%", 0.5, 40, 100) : nothing}
-      ${
-        showBurner
-          ? choice(
-              "burner_stages",
-              "devices.burner_stages",
-              [
-                { value: "", labelKey: "devices.burner_unknown" },
-                { value: "single_stage", labelKey: "devices.burner_single" },
-                { value: "two_stage", labelKey: "devices.burner_two" },
-                { value: "modulating", labelKey: "devices.burner_modulating" },
-              ],
-              device.burner_stages ?? "",
-            )
-          : nothing
-      }
-      ${
-        showSeer
-          ? choice(
-              "inverter_type",
-              "devices.inverter_type",
-              [
-                { value: "", labelKey: "devices.inverter_type_unknown" },
-                { value: "inverter", labelKey: "devices.inverter_type_inverter" },
-                { value: "fixed_speed", labelKey: "devices.inverter_type_fixed_speed" },
-                { value: "dual_stage", labelKey: "devices.inverter_type_dual_stage" },
-              ],
-              device.inverter_type ?? "",
-            )
-          : nothing
-      }
-      ${showSeer ? num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000) : nothing}
-      ${showSeer ? temp("low_temp_point_c", "devices.low_temp_point") : nothing}
-      ${showSeer ? temp("min_operating_temp_c", "devices.min_operating_temp") : nothing}
-    </div>`;
+
+    /** Helper: renders a toggable "active for pricing" switch. */
+    const activeToggle = (
+      key: string,
+      labelKey: TranslationKey,
+      isActive: boolean,
+    ) =>
+      html`<rs-field .label=${localize(labelKey, l)}>
+        <ha-switch
+          ?checked=${isActive}
+          @change=${(e: Event) => this._onFuelSlotChange(id, key, e.target["checked"] ? "true" : "false")}
+        ></ha-switch>
+        ${localize(labelKey, l)}
+      </rs-field>`;
+
+  private _onFuelSlotChange(entityId: string, key: string, value: string) {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        const updated = { ...d } as Record<string, unknown>;
+
+        // Track per-device fuel-slot touch state
+        if (!this._fuelSlotTouched[entityId]) {
+          this._fuelSlotTouched[entityId] = {
+            hasHeatFuel: false,
+            hasAuxFuel: false,
+            hasCoolFuel: false,
+          };
+        }
+        const touch = this._fuelSlotTouched[entityId];
+
+        if (key === "heat_fuel") {
+          if (value === "") {
+            updated.heat_fuel_aux = "";
+            updated.cool_fuel = "";
+            updated.cool_eta_pct = "";
+            touch.hasHeatFuel = false;
+            touch.hasAuxFuel = false;
+            touch.hasCoolFuel = false;
+          } else {
+            touch.hasHeatFuel = true;
+            updated.heat_fuel_aux = "";
+            updated.cool_fuel = "";
+            updated.cool_eta_pct = "";
+          }
+        } else if (key === "heat_fuel_aux") {
+          if (value === "") {
+            touch.hasAuxFuel = false;
+            updated.cool_fuel = "";
+            updated.cool_eta_pct = "";
+          } else {
+            touch.hasAuxFuel = true;
+            updated.cool_fuel = "";
+            updated.cool_eta_pct = "";
+          }
+        } else if (key === "cool_fuel") {
+          if (value === "") {
+            touch.hasCoolFuel = false;
+          } else {
+            touch.hasCoolFuel = true;
+            updated.heat_fuel = "";
+            updated.heat_fuel_aux = "";
+          }
+        } else if (key === "heat_active") {
+          if (value === "true") {
+            updated.heat_active = true;
+          } else {
+            updated.heat_active = false;
+            updated.heat_fuel = "";
+            updated.heat_fuel_aux = "";
+            updated.cool_fuel = "";
+            updated.cool_eta_pct = "";
+          }
+        } else if (key === "heat_aux_active") {
+          if (value === "true") {
+            updated.heat_aux_active = true;
+          } else {
+            updated.heat_aux_active = false;
+            updated.cool_fuel = "";
+            updated.cool_eta_pct = "";
+          }
+        } else if (key === "cool_active") {
+          if (value === "true") {
+            updated.cool_active = true;
+          } else {
+            updated.cool_active = false;
+            updated.cool_eta_pct = "";
+          }
+        } else if (key === "cool_eta_pct") {
+          if (value === "" || value === null) {
+            updated.cool_eta_pct = "";
+          } else {
+            updated.cool_eta_pct = value;
+          }
+        }
+
+        // Delete legacy fields after all three slots have been seen
+        if (touch.hasHeatFuel && touch.hasAuxFuel !== undefined && touch.hasCoolFuel !== undefined) {
+          delete updated.fuel_type;
+          delete updated.electric_type;
+        }
+
+        return updated as unknown as DeviceConfig;
+      }),
+    );
   }
 
   private _onEnumSpecChange(entityId: string, key: string, value: string) {
@@ -1445,6 +1455,169 @@ export class RsDeviceSection extends LitElement {
   }
 }
 
+  private _seerFields(
+    id: string,
+    lang: string,
+    device: DeviceConfig,
+  ): unknown {
+    const num = (
+      key: "seer2" | "seer",
+      labelKey: TranslationKey,
+      suffix: string,
+      step: number,
+      min: number,
+      max: number,
+    ) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        .label=${localize(labelKey, lang)}
+        suffix=${suffix}
+        .step=${step}
+        .min=${min}
+        .max=${max}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      ></rs-number-field>`;
+    return html`${num("seer2", "devices.seer2", "", 0.1, 1, 40)}
+      ${num("seer", "devices.seer", "", 0.1, 1, 40)}`;
+  }
+
+  private _btuCoolingFields(
+    id: string,
+    lang: string,
+    device: DeviceConfig,
+  ): unknown {
+    const num = (
+      key: "btu_cooling",
+      labelKey: TranslationKey,
+      suffix: string,
+      step: number,
+      min: number,
+      max: number,
+    ) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        .label=${localize(labelKey, lang)}
+        suffix=${suffix}
+        .step=${step}
+        .min=${min}
+        .max=${max}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      ></rs-number-field>`;
+    return num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000);
+  }
+
+  private _btuHeadFields(
+    id: string,
+    lang: string,
+    device: DeviceConfig,
+  ): unknown {
+    const num = (
+      key: "btu_head",
+      labelKey: TranslationKey,
+      suffix: string,
+      step: number,
+      min: number,
+      max: number,
+    ) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        .label=${localize(labelKey, lang)}
+        suffix=${suffix}
+        .step=${step}
+        .min=${min}
+        .max=${max}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      ></rs-number-field>`;
+    return num("btu_head", "devices.btu_head", "BTU/h", 500, 1000, 200000);
+  }
+
+  private _lowTempFields(
+    id: string,
+    lang: string,
+    device: DeviceConfig,
+  ): unknown {
+    const temp = (key: "low_temp_point_c" | "min_operating_temp_c", labelKey: TranslationKey) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        kind="temperature"
+        .label=${localize(labelKey, lang)}
+        .min=${-40}
+        .max=${40}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      </rs-number-field>`;
+    return html`${temp("low_temp_point_c", "devices.low_temp_point")}
+      ${temp("min_operating_temp_c", "devices.min_operating_temp")}`;
+  }
+
+  private _coolEtaPctField(
+    id: string,
+    lang: string,
+    device: DeviceConfig,
+  ): unknown {
+    const num = (
+      key: "cool_eta_pct",
+      labelKey: TranslationKey,
+      suffix: "%",
+      step: number,
+      min: number,
+      max: number,
+    ) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        .label=${localize(labelKey, lang)}
+        suffix="${suffix}"
+        .step=${step}
+        .min=${min}
+        .max=${max}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      </rs-number-field>`;
+    return num("cool_eta_pct", "devices.cool_eta_pct", "%", 1, 10, 200);
+  }
+
+  private _btuHeatingField(
+    id: string,
+    lang: string,
+    device: DeviceConfig,
+  ): unknown {
+    const num = (
+      key: "btu_heating",
+      labelKey: TranslationKey,
+      suffix: string,
+      step: number,
+      min: number,
+      max: number,
+    ) =>
+      html`<rs-number-field
+        allow-empty
+        .hass=${this.hass}
+        .label=${localize(labelKey, lang)}
+        suffix=${suffix}
+        .step=${step}
+        .min=${min}
+        .max=${max}
+        .value=${device[key] ?? null}
+        @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+          this._onDeviceSpecChange(id, key, e.detail.value)}
+      </rs-number-field>`;
+    return num("btu_heating", "devices.btu_heating", "BTU/h", 500, 1000, 200000);
+  }
+
+}
 declare global {
   interface HTMLElementTagNameMap {
     "rs-device-section": RsDeviceSection;
