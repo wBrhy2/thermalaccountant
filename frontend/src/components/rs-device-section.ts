@@ -1031,7 +1031,8 @@ export class RsDeviceSection extends LitElement {
 
   /**
    * Nameplate specs: three fuel slots (heat / aux heat / cool), each with an
-   * active-for-pricing flag, plus the efficiency fields each fuel needs.
+   * active-for-pricing flag and its own rating fields directly below it
+   * (AFUE/burner for a burning slot, capacities and SEER for a heat pump).
    * Legacy fuel_type/electric_type devices show their derived slots; the
    * first touch of a slot stores it and drops the legacy pair.
    */
@@ -1078,12 +1079,12 @@ export class RsDeviceSection extends LitElement {
       { value: "oil", labelKey: "devices.fuel_oil" },
       { value: "propane", labelKey: "devices.fuel_propane" },
     ];
+    // Cooling comes from a heat pump / AC only. Older gas/oil/propane
+    // values can still sit in storage; no chip shows for them until the
+    // user picks heat pump or blank.
     const coolOptions: { value: string; labelKey: TranslationKey }[] = [
       { value: "", labelKey: "devices.fuel_unknown" },
-      { value: "heat_pump", labelKey: "devices.fuel_heat_pump" },
-      { value: "gas", labelKey: "devices.fuel_gas" },
-      { value: "oil", labelKey: "devices.fuel_oil" },
-      { value: "propane", labelKey: "devices.fuel_propane" },
+      { value: "heat_pump", labelKey: "devices.fuel_heat_pump_ac" },
     ];
 
     const fuelSlot = (
@@ -1174,10 +1175,61 @@ export class RsDeviceSection extends LitElement {
         )}
       </rs-field>`;
 
-    const heatBurning = burning(heatFuel) || burning(heatFuelAux);
     const heatPumpHeat = heatFuel === "heat_pump" || heatFuelAux === "heat_pump";
     const heatPumpCool = coolFuel === "heat_pump";
     const showHpSpecs = heatPumpHeat || heatPumpCool;
+
+    // Rating fields render under the slot that selected them. Fields that
+    // exist once (AFUE, SEER, inverter type) claim the first slot that
+    // needs them, in heat, aux, cool order, so each still appears once.
+    const heatIsHp = heatFuel === "heat_pump";
+    const auxIsHp = heatFuelAux === "heat_pump";
+    const afueAtHeat = burning(heatFuel);
+    const afueAtAux = !afueAtHeat && burning(heatFuelAux);
+    const seerAtHeat = heatIsHp;
+    const seerAtAux = !heatIsHp && auxIsHp;
+    const seerAtCool = !heatIsHp && !auxIsHp && heatPumpCool;
+    const showMinOp = heatPumpHeat || !!heatFuelAux;
+    const minOpAtHeat = heatIsHp && showMinOp;
+    const minOpAtAux = !heatIsHp && showMinOp && !!heatFuelAux;
+
+    const afueFields = () => html`
+      ${num("afue_pct", "devices.afue_pct", "%", 0.5, 40, 100)}
+      ${enumChoice(
+        "burner_stages",
+        "devices.burner_stages",
+        [
+          { value: "", labelKey: "devices.burner_unknown" },
+          { value: "single_stage", labelKey: "devices.burner_single" },
+          { value: "two_stage", labelKey: "devices.burner_two" },
+          { value: "modulating", labelKey: "devices.burner_modulating" },
+        ],
+        specs.burner_stages ?? "",
+      )}
+    `;
+    const seerFields = () => html`
+      ${num("seer2", "devices.seer2", "", 0.1, 1, 40)}${num("seer", "devices.seer", "", 0.1, 1, 40)}
+    `;
+    const inverterField = () =>
+      enumChoice(
+        "inverter_type",
+        "devices.inverter_type",
+        [
+          { value: "", labelKey: "devices.inverter_type_unknown" },
+          { value: "inverter", labelKey: "devices.inverter_type_inverter" },
+          {
+            value: "fixed_speed",
+            labelKey: "devices.inverter_type_fixed_speed",
+          },
+          { value: "dual_stage", labelKey: "devices.inverter_type_dual_stage" },
+        ],
+        specs.inverter_type ?? "",
+      );
+    const heatingCapacityFields = () => html`
+      ${num("btu_heating", "devices.btu_heating", "BTU/h", 500, 1000, 200000)}
+      ${num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000)}
+      ${temp("low_temp_point_c", "devices.low_temp_point")}
+    `;
 
     return html`<div class="group">
       <h4 class="group-title">${localize("devices.group_specs", l)}</h4>
@@ -1210,6 +1262,10 @@ export class RsDeviceSection extends LitElement {
         heatOptions,
         specs.heat_active !== false,
       )}
+      ${afueAtHeat ? afueFields() : nothing} ${seerAtHeat ? seerFields() : nothing}
+      ${heatIsHp ? heatingCapacityFields() : nothing}
+      ${minOpAtHeat ? temp("min_operating_temp_c", "devices.min_operating_temp") : nothing}
+      ${seerAtHeat ? inverterField() : nothing}
       ${fuelSlot(
         "heat_fuel_aux",
         "heat_aux_active",
@@ -1219,6 +1275,10 @@ export class RsDeviceSection extends LitElement {
         heatOptions,
         specs.heat_aux_active !== false,
       )}
+      ${afueAtAux ? afueFields() : nothing} ${seerAtAux ? seerFields() : nothing}
+      ${seerAtAux ? heatingCapacityFields() : nothing}
+      ${minOpAtAux ? temp("min_operating_temp_c", "devices.min_operating_temp") : nothing}
+      ${seerAtAux ? inverterField() : nothing}
       ${fuelSlot(
         "cool_fuel",
         "cool_active",
@@ -1228,63 +1288,8 @@ export class RsDeviceSection extends LitElement {
         coolOptions,
         specs.cool_active !== false,
       )}
-      ${heatBurning ? num("afue_pct", "devices.afue_pct", "%", 0.5, 40, 100) : nothing}
-      ${
-        heatBurning
-          ? enumChoice(
-              "burner_stages",
-              "devices.burner_stages",
-              [
-                { value: "", labelKey: "devices.burner_unknown" },
-                { value: "single_stage", labelKey: "devices.burner_single" },
-                { value: "two_stage", labelKey: "devices.burner_two" },
-                { value: "modulating", labelKey: "devices.burner_modulating" },
-              ],
-              specs.burner_stages ?? "",
-            )
-          : nothing
-      }
-      ${showHpSpecs ? num("seer2", "devices.seer2", "", 0.1, 1, 40) : nothing}
-      ${showHpSpecs ? num("seer", "devices.seer", "", 0.1, 1, 40) : nothing}
-      ${
-        heatPumpHeat
-          ? num("btu_heating", "devices.btu_heating", "BTU/h", 500, 1000, 200000)
-          : nothing
-      }
-      ${
-        heatPumpCool
-          ? num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000)
-          : nothing
-      }
-      ${
-        heatPumpHeat
-          ? num("low_temp_btu", "devices.low_temp_btu", "BTU/h", 500, 1000, 200000)
-          : nothing
-      }
-      ${heatPumpHeat ? temp("low_temp_point_c", "devices.low_temp_point") : nothing}
-      ${
-        heatPumpHeat || heatFuelAux
-          ? temp("min_operating_temp_c", "devices.min_operating_temp")
-          : nothing
-      }
-      ${
-        showHpSpecs
-          ? enumChoice(
-              "inverter_type",
-              "devices.inverter_type",
-              [
-                { value: "", labelKey: "devices.inverter_type_unknown" },
-                { value: "inverter", labelKey: "devices.inverter_type_inverter" },
-                {
-                  value: "fixed_speed",
-                  labelKey: "devices.inverter_type_fixed_speed",
-                },
-                { value: "dual_stage", labelKey: "devices.inverter_type_dual_stage" },
-              ],
-              specs.inverter_type ?? "",
-            )
-          : nothing
-      }
+      ${heatPumpCool ? num("btu_cooling", "devices.btu_cooling", "BTU/h", 500, 1000, 200000) : nothing}
+      ${seerAtCool ? seerFields() : nothing} ${seerAtCool ? inverterField() : nothing}
       ${burning(coolFuel) ? num("cool_eta_pct", "devices.cool_eta_pct", "%", 1, 1, 200) : nothing}
     </div>`;
   }
@@ -1343,6 +1348,10 @@ export class RsDeviceSection extends LitElement {
         if (value === "") {
           delete updated[key];
           delete updated[activeKey];
+          // Blank must stick too: drop the legacy pair or slot derivation
+          // restores the cleared slot from it.
+          delete updated.fuel_type;
+          delete updated.electric_type;
         } else {
           updated[key] = value;
           // The stored slot is authoritative now; the legacy pair would
@@ -1360,6 +1369,10 @@ export class RsDeviceSection extends LitElement {
         if (value === "") {
           delete updated[key];
           delete updated[activeKey];
+          // Blank must stick too: drop the legacy pair or slot derivation
+          // restores the cleared slot from it.
+          delete updated.fuel_type;
+          delete updated.electric_type;
         } else {
           updated[key] = value;
           // The stored slot is authoritative now; the legacy pair would

@@ -710,6 +710,7 @@
   "devices.heat_fuel_aux": "Aux heating fuel",
   "devices.cool_fuel": "Cooling fuel",
   "devices.fuel_heat_pump": "Heat pump",
+  "devices.fuel_heat_pump_ac": "Heat pump / AC",
   "devices.fuel_resistance": "Resistance",
   "devices.cool_eta_pct": "Cooling efficiency %",
   "devices.heat_active": "Active for pricing",
