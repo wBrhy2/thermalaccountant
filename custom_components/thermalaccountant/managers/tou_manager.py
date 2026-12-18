@@ -2838,15 +2838,17 @@ class TouManager:
     ) -> list[tuple[float, float]]:
         """Merge future stretches worth arbitraging across the timeline.
 
-        A segment is expensive when it costs above the off-peak reference
-        (multiplier 1.0), a cheaper window exists to arbitrage against, and
-        the ratio clears ``gap``. The reference is the cheapest other segment;
-        with a single-tier horizon (no future view) it falls back to 1.0, so
-        the active expensive tier still relaxes — shaping without lookahead —
-        while nothing gets pre-charged (there is no later boundary to aim at).
-        Contiguous expensive segments merge into one run: the store layer
-        relaxes targets across the whole run and sizes a pre-charge so a
-        coasting room lands on its floor as the run ends.
+        A segment is worth arbitraging when a cheaper window exists and it
+        costs at least ``gap`` times that cheapest alternative. That is a
+        savings threshold, never an absolute price level. A tier below the
+        tariff average still saves real money against the cheapest one. The
+        reference is the cheapest other segment. With a single-tier horizon
+        (no future view) it falls back to 1.0, so the active expensive tier
+        still relaxes, shaping without lookahead, while nothing gets
+        pre-charged (there is no later boundary to aim at). Contiguous
+        expensive segments merge into one run. The store layer relaxes
+        targets across the whole run and sizes a pre-charge so a coasting
+        room lands on its floor as the run ends.
         """
         segs = timeline.segments
         # Free/credit sources keep a floored *weight*, but must not become the
@@ -2864,7 +2866,7 @@ class TouManager:
             ]
             reference = min(others) if others else 1.0
             cheaper_exists = reference < m if others else m > 1.0
-            if m > 1.0 and cheaper_exists and m >= gap * reference:
+            if cheaper_exists and m >= gap * reference:
                 if runs and abs(runs[-1][1] - seg.start) < 1.0:
                     runs[-1] = (runs[-1][0], max(runs[-1][1], seg.end))
                 else:

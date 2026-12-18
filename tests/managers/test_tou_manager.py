@@ -2856,6 +2856,40 @@ def test_store_runs_precharge_treated_as_expensive_against_paid_offpeak() -> Non
     )
 
 
+def test_store_runs_savings_gate_is_relative_not_absolute() -> None:
+    """Mid below the tariff average still counts when it beats the cheapest.
+
+    Mid (0.1766) sits under the average of the remembered prices (about
+    0.194 with peak at 0.4158), so its weight is 0.91: an absolute
+    "above 1.0" gate vetoed it even though it costs 2.8x ultra-low. The
+    savings ratio is what decides.
+    """
+    mgr = TouManager(_make_hass({}))
+    mgr._timeline = _rate_timeline(
+        (TOU_TIER_ULTRA_LOW, 60, 0.0638),
+        (TOU_TIER_MID, 60, 0.1766),
+    )
+    settings = {
+        "tou_enabled": True,
+        "tou_price_history": {
+            TOU_TIER_PEAK: {"rate": 0.4158},
+            TOU_TIER_MID: {"rate": 0.1766},
+            TOU_TIER_OFF: {"rate": 0.1197},
+            TOU_TIER_ULTRA_LOW: {"rate": 0.0638},
+        },
+    }
+    mid_seg = mgr._timeline.segments[1]
+    runs = TouManager._store_runs(mgr._timeline, 1.0, settings)
+    assert any(s <= mid_seg.start and mid_seg.end <= e for s, e in runs), (
+        f"below-average mid stretch not recognized as a run: {runs}"
+    )
+    # The gap stays a real threshold: 3x refuses the 2.8x saving.
+    runs_gap3 = TouManager._store_runs(mgr._timeline, 3.0, settings)
+    assert not any(s <= mid_seg.start and mid_seg.end <= e for s, e in runs_gap3), (
+        f"gap threshold ignored: {runs_gap3}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Change-mode rows (park the sides instead of steering temperatures)
 # ---------------------------------------------------------------------------

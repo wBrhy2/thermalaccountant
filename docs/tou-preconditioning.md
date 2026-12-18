@@ -102,9 +102,10 @@ global value):
   no target, from any mechanism, ever leaves it.
 - **Max deviation (swing)** — how far the store layer may deviate from the
   schedule at all. Relaxation never undercuts the room's eco target.
-- **Min price gap** — the ratio expensive-window ÷ cheapest-alternative that
-  must be reached before moving is worth it; below it the schedule stands
-  untouched.
+- **Min price gap** - the ratio expensive-window ÷ cheapest-alternative that
+  must be reached before moving is worth it. Below it the schedule stands
+  untouched. It is the only admission test for a store run, so a tier priced
+  below the tariff average still counts when it clears the ratio.
 - **Price-weighted planning** — see next section.
 
 The defaults reproduce familiar Ontario numbers: comfort 21, swing 3, band
