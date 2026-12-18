@@ -709,17 +709,24 @@ TOU_TIMELINE_HORIZON_MINUTES = 960
 # Store-layer consent limits (settings; each value optionally overridden per
 # room, blank = inherit). The band is the hard consent: no tariff machinery
 # commands a target outside it. The swing bounds how far the auto layer moves
-# a room from its scheduled target; the gap is the price ratio that must
-# justify even trying (expensive ÷ cheapest reference).
+# a room from its scheduled target. The min savings percent is what must
+# justify even trying: how much cheaper the cheapest window must be than the
+# expensive one.
 DEFAULT_TOU_HEAT_MIN = 17.0
 DEFAULT_TOU_HEAT_MAX = 28.0
 DEFAULT_TOU_COOL_MIN = 18.0
 DEFAULT_TOU_COOL_MAX = 30.0
 DEFAULT_TOU_SWING = 3.0  # max auto deviation from the scheduled target, °C
-DEFAULT_TOU_STORE_GAP = 1.0  # min savings ratio (expensive / cheapest alternative) to start a store run
+DEFAULT_TOU_MIN_SAVINGS_PCT = 0.0  # percent a cheaper window must save before a store run starts
 DEFAULT_TOU_COAST_MAX_MINUTES = 480  # cap when a tier_window end is not in the timeline
 DEFAULT_TOU_ARRIVE_SOLVER = True  # unified segment solver for arrive + store shaping
 DEFAULT_TOU_COP_WEIGHTING = False  # phase 2: COP-aware block pricing (device specs)
+
+def store_gap_from_savings_pct(pct: float) -> float:
+    """Price ratio equivalent of a savings percent (0 -> 1x, 50 -> 2x, 99 -> 100x)."""
+    p = min(max(float(pct), 0.0), 99.0)
+    return 1.0 / (1.0 - p / 100.0)
+
 
 # Per-block energy-price multipliers when no settings are available at all.
 # With settings present the objective is cost-weighted kWh: cost per kWh of the

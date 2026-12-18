@@ -177,7 +177,6 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["tou_cool_min", plain("_touCoolMin", (c) => c?.tou_cool_min ?? null)],
   ["tou_cool_max", plain("_touCoolMax", (c) => c?.tou_cool_max ?? null)],
   ["tou_swing", plain("_touSwing", (c) => c?.tou_swing ?? null)],
-  ["tou_store_gap", plain("_touStoreGap", (c) => c?.tou_store_gap ?? null)],
   ["window_sensors", asSet("_selectedWindowSensors", (c) => c?.window_sensors ?? [])],
   ["window_open_delay", plain("_windowOpenDelay", (c) => c?.window_open_delay ?? 0)],
   ["window_close_delay", plain("_windowCloseDelay", (c) => c?.window_close_delay ?? 0)],
@@ -337,7 +336,6 @@ export class RsRoomDetail extends LitElement {
   @state() private _touCoolMin: number | null = null;
   @state() private _touCoolMax: number | null = null;
   @state() private _touSwing: number | null = null;
-  @state() private _touStoreGap: number | null = null;
   @state() private _heatSourcePriceAware = false;
   @state() private _occupancyEcoDelay = DEFAULT_OCCUPANCY_ECO_DELAY;
   @state() private _occupancyManualEnabled = false;
@@ -1511,7 +1509,6 @@ export class RsRoomDetail extends LitElement {
     else if (key === "tou_cool_min") this._touCoolMin = value;
     else if (key === "tou_cool_max") this._touCoolMax = value;
     else if (key === "tou_swing") this._touSwing = value;
-    else if (key === "tou_store_gap") this._touStoreGap = value;
     this._autoSave();
   }
 
@@ -1523,7 +1520,6 @@ export class RsRoomDetail extends LitElement {
       cool_min: this._touCoolMin,
       cool_max: this._touCoolMax,
       swing: this._touSwing,
-      store_gap: this._touStoreGap,
     };
   }
 

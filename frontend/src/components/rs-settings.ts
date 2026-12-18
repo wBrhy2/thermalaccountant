@@ -212,7 +212,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["tou_cool_min", plain("touCoolMin", 18)],
   ["tou_cool_max", plain("touCoolMax", 30)],
   ["tou_swing", plain("touSwing", 3)],
-  ["tou_store_gap", plain("touStoreGap", 1)],
+  ["tou_min_savings_pct", plain("touMinSavingsPct", 0)],
   ["tou_price_weighting", plain("touPriceWeighting", true)],
   ["tou_arrive_solver", plain("touArriveSolver", true)],
   ["tou_cop_weighting", plain("touCopWeighting", false)],
@@ -266,7 +266,7 @@ export class RsSettings extends LitElement {
   @state() private _touCoolMin = 18;
   @state() private _touCoolMax = 30;
   @state() private _touSwing = 3;
-  @state() private _touStoreGap = 1;
+  @state() private _touMinSavingsPct = 0;
   @state() private _touPriceWeighting = true;
   @state() private _touArriveSolver = true;
   @state() private _touCopWeighting = false;
@@ -603,7 +603,7 @@ export class RsSettings extends LitElement {
           .touCoolMin=${this._touCoolMin}
           .touCoolMax=${this._touCoolMax}
           .touSwing=${this._touSwing}
-          .touStoreGap=${this._touStoreGap}
+          .touMinSavingsPct=${this._touMinSavingsPct}
           .touPriceWeighting=${this._touPriceWeighting}
           .touArriveSolver=${this._touArriveSolver}
           .touCopWeighting=${this._touCopWeighting}

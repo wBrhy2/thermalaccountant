@@ -161,6 +161,9 @@ def _migrate_room(room: dict) -> dict:
     # participation switches and the price limits now.
     room.pop("comfort_weight", None)
     room.pop("preheat_lead_mode", None)
+    # The store price gate is global-only now (a savings percent): per-room
+    # leftovers of the old ratio drop silently.
+    room.pop("tou_store_gap", None)
     # "mpc" became "rhc" (receding-horizon control): carry the stand-in priors
     # over to the renamed room keys.
     for legacy, new in (("prior_mpc_enabled", "prior_rhc_enabled"), ("prior_mpc_q_heat", "prior_rhc_q_heat")):
@@ -254,6 +257,17 @@ class ThermalAccountantStore:
         if self._settings.get("control_mode") == LEGACY_CONTROL_MODE_MPC:
             self._settings["control_mode"] = CONTROL_MODE_RHC
             rhc_mode_migrated = True
+        # The store price gate is a global savings percent now: convert the
+        # old price ratio once (2x -> 50%) and drop the ratio key.
+        legacy_gap = self._settings.pop("tou_store_gap", None)
+        savings_migrated = False
+        if legacy_gap is not None:
+            try:
+                gap = max(float(legacy_gap), 1.0)
+            except (TypeError, ValueError):
+                gap = 1.0
+            self._settings.setdefault("tou_min_savings_pct", int(round((1.0 - 1.0 / gap) * 100.0)))
+            savings_migrated = True
         # D1 supersession: the electricity price feature is served by the TOU
         # engine now. Carry a bound legacy price source over to the tariff
         # settings — and switch the engine on, that is what the old feature
@@ -279,6 +293,7 @@ class ThermalAccountantStore:
             or ancillary_migrated
             or rhc_mode_migrated
             or rhc_key_migrated
+            or savings_migrated
             or orphan_settings_removed
             or zone_boundary_migrated
             or zones_dropped
@@ -294,6 +309,8 @@ class ThermalAccountantStore:
             _LOGGER.info("Renamed %d legacy aux heat item(s) to ancillary", ancillary_migrated)
         if rhc_mode_migrated or rhc_key_migrated:
             _LOGGER.info("Migrated legacy mpc control-mode setting/keys to rhc")
+        if savings_migrated:
+            _LOGGER.info("Migrated store price gap to tou_min_savings_pct")
         if orphan_settings_removed:
             _LOGGER.info("Removed orphan setting(s): %s", ", ".join(orphan_settings_removed))
         if zone_boundary_migrated or zones_dropped:
@@ -541,7 +558,6 @@ class ThermalAccountantStore:
             "tou_cool_min": config.get("tou_cool_min", None),
             "tou_cool_max": config.get("tou_cool_max", None),
             "tou_swing": config.get("tou_swing", None),
-            "tou_store_gap": config.get("tou_store_gap", None),
             # Tariff rule rows (thin references into settings["tou_rules"])
             # and the per-room schedule-section gate.
             "tou_overrides": config.get("tou_overrides", []),

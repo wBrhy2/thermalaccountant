@@ -118,7 +118,6 @@ async def test_list_rooms_empty(ws_hass, store, connection):
                 "cool_min": 18.0,
                 "cool_max": 30.0,
                 "swing": 3.0,
-                "store_gap": 1.0,
             },
             "tou_enabled": False,
             "activity_log_enabled": False,
@@ -4386,7 +4385,6 @@ async def test_save_room_tou_store_fields_roundtrip(ws_hass, store, connection):
         "tou_store_enabled": True,
         "tou_heat_min": 16.0,
         "tou_swing": 4.0,
-        "tou_store_gap": None,
     }
     await _save_room(ws_hass, connection, msg)
 
@@ -4394,7 +4392,6 @@ async def test_save_room_tou_store_fields_roundtrip(ws_hass, store, connection):
     assert room["tou_store_enabled"] is True
     assert room["tou_heat_min"] == 16.0
     assert room["tou_swing"] == 4.0
-    assert room["tou_store_gap"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -4913,7 +4910,6 @@ async def test_list_rooms_tou_limits_view(ws_hass, store, connection):
     assert limits["heat_max"] == 28.0
     assert limits["cool_min"] == 18.0
     assert limits["cool_max"] == 30.0
-    assert limits["store_gap"] == 1.0
 
 
 @pytest.mark.asyncio

@@ -242,6 +242,25 @@ async def test_orphan_settings_removed_on_load(store):
 
 
 @pytest.mark.asyncio
+async def test_store_gap_migrated_to_savings_percent(store):
+    """The old price ratio becomes a global savings percent (2x -> 50%)."""
+    store._store.async_load = AsyncMock(
+        return_value={
+            "rooms": {"r1": {"area_id": "r1", "schedules": [], "tou_store_gap": 3.0}},
+            "settings": {"tou_store_gap": 2.0},
+        }
+    )
+    await store.async_load()
+
+    settings = store.get_settings()
+    assert settings["tou_min_savings_pct"] == 50
+    assert "tou_store_gap" not in settings
+    assert "tou_store_gap" not in store.get_room("r1")
+    saved_data = store._store.async_save.call_args[0][0]
+    assert saved_data["settings"]["tou_min_savings_pct"] == 50
+
+
+@pytest.mark.asyncio
 async def test_orphan_settings_load_without_them_no_save(store):
     """Clean settings don't trigger a migration save."""
     store._store.async_load = AsyncMock(

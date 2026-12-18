@@ -60,7 +60,7 @@ from ..const import (
     DEFAULT_TOU_COP_WEIGHTING,
     DEFAULT_TOU_HEAT_MAX,
     DEFAULT_TOU_HEAT_MIN,
-    DEFAULT_TOU_STORE_GAP,
+    DEFAULT_TOU_MIN_SAVINGS_PCT,
     DEFAULT_TOU_SWING,
     DEVICE_SPEC_KEYS,
     DOMAIN,
@@ -88,6 +88,7 @@ from ..const import (
     TOU_WEEKDAYS,
     TargetTemps,
     energy_cost_reference,
+    store_gap_from_savings_pct,
     tier_entry,
     tou_cost_for_tier,
     tou_price_multiplier,
@@ -2407,7 +2408,7 @@ class TouManager:
         cool_min = _num(room.get("tou_cool_min"), _num(settings.get("tou_cool_min"), DEFAULT_TOU_COOL_MIN))
         cool_max = _num(room.get("tou_cool_max"), _num(settings.get("tou_cool_max"), DEFAULT_TOU_COOL_MAX))
         swing = max(0.0, _num(room.get("tou_swing"), _num(settings.get("tou_swing"), DEFAULT_TOU_SWING)))
-        gap = max(1.0, _num(room.get("tou_store_gap"), _num(settings.get("tou_store_gap"), DEFAULT_TOU_STORE_GAP)))
+        gap = store_gap_from_savings_pct(_num(settings.get("tou_min_savings_pct"), DEFAULT_TOU_MIN_SAVINGS_PCT))
         coast_cap_minutes = max(
             0.0,
             _num(

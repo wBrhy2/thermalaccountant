@@ -89,14 +89,15 @@ export class RsSettingsTou extends RsSettingsBase {
   @property({ type: Array }) public touExtraTiers: TouExtraTier[] = [];
   /**
    * Global store limits (defaults mirror const.py DEFAULT_TOU_*). Shown in
-   * the fine-tune section; per-room overrides on the room card win per key.
+   * the fine-tune section; the room card can override the band and the swing.
    */
   @property({ type: Number }) public touHeatMin = 17;
   @property({ type: Number }) public touHeatMax = 28;
   @property({ type: Number }) public touCoolMin = 18;
   @property({ type: Number }) public touCoolMax = 30;
   @property({ type: Number }) public touSwing = 3;
-  @property({ type: Number }) public touStoreGap = 1;
+  /** Global savings percent a cheaper window must reach to start a store run. */
+  @property({ type: Number }) public touMinSavingsPct = 0;
   /** Price-weighted RHC: energy cost competes with comfort in the plan. */
   @property({ type: Boolean }) public touPriceWeighting = true;
   /** Unified segment solver for arrive/store shaping (off = legacy back-cast). */
@@ -604,8 +605,9 @@ export class RsSettingsTou extends RsSettingsBase {
                         ${this._tempField("touCoolMax", localize("tou.clamp_max", l), this.touCoolMax, 10, 40)}
                         <div class="col-span">${localize("tou.both_steps", l)}</div>
                         ${this._deltaField("touSwing", localize("tou.swing", l), this.touSwing, 0, 10)}
-                        ${this._gapField()}
+                        ${this._savingsField()}
                       </div>
+                      <div class="hint">${localize("tou.min_savings_hint", l)}</div>
                       <rs-list-row
                         switch
                         wrap
@@ -811,20 +813,20 @@ export class RsSettingsTou extends RsSettingsBase {
     ></ha-textfield>`;
   }
 
-  /** Price ratio, not a temperature: no unit conversion, just a number. */
-  private _gapField() {
+  /** Savings percent, not a temperature: no unit conversion, just a number. */
+  private _savingsField() {
     const l = this.hass.language;
     return html`<ha-textfield
       type="number"
-      .value=${String(this.touStoreGap)}
-      .label=${localize("tou.store_gap", l)}
-      .suffix=${"×"}
-      min="1"
-      max="10"
-      step="0.1"
+      .value=${String(this.touMinSavingsPct)}
+      .label=${localize("tou.min_savings", l)}
+      .suffix=${"%"}
+      min="0"
+      max="99"
+      step="1"
       @change=${(e: Event) => {
         const v = parseFloat((e.target as HTMLInputElement).value);
-        if (!isNaN(v)) this._fire("touStoreGap", Math.max(1, v));
+        if (!isNaN(v)) this._fire("touMinSavingsPct", Math.min(99, Math.max(0, Math.round(v))));
       }}
     ></ha-textfield>`;
   }

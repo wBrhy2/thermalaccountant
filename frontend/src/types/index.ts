@@ -455,7 +455,6 @@ export interface RoomConfig {
   tou_cool_min?: number | null;
   tou_cool_max?: number | null;
   tou_swing?: number | null;
-  tou_store_gap?: number | null;
   /** Tariff rule rows: thin references into the shared library. */
   tou_overrides?: TouOverrideRow[];
   /** Gates the whole tariff schedule section on this room's card. */
@@ -531,7 +530,6 @@ export interface TouLimits {
   cool_min: number;
   cool_max: number;
   swing: number;
-  store_gap: number;
 }
 
 /**
@@ -747,7 +745,7 @@ export interface GlobalSettings {
   tou_cool_min?: number;
   tou_cool_max?: number;
   tou_swing?: number;
-  tou_store_gap?: number;
+  tou_min_savings_pct?: number;
   tou_coast_max_minutes?: number;
   tou_period_aliases?: Record<string, string>;
   /** Opt-in 24 h control-decision log (the Activity tab). */

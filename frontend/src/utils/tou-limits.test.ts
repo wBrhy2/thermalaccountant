@@ -8,7 +8,6 @@ const GLOBAL: TouLimits = {
   cool_min: 18.0,
   cool_max: 30.0,
   swing: 3.0,
-  store_gap: 1.0,
 };
 
 describe("effective store limits", () => {
@@ -18,14 +17,13 @@ describe("effective store limits", () => {
   });
 
   test("an override wins for its key alone", () => {
-    const room: TouRoomLimits = { heat_min: 15.5, store_gap: 2.0 };
+    const room: TouRoomLimits = { heat_min: 15.5, swing: 4.0 };
     const eff = effectiveLimits(GLOBAL, room);
     expect(eff.heat_min).toBe(15.5);
-    expect(eff.store_gap).toBe(2.0);
+    expect(eff.swing).toBe(4.0);
     expect(eff.heat_max).toBe(GLOBAL.heat_max);
     expect(eff.cool_min).toBe(GLOBAL.cool_min);
     expect(eff.cool_max).toBe(GLOBAL.cool_max);
-    expect(eff.swing).toBe(GLOBAL.swing);
   });
 
   test("zero is a real override, not a blank", () => {

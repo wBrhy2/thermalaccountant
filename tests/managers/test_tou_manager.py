@@ -2783,6 +2783,17 @@ def test_price_multiplier_free_only_stays_bounded() -> None:
     assert all(math.isfinite(w) for w in weights)
 
 
+def test_store_gap_from_savings_pct() -> None:
+    from custom_components.thermalaccountant.const import store_gap_from_savings_pct
+
+    assert store_gap_from_savings_pct(0) == 1.0
+    assert store_gap_from_savings_pct(50) == 2.0
+    assert store_gap_from_savings_pct(99) == pytest.approx(100.0)
+    # Out-of-range input clamps to the 0-99 the UI allows.
+    assert store_gap_from_savings_pct(-5) == 1.0
+    assert store_gap_from_savings_pct(150) == pytest.approx(100.0)
+
+
 def test_price_series_uses_per_block_rate_variation() -> None:
     """Within one tier, two slots with different real prices get different weights.
 

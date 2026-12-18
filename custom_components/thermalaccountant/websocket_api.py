@@ -29,7 +29,6 @@ from .const import (
     DEFAULT_TOU_COOL_MIN,
     DEFAULT_TOU_HEAT_MAX,
     DEFAULT_TOU_HEAT_MIN,
-    DEFAULT_TOU_STORE_GAP,
     DEFAULT_TOU_SWING,
     DEVICE_OVERRIDE_HOLD_MAX_MINUTES,
     DEVICE_OVERRIDE_HOLD_STEP_MINUTES,
@@ -214,7 +213,6 @@ _ROOM_SAVE_FIELDS = (
     "tou_cool_min",
     "tou_cool_max",
     "tou_swing",
-    "tou_store_gap",
     "tou_overrides",
     "tou_schedule_enabled",
     "follow_device_setpoint",
@@ -343,7 +341,7 @@ _SETTINGS_SAVE_FIELDS = (
     "tou_cool_min",
     "tou_cool_max",
     "tou_swing",
-    "tou_store_gap",
+    "tou_min_savings_pct",
     "tou_period_aliases",
     "tou_coast_max_minutes",
     "activity_log_enabled",
@@ -837,7 +835,6 @@ async def websocket_list_rooms(
                 "cool_min": settings.get("tou_cool_min", DEFAULT_TOU_COOL_MIN),
                 "cool_max": settings.get("tou_cool_max", DEFAULT_TOU_COOL_MAX),
                 "swing": settings.get("tou_swing", DEFAULT_TOU_SWING),
-                "store_gap": settings.get("tou_store_gap", DEFAULT_TOU_STORE_GAP),
             },
             # The global master switch gates the room cards' energy-price box (D8).
             "tou_enabled": bool(settings.get("tou_enabled", False)),
@@ -1017,7 +1014,6 @@ async def websocket_list_rooms(
         vol.Optional("tou_cool_min"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=5, max=35))),
         vol.Optional("tou_cool_max"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=5, max=40))),
         vol.Optional("tou_swing"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10))),
-        vol.Optional("tou_store_gap"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=1, max=10))),
         # Tariff schedule rows edited on the device card: thin references into
         # the shared rule library (settings["tou_rules"]) with a per-row
         # enabled toggle. `definition` rides along only while the card creates
@@ -1719,7 +1715,7 @@ async def websocket_get_settings(
         vol.Optional("tou_cool_min"): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
         vol.Optional("tou_cool_max"): vol.All(vol.Coerce(float), vol.Range(min=5, max=40)),
         vol.Optional("tou_swing"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
-        vol.Optional("tou_store_gap"): vol.All(vol.Coerce(float), vol.Range(min=1, max=10)),
+        vol.Optional("tou_min_savings_pct"): vol.All(vol.Coerce(float), vol.Range(min=0, max=99)),
         vol.Optional("tou_coast_max_minutes"): vol.All(vol.Coerce(int), vol.Range(min=30, max=1440)),
         vol.Optional("activity_log_enabled"): bool,
         # Tariff schedules (unified chain): edge-anchored adjustments in the
