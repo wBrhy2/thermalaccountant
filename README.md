@@ -25,7 +25,7 @@ Sensors are built into the rooms rather than left as a DIY aggregation step: roo
 - **Store runs follow the savings percent** - A stretch becomes a store run when the cheapest window is at least the min % savings below it. The setting is global and runs from 0 to 99. 50% means the cheap price is half the expensive one. No absolute price level gates it, so a tier below the tariff average still pre-charges when it saves.
 - **Efficiency-aware pricing** - Each block price divides by efficiency at that hour. Heat pumps use a COP curve. SEER2 anchors the curve when set. Low-temperature BTU shapes cold-weather capacity falloff. Resistance heat uses efficiency 1.0 at every temperature. Gas, oil, and propane heat use AFUE, constant at every temperature. Dual-fuel heats on gas and cools on the heat pump. Aux heat takes over at or below the minimum operating temperature. Fuel-fired cooling uses cooling efficiency percent. Compressor and burner staging shape part-load cost. Inverter and modulating units prefer mid-load running. Fixed-speed and single-stage units prefer completed blocks. Typed fuel costs sit in Settings -> Energy price as $/input-kWh. Fuel costs join the shared cost reference with grid tiers and generator costs. One delivered-kWh scale prices every fuel.
 - **Device nameplate specs** - Head BTU/h stays per device. The other specs describe the exterior unit, not the head. Devices in a compressor group share them from the group. A device with no group keeps its specs on itself. Heating fuel, aux heating fuel, and cooling fuel are separate slots. Each slot has an Active for pricing switch. Heat options are heat pump, resistance, gas, oil, and propane. Cooling offers heat pump/AC or unspecified. Burning heat adds AFUE percent and burner stages. Heat pump slots add SEER2, SEER, exterior compressor heating and cooling BTU/h, and inverter type. Low-temperature fields cover rating-point BTU/h, rating-point temperature, and minimum operating temperature. Blank fields keep the generic model. Specs feed efficiency pricing. The electrical estimator uses the same curves. Control targets do not read specs.
-- **Heat-pump electrical estimates for external accounting** - A versioned provider converts delivered heat into electrical input for one physical compressor unit. A shared exterior unit is counted once, not once per room. The estimate applies the active mode, outdoor and indoor temperatures, capacity, part-load behaviour and any accepted calibration. Missing inputs return no estimate. A known off state returns zero watts. The provider exposes power only. An accounting integration owns integration, cumulative energy, cost and calibration evidence. Details: [Electrical Estimator](docs/electrical-estimator.md).
+- **Heat-pump electrical estimates for external accounting** - A versioned provider converts delivered heat into electrical input for one physical compressor unit. A shared exterior unit is counted once, not once per room. The estimate applies the active mode, outdoor and indoor temperatures, capacity, part-load behaviour and any accepted calibration. Missing inputs return no estimate. A known off state returns zero watts. The provider exposes power only. An accounting integration owns integration, cumulative energy, cost and calibration evidence. Details: Electrical Estimator.
 - **Savings so far and next-year estimate** - The top of the Rooms tab compares ThermalAccountant's calculated heating and cooling cost with a plain set-temperature thermostat. The baseline holds the room's comfort target by day (07:00 to 22:00) and eco target at night, under the same weather and energy prices. Lifetime totals persist across restarts. The next-year figure averages the trailing 365 days and appears after 7 days of tracking. Tracking starts with the first priced cycle and needs an energy price configured.
 - **Timing from observed transitions and announced prices** - Tariff periods are never assumed: rules open when a tier sensor reports a period, survive flips until their own clock, and the optimizer trades only against the prices the source provides (the current rate plus the announced next one).
 - **TOU replaces the simple price shift** - When Time-of-Use is enabled, the per-room electricity price shift is cleared and no longer applied. Only the TOU store layer moves the target. Without that rule the two mechanisms stack.
@@ -36,7 +36,7 @@ Sensors are built into the rooms rather than left as a DIY aggregation step: roo
 - **Tariff sensors and dashboard controls** - Exposes tariff status as sensors. Shows tariff level and price controls in room cards and the dashboard.
 - **Weather split sources** - Allows separate weather entities for values missing from the selected forecast.
 
-Details: [Time-of-Use Guide](docs/tou-preconditioning.md).
+Details: Time-of-Use Guide.
 
 ## Control while learning, overrides and modes
 
@@ -94,7 +94,7 @@ Panel and dashboards:
 5. Go to **Settings > Devices & Services > Add Integration > ThermalAccountant**
 
 Migrating from RoomMind v2? ThermalAccountant adopts your rooms, models and
-entities on first setup. Read [docs/migration-3.0.md](docs/migration-3.0.md)
+entities on first setup. See the migration notes
 before you remove anything.
 
 ## Dashboard Card
@@ -152,7 +152,7 @@ The Extended Kalman Filter observes temperature changes and learns each room's h
 
 `Settings -> Control -> Control Mode` decides whether RHC is used at all. **Intelligent (RHC)** is the default. **Simple** keeps every room on the on/off control with hysteresis. The thermal model still learns in the background and feeds the analytics prediction, but it never makes heating or cooling decisions. Automatic blinds then shade from a simpler solar estimate instead of the RHC forecast.
 
-For a more detailed explanation of the price participation switches and limits, device types, setpoint modes, idle behavior, and smart source selection, see the [Control and Device Guide](docs/control-and-devices.md).
+For a more detailed explanation of the price participation switches and limits, device types, setpoint modes, idle behavior, and smart source selection, see the Control and Device Guide.
 
 ## Entities Created
 
