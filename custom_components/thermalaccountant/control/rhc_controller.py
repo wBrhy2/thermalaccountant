@@ -72,6 +72,7 @@ from ..utils.device_utils import (
     has_reliable_hvac_modes,
 )
 from ..utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp
+from ..utils.weather_features import weather_from_forecast_entry
 from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache
 from .residual_heat import get_min_run_blocks, heat_min_run_blocks, mean_rebound
 from .rhc_optimizer import RHCOptimizer, RHCPlan, slow_start_penalty
@@ -1143,6 +1144,7 @@ def gentle_power(
     q_residual: float,
     q_occupancy: float,
     q_aux: float = 0.0,
+    q_weather: float = 0.0,
     rebound_charge: float | None = None,
 ) -> float:
     """Closed-form power for a min-run continuation of *mode*, at least MIN_POWER_FRACTION."""
@@ -1155,6 +1157,7 @@ def gentle_power(
         q_residual=q_residual,
         q_occupancy=q_occupancy,
         q_aux=q_aux,
+        q_weather=q_weather,
         rebound_charge=rebound_charge,
     )
     return max(pf, MIN_POWER_FRACTION) if pf_mode == mode else MIN_POWER_FRACTION
@@ -1441,6 +1444,7 @@ class RHCController:
         model_manager: RoomModelManager,
         outdoor_temp: float | None = None,
         outdoor_forecast: list[dict] | None = None,
+        current_weather: dict | None = None,
         settings: dict | None = None,
         previous_mode: str = MODE_IDLE,
         has_external_sensor: bool = True,
@@ -1481,6 +1485,7 @@ class RHCController:
         self.price_level = price_level
         self._price_series_builder = price_series_builder
         self.outdoor_forecast = outdoor_forecast or []
+        self._current_weather = dict(current_weather or {})
         self.previous_mode = previous_mode
         self.has_external_sensor = has_external_sensor
         # Direct valve control needs ThermalAccountant's own room sensor; Managed Mode keeps the TRV's setpoint
@@ -1778,6 +1783,7 @@ class RHCController:
             q_residual=self.q_residual,
             q_occupancy=self.q_occupancy,
             q_aux=self.q_aux,
+            q_weather=model.weather_drive(current_temp, T_out, self._current_weather),
             q_rebound=None if self.q_rebound is None else mean_rebound(self.q_rebound, False, dt_minutes),
         )
 
@@ -1802,6 +1808,8 @@ class RHCController:
 
         # Build solar series from forecast cloud coverage
         solar_series = self._build_solar_series(horizon_blocks)
+        # Weather forecast series for the model's weather channels (level 7)
+        weather_series = self._build_weather_series(horizon_blocks)
 
         # Build residual heat series (decaying from current q_residual)
         residual_series = self._build_residual_series(horizon_blocks)
@@ -1905,6 +1913,7 @@ class RHCController:
                 cool_target_series=cool_target_series,
                 dt_minutes=PLAN_DT_MINUTES,
                 solar_series=solar_series,
+                weather_series=weather_series,
                 residual_series=residual_series,
                 occupancy_series=occupancy_series,
                 aux_series=aux_series,
@@ -1928,6 +1937,7 @@ class RHCController:
                     outdoor_series,
                     PLAN_DT_MINUTES,
                     solar_series=solar_series,
+                    weather_series=weather_series,
                     residual_series=residual_series,
                     occupancy_series=None,
                     aux_series=None,
@@ -2055,6 +2065,7 @@ class RHCController:
             q_residual=self.q_residual,
             q_occupancy=self.q_occupancy,
             q_aux=self.q_aux,
+            q_weather=optimizer.model.weather_drive(current_temp, outdoor_temp, self._current_weather),
             rebound_charge=self.q_rebound,
         )
 
@@ -2246,6 +2257,44 @@ class RHCController:
         )
         # RHC uses unshaded solar to avoid oscillation feedback loop:
         # covers deployed → low solar prediction → retract → high solar → deploy
+        return series
+
+    def _build_weather_series(self, n_blocks: int) -> list[dict]:
+        """Build per-block weather inputs for the model's weather channels.
+
+        Hourly forecast entries expand to ``60 // PLAN_DT_MINUTES`` blocks.
+        Measured current conditions replace block 0, like the outdoor series;
+        indoor absolute humidity is held constant over the horizon (no indoor
+        moisture forecast). Missing forecast fields fall back to the current
+        measured value (flat persistence, the split-sensor convention).
+        """
+        if n_blocks <= 0:
+            return []
+        blocks_per_hour = 60 // PLAN_DT_MINUTES
+        current = dict(self._current_weather or {})
+        indoor = current.get("indoor_humidity_gkg")
+        series: list[dict] = []
+        for f in self.outdoor_forecast:
+            w = weather_from_forecast_entry(f, indoor_humidity_gkg=indoor)
+            for key in ("wind_kmh", "humidity_pct", "precipitation_mm", "precipitation_type"):
+                if w.get(key) is None and current.get(key) is not None:
+                    w[key] = current[key]
+            series.extend(dict(w) for _ in range(blocks_per_hour))
+            if len(series) >= n_blocks:
+                break
+        if not series:
+            base = dict(current)
+            base["indoor_humidity_gkg"] = indoor
+            series = [dict(base) for _ in range(n_blocks)]
+        while len(series) < n_blocks:
+            series.append(dict(series[-1]))
+        series = series[:n_blocks]
+        if current:
+            w0 = series[0]
+            for key in ("wind_kmh", "humidity_pct", "precipitation_mm", "precipitation_type"):
+                if current.get(key) is not None:
+                    w0[key] = current[key]
+            w0["indoor_humidity_gkg"] = indoor
         return series
 
     @property

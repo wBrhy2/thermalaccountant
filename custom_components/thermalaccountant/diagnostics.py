@@ -386,6 +386,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
                 ("temperature", "forecast_temp_entity"),
                 ("cloud_coverage", "forecast_cloud_entity"),
                 ("wind_speed", "forecast_wind_entity"),
+                ("humidity", "forecast_humidity_entity"),
+                ("precipitation", "forecast_precipitation_entity"),
             )
         }
 

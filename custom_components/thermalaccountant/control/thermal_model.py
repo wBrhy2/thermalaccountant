@@ -40,6 +40,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from typing import Any
 
 from ..const import (
     ANCILLARY_INNOV_EMA_ALPHA,
@@ -64,7 +65,15 @@ from ..const import (
     RESIDUAL_TAU_MAX,
     RESIDUAL_TAU_MIN,
     SETTLING_WINDOW_MIN,
+    WEATHER_BOUNDS,
+    WEATHER_CHANNELS,
+    WEATHER_COLLAPSE_RATE,
+    WEATHER_COLLAPSE_Z,
+    WEATHER_P_INIT_SIGMA,
+    WEATHER_Q,
 )
+from ..utils.weather_features import weather_drive as compute_weather_drive
+from ..utils.weather_features import weather_features
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -155,6 +164,7 @@ class RCModel:
         gamma_c: float = 0.0,
         k_set_h: float = 0.0,
         k_set_c: float = 0.0,
+        weather: dict[str, float] | None = None,
     ) -> None:
         self.C = C
         self.U = U
@@ -171,6 +181,14 @@ class RCModel:
         self.gamma_c = gamma_c
         self.k_set_h = k_set_h
         self.k_set_c = k_set_c
+        # Learned weather channel coefficients (complexity level 7), by channel name.
+        self.weather = dict(weather or {})
+
+    def weather_drive(self, T_room: float, T_outdoor: float, weather: dict | None) -> float:
+        """Forecast channel drive [degC/h] at the room and outdoor temperature."""
+        if not self.weather or not weather:
+            return 0.0
+        return compute_weather_drive(self.weather, T_room, T_outdoor, weather)
 
     def delivered_heat_w(self, t_outdoor: float) -> float:
         """Maximal heat delivery at outdoor temp, after the capacity curve."""
@@ -209,6 +227,7 @@ class RCModel:
         q_rebound: float | None = None,
         q_aux: float = 0.0,
         q_interior: float = 0.0,
+        q_weather: float = 0.0,
         run_age_min: float | None = None,
     ) -> float:
         """Predict room temperature after *dt_minutes* using the analytical solution.
@@ -231,6 +250,8 @@ class RCModel:
             q_aux: ancillary heat duty (0–1 of the declared full load).
             q_interior: interior boundary exchange drive [degC/h] (interior_drive of
                 the room's bounds; the caller evaluates the regressor at T_room).
+            q_weather: forecast channel drive [degC/h] (RCModel.weather_drive at
+                T_room and the step's weather).
             run_age_min: how long the current heating/cooling run has been active;
                 None = no settling term (callers that do not track the age).
 
@@ -261,6 +282,7 @@ class RCModel:
             + Q_residual
             + Q_rebound
             + q_interior * self.C
+            + q_weather * self.C
         )
         # Equilibrium temperature: T_out + Q/U
         T_eq = T_outdoor + Q_total / self.U
@@ -356,6 +378,7 @@ class RCModel:
             "Q_occupancy": self.Q_occupancy,
             "Q_fast": self.Q_fast,
             "Q_aux": self.Q_aux,
+            "weather": dict(self.weather),
         }
 
     @classmethod
@@ -370,6 +393,11 @@ class RCModel:
             Q_occupancy=max(0.0, data.get("Q_occupancy", cls.DEFAULT_Q_OCCUPANCY)),
             Q_fast=max(0.0, data.get("Q_fast", cls.DEFAULT_Q_FAST)),
             Q_aux=max(0.0, data.get("Q_aux", cls.DEFAULT_Q_AUX)),
+            weather={
+                str(k): float(v)
+                for k, v in (data.get("weather") or {}).items()
+                if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool)
+            },
         )
 
     def __repr__(self) -> str:
@@ -529,10 +557,27 @@ class ThermalEKF:
     _N_BASE: int = 7
     # Fixed response block after the aux channels: [gamma_h, gamma_c, kappa_h, kappa_c]
     _N_RESP: int = 4
+    # Fixed weather block after response and before the dynamic interior channels.
+    _N_WEATHER: int = len(WEATHER_CHANNELS)
+
+    @property
+    def resp_start(self) -> int:
+        """State index of the first response channel."""
+        return self._N_BASE + self._n_aux
+
+    @property
+    def weather_start(self) -> int:
+        """State index of the first weather channel."""
+        return self._N_BASE + self._n_aux + self._N_RESP
+
+    @property
+    def int_start(self) -> int:
+        """State index of the first interior delta channel (after aux + response + weather)."""
+        return self._N_BASE + self._n_aux + self._N_RESP + self._N_WEATHER
 
     def __init__(self, T_init: float = 20.0, n_aux: int = 1, tier: int = 3) -> None:
         self._n_aux: int = max(1, int(n_aux))
-        self._N: int = self._N_BASE + self._n_aux + self._N_RESP
+        self._N: int = self._N_BASE + self._n_aux + self._N_RESP + self._N_WEATHER
         # Complexity level: 1 core (loss + hvac rates), 2 standard (+ sun, occupancy,
         # AC air lag), 3 ancillary (+ beta_a channels), 4 structure (+ interior
         # boundary deltas), 5 response (capacity gamma + settling kappa, the fixed
@@ -553,6 +598,7 @@ class ThermalEKF:
             0.0,
             0.0,
             0.0,
+            *([0.0] * self._N_WEATHER),
         ]
         if self._tier < 2:
             for i in (4, 5, 6):
@@ -581,6 +627,8 @@ class ThermalEKF:
         self._last_boundary_outlier: bool = False
         self.int_enabled: bool = False  # the manager lights channels at ceiling >= 4
         self.resp_enabled: bool = False  # the manager lights response at ceiling >= 5
+        self.weather_enabled: bool = False  # the manager lights weather channels at ceiling >= 7
+        self._weather_exc_last: list[bool] = [False] * self._N_WEATHER
         self._pooled: dict[str, float] = {}  # kind -> building-wide mean delta
         # Learned multiplier on the heating system's residual heat profile (ResidualHeatLearner)
         self._residual_scale: float = 1.0
@@ -638,6 +686,7 @@ class ThermalEKF:
             cls._P_INIT_GAMMA_C,
             cls._P_INIT_KAPPA,
             cls._P_INIT_KAPPA,
+            *[WEATHER_P_INIT_SIGMA[name] ** 2 for name in WEATHER_CHANNELS],
         ]
 
     # -- public API ----------------------------------------------------------
@@ -923,6 +972,7 @@ class ThermalEKF:
         q_aux: float | list[float] = 0.0,
         int_temps: dict[str, float] | None = None,
         set_age: float | None = None,
+        weather: dict | None = None,
     ) -> None:
         """Run one full EKF cycle: predict then update with measurement.
 
@@ -980,10 +1030,14 @@ class ThermalEKF:
             q_aux=aux,
             int_temps=int_temps,
             set_age=set_age,
+            weather=weather,
         )
 
         # --- Update step ---
         self._update_step(T_measured)
+
+        # --- Collapse weather channels whose estimate is indistinguishable from zero ---
+        self._collapse_weather_channels()
 
         # --- Enforce parameter bounds ---
         self._clamp_parameters()
@@ -1067,8 +1121,10 @@ class ThermalEKF:
         ``RoomModelManager.effective_aux_q``), so the product reproduces the
         total ancillary gain either way.
         """
-        r = self._N_BASE + self._n_aux
+        r = self.resp_start
         resp = self._x[r : r + self._N_RESP] if self.resp_enabled else [0.0] * self._N_RESP
+        w_base = self.weather_start
+        weather = {name: self._x[w_base + j] for j, name in enumerate(WEATHER_CHANNELS)} if self.weather_enabled else {}
         return RCModel(
             C=1.0,
             U=max(self._x[1], self._ALPHA_MIN),
@@ -1082,7 +1138,26 @@ class ThermalEKF:
             gamma_c=max(resp[1], 0.0),
             k_set_h=min(max(resp[2], 0.0), 1.0),
             k_set_c=min(max(resp[3], 0.0), 1.0),
+            weather=weather,
         )
+
+    def weather_channels(self) -> dict[str, dict[str, float | bool]]:
+        """Weather channel diagnostics: learned value, std, z-score, last excitation."""
+        base = self.weather_start
+        out: dict[str, dict[str, float | bool]] = {}
+        for j, name in enumerate(WEATHER_CHANNELS):
+            k = base + j
+            if k >= self._N:
+                continue
+            val = self._x[k]
+            std = math.sqrt(max(self._P[k][k], 0.0))
+            out[name] = {
+                "value": round(val, 5),
+                "std": round(std, 5),
+                "z": round(abs(val) / std, 3) if std > 0 else 0.0,
+                "excited": bool(self._weather_exc_last[j]) if j < len(self._weather_exc_last) else False,
+            }
+        return out
 
     # -- EKF internals -------------------------------------------------------
 
@@ -1119,11 +1194,6 @@ class ThermalEKF:
         """Attached interior boundary channels."""
         return len(self._int_sig)
 
-    @property
-    def int_start(self) -> int:
-        """State index of the first interior delta channel (after aux + response)."""
-        return self._N_BASE + self._n_aux + self._N_RESP
-
     def set_boundaries(self, sigs: list[tuple[str, float, str]]) -> bool:
         """Attach interior channels as ``(edge_id, nominal g 1/h, flow law)``.
 
@@ -1133,7 +1203,7 @@ class ThermalEKF:
         """
         if sigs == self._int_sig:
             return False
-        base = self._N_BASE + self._n_aux + self._N_RESP
+        base = self.int_start
         old_pos = {edge_id: k for k, (edge_id, _g, _l) in enumerate(self._int_sig)}
         old_x = self._x[base:]
         old_P = self._P
@@ -1231,6 +1301,8 @@ class ThermalEKF:
         int_mask: list[bool] | None = None,
         resp_r: list[float] | None = None,
         resp_mask: list[bool] | None = None,
+        weather_r: list[float] | None = None,
+        weather_mask: list[bool] | None = None,
     ) -> list[list[float]]:
         """Compute the state-transition Jacobian.
 
@@ -1272,14 +1344,18 @@ class ThermalEKF:
             if self._tier >= 3:
                 for j, qv in enumerate(q_aux or ()):
                     F[0][self._N_BASE + j] = qv * dt_h
+            # Weather: dT_new/d_theta_j = rⱼ * dt_h (level 7, excited channels only)
+            for j, (reg, ok) in enumerate(zip(weather_r or (), weather_mask or (), strict=False)):
+                if ok:
+                    F[0][self.weather_start + j] = reg * dt_h
             # Interior: dT_new/d_delta_gⱼ = rⱼ * dt_h (level 4, learnable channels only)
             for j, (reg, ok) in enumerate(zip(int_r or (), int_mask or (), strict=False)):
                 if ok:
-                    F[0][self._N_BASE + self._n_aux + self._N_RESP + j] = reg * dt_h
+                    F[0][self.int_start + j] = reg * dt_h
             # Response: dT_new/d[gamma_h, gamma_c, kappa_h, kappa_c] (level 5)
             for j, (reg, ok) in enumerate(zip(resp_r or (), resp_mask or (), strict=False)):
                 if ok:
-                    F[0][self._N_BASE + self._n_aux + j] = reg * dt_h
+                    F[0][self.resp_start + j] = reg * dt_h
         else:
             decay = math.exp(-alpha * dt_h)
             one_minus_decay = 1.0 - decay
@@ -1302,14 +1378,18 @@ class ThermalEKF:
             if self._tier >= 3:
                 for j, qv in enumerate(q_aux or ()):
                     F[0][self._N_BASE + j] = qv * (1.0 / alpha) * one_minus_decay
+            # Weather: same shape with the forecast channel regressor (level 7)
+            for j, (reg, ok) in enumerate(zip(weather_r or (), weather_mask or (), strict=False)):
+                if ok:
+                    F[0][self.weather_start + j] = reg * (1.0 / alpha) * one_minus_decay
             # Interior: same shape with the boundary regressor (level 4)
             for j, (reg, ok) in enumerate(zip(int_r or (), int_mask or (), strict=False)):
                 if ok:
-                    F[0][self._N_BASE + self._n_aux + self._N_RESP + j] = reg * (1.0 / alpha) * one_minus_decay
+                    F[0][self.int_start + j] = reg * (1.0 / alpha) * one_minus_decay
             # Response: same shape with the capacity/settling regressor (level 5)
             for j, (reg, ok) in enumerate(zip(resp_r or (), resp_mask or (), strict=False)):
                 if ok:
-                    F[0][self._N_BASE + self._n_aux + j] = reg * (1.0 / alpha) * one_minus_decay
+                    F[0][self.resp_start + j] = reg * (1.0 / alpha) * one_minus_decay
         return F
 
     def _predict_step(
@@ -1326,6 +1406,7 @@ class ThermalEKF:
         q_aux: list[float] | None = None,
         int_temps: dict[str, float] | None = None,
         set_age: float | None = None,
+        weather: dict | None = None,
     ) -> None:
         """EKF predict: propagate state and covariance forward."""
         q_aux = q_aux or [0.0] * self._n_aux
@@ -1347,7 +1428,7 @@ class ThermalEKF:
         alpha_eff = alpha
         if self._int_active():
             temps = int_temps or {}
-            base_i = self._N_BASE + self._n_aux + self._N_RESP
+            base_i = self.int_start
             lam = 0.0
             kap = 0.0
             for j, (edge_id, g0, law) in enumerate(self._int_sig):
@@ -1401,7 +1482,7 @@ class ThermalEKF:
         resp_r: list[float] = []
         resp_mask: list[bool] = []
         if self.resp_enabled:
-            r_base = self._N_BASE + self._n_aux
+            r_base = self.resp_start
             excess_h = max(0.0, HEAT_CAPACITY_T_REF_C - T_outdoor)
             excess_c = max(0.0, T_outdoor - COOL_CAPACITY_T_REF_C)
             d_set = 0.0
@@ -1419,6 +1500,20 @@ class ThermalEKF:
                 resp_mask.append(learnable)
                 if learnable:
                     u += reg * self._x[r_base + j]
+        # Weather channels (level 7): forecast-driven envelope and precipitation
+        # drives. Regressors use the pre-step room temperature, exactly like the
+        # interior regressors; each channel trains only while its driver is excited.
+        weather_r: list[float] = [0.0] * self._N_WEATHER
+        weather_mask: list[bool] = [False] * self._N_WEATHER
+        if self.weather_enabled and weather:
+            w_regs, w_exc = weather_features(T, T_outdoor, weather)
+            w_base = self.weather_start
+            for j, (reg, on) in enumerate(zip(w_regs, w_exc, strict=True)):
+                weather_r[j] = reg
+                weather_mask[j] = bool(on and reg != 0.0)
+                if reg != 0.0 and w_base + j < self._N:
+                    u += self._x[w_base + j] * reg
+        self._weather_exc_last = list(weather_mask)
 
         # State prediction (analytical or linearized)
         T_new = self._state_transition(T, alpha_eff, u, T_outdoor, dt_h)
@@ -1454,8 +1549,12 @@ class ThermalEKF:
             int_mask=int_mask,
             resp_r=resp_r,
             resp_mask=resp_mask,
+            weather_r=weather_r,
+            weather_mask=weather_mask,
         )
         self._excited = [True, True] + [F[0][i] != 0.0 for i in range(2, self._N)]
+        for j, m in enumerate(weather_mask):
+            self._excited[self.weather_start + j] = m
         # Solar gain is learned from sunny steps without heating only: while
         # heating, the innovation is dominated by how far the emitter's real
         # output differs from beta_h * power_fraction, and beta_s would absorb it.
@@ -1487,18 +1586,13 @@ class ThermalEKF:
             self._Q_BETA_S if solar_learnable else 0.0,
             self._Q_BETA_O if (q_occupancy > 0 and self._tier >= 2) else 0.0,
             self._Q_BETA_F if (fast != 0.0 and self._tier >= 2) else 0.0,
-            *[
-                (self._Q_BETA_A if (qv > 0.0 and self._tier >= 3) else 0.0)
-                for qv in q_aux
-            ],
+            *[(self._Q_BETA_A if (qv > 0.0 and self._tier >= 3) else 0.0) for qv in q_aux],
             *[
                 ((self._Q_GAMMA if j < 2 else self._Q_KAPPA) if m else 0.0)
                 for j, m in enumerate(resp_mask if self.resp_enabled else [False] * self._N_RESP)
             ],
-            *[
-                (self._Q_DELTA_G if m else 0.0)
-                for m in (int_mask if self._int_active() else [False] * self.n_int)
-            ],
+            *[WEATHER_Q if m else 0.0 for m in weather_mask],
+            *[(self._Q_DELTA_G if m else 0.0) for m in (int_mask if self._int_active() else [False] * self.n_int)],
         ]
 
         # FP = F @ P
@@ -1593,6 +1687,29 @@ class ThermalEKF:
 
         self._P = P_new
 
+    def _collapse_weather_channels(self) -> None:
+        """Shrink weather coefficients that the data cannot tell from zero.
+
+        A coefficient whose estimate is within WEATHER_COLLAPSE_Z standard
+        deviations of zero only adds noise to the loss rate, so it moves toward
+        zero at WEATHER_COLLAPSE_RATE per excited update. An established channel
+        is left alone and survives gaps between weather events (rain, snow).
+        """
+        if not self.weather_enabled:
+            return
+        base = self.weather_start
+        for j in range(self._N_WEATHER):
+            k = base + j
+            if k >= self._N or not self._weather_exc_last[j]:
+                continue
+            val = self._x[k]
+            std = math.sqrt(max(self._P[k][k], 0.0))
+            if std <= 0.0:
+                continue
+            z = abs(val) / std
+            if z < WEATHER_COLLAPSE_Z:
+                self._x[k] = val * (1.0 - WEATHER_COLLAPSE_RATE * (1.0 - z / WEATHER_COLLAPSE_Z))
+
     def _clamp_parameters(self) -> None:
         """Enforce physical bounds on parameters."""
         self._x[1] = max(self._ALPHA_MIN, min(self._ALPHA_MAX, self._x[1]))
@@ -1605,11 +1722,24 @@ class ThermalEKF:
         for i in range(self._N_BASE, min(base, self._N)):
             self._x[i] = max(self._BETA_A_MIN, min(self._BETA_A_MAX, self._x[i]))
         # Response block: capacity gammas and settling kappas stay physical.
-        for i in range(base, min(base + self._N_RESP, self._N)):
-            hi = self._GAMMA_H_MAX if i == base else self._GAMMA_C_MAX if i == base + 1 else self._KAPPA_MAX
-            lo = self._GAMMA_MIN if i < base + 2 else 0.0
+        for i in range(self.resp_start, min(self.resp_start + self._N_RESP, self._N)):
+            hi = (
+                self._GAMMA_H_MAX
+                if i == self.resp_start
+                else self._GAMMA_C_MAX
+                if i == self.resp_start + 1
+                else self._KAPPA_MAX
+            )
+            lo = self._GAMMA_MIN if i < self.resp_start + 2 else 0.0
             self._x[i] = min(hi, max(lo, self._x[i]))
-        int_base = base + self._N_RESP
+        # Weather channels: physical bounds per channel.
+        w_base = self.weather_start
+        for j, name in enumerate(WEATHER_CHANNELS):
+            k = w_base + j
+            if k < self._N:
+                lo, hi = WEATHER_BOUNDS[name]
+                self._x[k] = min(hi, max(lo, self._x[k]))
+        int_base = self.int_start
         # Interior channels: adjustments around the nominal, and the effective
         # conductance g0 + delta never goes negative.
         for j, (_edge_id, g0, _law) in enumerate(self._int_sig):
@@ -1663,15 +1793,16 @@ class ThermalEKF:
 
     def to_dict(self) -> dict:
         """Serialize EKF state for persistence."""
-        # ekf_version 9 adds the interior boundary block (edge sig, per-channel
-        # excitation EMA, and their delta channels appended to x). Version 8
-        # stores the full state at the base+aux layout plus its tier; 7 and the
-        # pre-7 layouts load through the legacy path with defaults.
+        # ekf_version 11 inserts the fixed weather channel block between the
+        # response block and the interior deltas. Version 10 is the layout
+        # without it; older versions migrate through the legacy path.
         return {
-            "ekf_version": 10,
+            "ekf_version": 11,
             "tier": self._tier,
             "n_aux": self._n_aux,
-            "int": [[edge_id, g0, law, ex] for (edge_id, g0, law), ex in zip(self._int_sig, self._int_ex, strict=False)],
+            "int": [
+                [edge_id, g0, law, ex] for (edge_id, g0, law), ex in zip(self._int_sig, self._int_ex, strict=False)
+            ],
             "x": list(self._x),
             "P": [list(row) for row in self._P],
             "innov_ema": self._innov_ema,
@@ -1752,21 +1883,54 @@ class ThermalEKF:
 
         if ekf_version >= 7:
             x = data.get("x")
+            fixed_old = ThermalEKF._N_BASE + ekf._n_aux + ThermalEKF._N_RESP
             if isinstance(x, list) and all(isinstance(v, (int, float)) for v in x) and cls._N_BASE < len(x) <= ekf._N:
-                if ekf_version >= 10 and len(x) == ekf._N:
+                if ekf_version >= 11 and len(x) == ekf._N:
                     ekf._x = [float(v) for v in x]
+                elif ekf_version == 10 and len(x) == ekf._N - ThermalEKF._N_WEATHER:
+                    # v10 had no weather block between response and interior deltas.
+                    ekf._x = (
+                        [float(v) for v in x[:fixed_old]]
+                        + [0.0] * ThermalEKF._N_WEATHER
+                        + [float(v) for v in x[fixed_old:]]
+                    )
                 elif ekf_version >= 10:
                     pass  # length mismatch: keep fresh defaults rather than mapping a foreign layout
                 else:
                     # Pre-response layouts: the v9 tail is aux + interior deltas,
-                    # v8/v7 is aux only. The block is inserted at its new offset
-                    # and the covariance restarts (the filter re-earns it).
+                    # v8/v7 is aux only. Response and weather are inserted at their
+                    # new offsets and the covariance restarts (the filter re-earns it).
                     aux_end = ThermalEKF._N_BASE + ekf._n_aux
                     old_int = [float(v) for v in x[aux_end:]] if ekf_version == 9 else []
-                    ekf._x = [float(v) for v in x[:aux_end]] + [0.0] * ThermalEKF._N_RESP + old_int
+                    ekf._x = (
+                        [float(v) for v in x[:aux_end]] + [0.0] * (ThermalEKF._N_RESP + ThermalEKF._N_WEATHER) + old_int
+                    )
                     ekf._x += [0.0] * (ekf._N - len(ekf._x))
             P = data.get("P")
             if (
+                ekf_version == 10
+                and isinstance(P, list)
+                and len(P) == ekf._N - ThermalEKF._N_WEATHER
+                and all(
+                    isinstance(row, list) and len(row) == len(P) and all(isinstance(v, (int, float)) for v in row)
+                    for row in P
+                )
+            ):
+                # Remap v10 covariance around the inserted weather block.
+                p_init = cls._p_init_diag(ekf._n_aux)
+                n_old = len(P)
+                n_new = ekf._N
+                old_to_new = [i if i < fixed_old else i + ThermalEKF._N_WEATHER for i in range(n_old)]
+                P_new = [[0.0] * n_new for _ in range(n_new)]
+                for oi in range(n_old):
+                    ni = old_to_new[oi]
+                    for oj in range(n_old):
+                        P_new[ni][old_to_new[oj]] = float(P[oi][oj])
+                w_base = ekf.weather_start
+                for j in range(ThermalEKF._N_WEATHER):
+                    P_new[w_base + j][w_base + j] = p_init[w_base + j]
+                ekf._P = P_new
+            elif (
                 isinstance(P, list)
                 and len(P) == ekf._N
                 and all(
@@ -1882,7 +2046,7 @@ class ThermalEKF:
         ekf._x[5] = cls._DEFAULT_BETA_O
         ekf._x[6] = cls._DEFAULT_BETA_F
         for i in range(cls._N_BASE, len(ekf._x)):
-            ekf._x[i] = cls._DEFAULT_BETA_A
+            ekf._x[i] = cls._DEFAULT_BETA_A if i < cls._N_BASE + ekf._n_aux else 0.0
         ekf._innov_ema = None
         p_init_diag = cls._p_init_diag(ekf._n_aux)
         n = ekf._N
@@ -1905,7 +2069,7 @@ class ThermalEKF:
         aux = ", ".join(f"beta_a{j}={v:.1f}" for j, v in enumerate(self._x[base : base + self._n_aux]))
         if self._int_sig:
             aux += ", " + ", ".join(
-                f"dg[{e}]={d:.3f}" for (e, _g, _l), d in zip(self._int_sig, self._x[base + self._n_aux + self._N_RESP :], strict=False)
+                f"dg[{e}]={d:.3f}" for (e, _g, _l), d in zip(self._int_sig, self._x[self.int_start :], strict=False)
             )
         r = base + self._n_aux
         aux += f", resp=({self._x[r]:.3f},{self._x[r + 1]:.3f},{self._x[r + 2]:.2f},{self._x[r + 3]:.2f})"
@@ -2004,31 +2168,43 @@ class RoomModelManager:
     # -- ceiling -------------------------------------------------------------
 
     def set_ceiling(self, area_id: str, level: int) -> bool:
-        """Cap the complexity level that may serve *area_id* (1..6).
+        """Cap the complexity level that may serve *area_id* (1..7).
 
         Returns True when the cap changed. All trained models keep training
         above the cap; the served pick is re-evaluated so an ineligible
         serving model hands over immediately. Level 4 lights the interior
         boundary channels of the full models: below the cap they stay dark
         and their heat exchange remains absorbed into alpha, as before.
-        Level 6 additionally allows the joint boundary view to serve.
+        Level 6 additionally allows the joint boundary view to serve, and
+        level 7 lights the weather forecast channels.
         """
-        level = max(1, min(6, int(level)))
-        if self._ceiling.get(area_id, 3) == level:
-            return False
+        level = max(1, min(7, int(level)))
+        changed = self._ceiling.get(area_id, 3) != level
         self._ceiling[area_id] = level
         if level < 6:
             self._joint_served[area_id] = False
-        for est in (self._estimators.get(area_id), self._src.get(area_id) and self._src[area_id].est):
-            if est is not None:
-                est.int_enabled = level >= 4
-                est.resp_enabled = level >= 5
+        # Always sync the channel flags: a restored model starts with every
+        # optional block dark even when its ceiling was persisted with it.
+        sync_ests: list[ThermalEKF] = []
+        agg_est = self._estimators.get(area_id)
+        if agg_est is not None:
+            sync_ests.append(agg_est)
+        src_model = self._src.get(area_id)
+        if src_model is not None:
+            sync_ests.append(src_model.est)
+        sync_ests.extend(self._simple.get(area_id, {}).values())
+        for est in sync_ests:
+            est.int_enabled = level >= 4
+            est.resp_enabled = level >= 5
+            est.weather_enabled = level >= 7
         if level < 3:
             # Shadows only exist while the cap can use them; the full model keeps
             # training regardless, so raising the cap back is instant.
             self._ensure_simple(area_id, 1)
             if level >= 2:
                 self._ensure_simple(area_id, 2)
+        if not changed:
+            return False
         self._select(area_id)
         return True
 
@@ -2289,6 +2465,7 @@ class RoomModelManager:
             fresh = ThermalEKF()
             fresh.int_enabled = self.get_ceiling(area_id) >= 4
             fresh.resp_enabled = self.get_ceiling(area_id) >= 5
+            fresh.weather_enabled = self.get_ceiling(area_id) >= 7
             self._estimators[area_id] = fresh
         return self._estimators[area_id]
 
@@ -2309,7 +2486,9 @@ class RoomModelManager:
         for kind, values in groups.items():
             mean = sum(values) / len(values)
             old = self._pool.get(kind)
-            self._pool[kind] = mean if old is None or not self._pool_ready else old + ThermalEKF._POOL_ALPHA * (mean - old)
+            self._pool[kind] = (
+                mean if old is None or not self._pool_ready else old + ThermalEKF._POOL_ALPHA * (mean - old)
+            )
         self._pool_ready = True
         for area_id in self.get_room_ids():
             for est in (self._estimators.get(area_id), self._src.get(area_id) and self._src[area_id].est):
@@ -2340,6 +2519,7 @@ class RoomModelManager:
         est = ThermalEKF(n_aux=len(sig), tier=3)
         est.int_enabled = self.get_ceiling(area_id) >= 4
         est.resp_enabled = self.get_ceiling(area_id) >= 5
+        est.weather_enabled = self.get_ceiling(area_id) >= 7
         # Seed before the hot-start copies the aggregate model's observation
         # counters: the seed is for a filter that has observed nothing *itself*,
         # and the new aux channels qualify even when the base block is inherited.
@@ -2351,7 +2531,10 @@ class RoomModelManager:
             # channels attach later via set_boundaries, which rebuilds the block.
             est._x[: ThermalEKF._N_BASE] = agg._x[: ThermalEKF._N_BASE]
             p_init = est._p_init_diag(len(sig))
-            base_rows = [list(row[: ThermalEKF._N_BASE]) + [0.0] * (len(sig) + ThermalEKF._N_RESP) for row in agg._P[: ThermalEKF._N_BASE]]
+            base_rows = [
+                list(row[: ThermalEKF._N_BASE]) + [0.0] * (len(sig) + ThermalEKF._N_RESP + ThermalEKF._N_WEATHER)
+                for row in agg._P[: ThermalEKF._N_BASE]
+            ]
             est._P = base_rows
             for i in range(ThermalEKF._N_BASE, est._N):
                 est._P.append([p_init[i] if j == i else 0.0 for j in range(est._N)])
@@ -2507,6 +2690,21 @@ class RoomModelManager:
             "kappa_c",
             "joint_delta_g",
         ],
+        7: [
+            "alpha",
+            "beta_h",
+            "beta_c",
+            "beta_s",
+            "beta_o",
+            "beta_f",
+            "beta_a",
+            "delta_g",
+            "gamma_h",
+            "gamma_c",
+            "kappa_h",
+            "kappa_c",
+            *WEATHER_CHANNELS,
+        ],
     }
 
     def ladder_diagnostics(self, area_id: str) -> dict:
@@ -2542,6 +2740,8 @@ class RoomModelManager:
                 agg_level = 4
             if agg.resp_enabled:
                 agg_level = 5
+            if agg.weather_enabled:
+                agg_level = 7
         entries.append(
             self._level_entry(
                 "agg",
@@ -2621,7 +2821,7 @@ class RoomModelManager:
         channels: list[str],
         extra: dict,
     ) -> dict:
-        params: dict[str, float | list[float]] = {}
+        params: dict[str, Any] = {}
         innovation: float | None = None
         r2: float | None = None
         n_updates = 0
@@ -2660,6 +2860,8 @@ class RoomModelManager:
                     "kappa_h": round(est._x[r + 2], 3),
                     "kappa_c": round(est._x[r + 3], 3),
                 }
+            if level >= 7 and est.weather_enabled:
+                params["weather"] = est.weather_channels()
         if est is None:
             status = "not built"
         elif served == code:
@@ -2730,6 +2932,7 @@ class RoomModelManager:
         aux_duties: list[float] | None = None,
         interior_temps: dict[str, float] | None = None,
         set_age: float | None = None,
+        weather: dict | None = None,
     ) -> None:
         """Feed an observed transition to every trained model of the room.
 
@@ -2760,6 +2963,7 @@ class RoomModelManager:
                 q_aux=q_aux if est is agg else (aux_duties or [0.0] * est.n_aux),
                 int_temps=interior_temps,
                 set_age=set_age,
+                weather=weather,
             )
         # Level 6: fold the aggregate model's transition into the shared
         # boundary solve (shadow training; serving is decided inside).
@@ -2777,6 +2981,7 @@ class RoomModelManager:
         *,
         q_aux: float = 0.0,
         interior_temps: dict[str, float] | None = None,
+        weather: dict | None = None,
     ) -> float:
         """Predict future temperature for *area_id*."""
         q_interior = 0.0
@@ -2787,10 +2992,16 @@ class RoomModelManager:
                 if edge_id in interior_temps
             ]
             q_interior = interior_drive(T_room, rows) if rows else 0.0
-        return (
-            self.get_estimator(area_id)
-            .get_model()
-            .predict(T_room, T_outdoor, Q_active, dt_minutes, q_aux=q_aux, q_interior=q_interior)
+        model = self.get_estimator(area_id).get_model()
+        q_weather = model.weather_drive(T_room, T_outdoor, weather) if weather else 0.0
+        return model.predict(
+            T_room,
+            T_outdoor,
+            Q_active,
+            dt_minutes,
+            q_aux=q_aux,
+            q_interior=q_interior,
+            q_weather=q_weather,
         )
 
     def get_model(self, area_id: str) -> RCModel:
@@ -3041,7 +3252,7 @@ class RoomModelManager:
                 if restored:
                     mgr._simple[area_id] = restored
             ceiling = entry.get("ceiling")
-            if isinstance(ceiling, int) and 1 <= ceiling <= 6:
+            if isinstance(ceiling, int) and 1 <= ceiling <= 7:
                 mgr._ceiling[area_id] = ceiling
             served = entry.get("served")
             if isinstance(served, str) and served in RoomModelManager._LEVEL_ORDER:

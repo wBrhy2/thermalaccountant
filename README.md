@@ -34,7 +34,7 @@ Sensors are built into the rooms rather than left as a DIY aggregation step: roo
 - **Missing costs inherit an average** - A tier without an observed price borrows the average of the other electricity tiers. A source without a typed cost borrows the average of all known costs. Until any cost is entered or mapped, the tariff tiers carry the weighting. A typed `0` or a negative feed-in credit is a real price, never a missing one.
 - **Free energy stays bounded** - A free or credited source maps to a clamped floor and cap: strongly favored for pre-conditioning, but never a zero cost the optimizer chases without limit, and never a yardstick that makes every paid tier look like an expensive arbitrage run.
 - **Tariff sensors and dashboard controls** - Exposes tariff status as sensors. Shows tariff level and price controls in room cards and the dashboard.
-- **Weather split sources** - Allows separate weather entities for values missing from the selected forecast.
+- **Weather split sources** - Allows separate weather entities or sensors for values missing from the selected forecast: temperature, cloud coverage, wind speed, humidity and precipitation. Wind, humidity and precipitation feed the Weather model level.
 
 Details: Time-of-Use Guide.
 
@@ -46,7 +46,7 @@ Details: Time-of-Use Guide.
 - **Override until the next schedule change** - A temporary temperature (comfort, eco or custom) can hold until the next schedule block instead of a fixed time, from the panel and the dashboard card alike.
 - **Parked room modes** - A room can sit in Fan only, Dry or Device auto through ThermalAccountant: the ACs hold that mode, heating and cooling pause, and the mode stays chosen while `Off` parks the same way. `climate.turn_on` or setting a temperature later resumes the mode held before.
 - **Ancillary Heat Sources** - Per room, optional: devices that warm a room without being its heating (oven, water heater, dryer), read from a power sensor, an on/off state, or a kWh counter as a live duty fraction of declared wattage. The model learns what a full load adds. The valve, the pre-heating and the RHC plan subtract it while the device runs, and idle sources count for nothing. Rooms with two to four sources train a per-device model alongside the aggregate one, and the better fit controls.
-- **Model complexity levels** - Settings choose how many channels the thermal model learns: Core (losses and heater rates), Standard (plus sun, occupancy, AC air lag), Full (plus ancillary heat), Structure (plus interior boundary conductances), Response (plus weather-dependent capacity and in-run settling). Every level trains on every observation, so switching keeps all learned data and flips back without a relearn. The simplest model that predicts within tolerance of the best fit serves. The settings page shows each room's ladder with structure, one-step error, explained share (R²) and sample counts per level, and rooms can set their own ceiling.
+- **Model complexity levels** - Settings choose how many channels the thermal model learns: Core (losses and heater rates), Standard (plus sun, occupancy, AC air lag), Full (plus ancillary heat), Structure (plus interior boundary conductances), Response (plus weather-dependent capacity and in-run settling), Weather (plus wind, humidity and rain/snow envelope channels). Every level trains on every observation, so switching keeps all learned data and flips back without a relearn. The simplest model that predicts within tolerance of the best fit serves. The settings page shows each room's ladder with structure, one-step error, explained share (R²) and sample counts per level, and rooms can set their own ceiling.
 - **Joules ledger** - Per room and per day, the model's own energy flows are summed through its effective capacitance: delivered heat, sun/occupancy/appliance gains, envelope loss and interior boundary exchange, against the change in stored heat. The conservation residual is a diagnostic (settings/analytics/diagnostics), not a control input: when a room's learned channels disagree with physics, it shows up in the ledger before it shows up as a comfort complaint.
 
 ## Generic features
@@ -80,6 +80,20 @@ Panel and dashboards:
 - **Analytics Dashboard** - Room history and model insights over 24h to 90 days. See [Analytics](#analytics).
 - **Activity Log** - Optional. The last 24 hours of control decisions with their reasons (gates, tariff shifts, compressor, coil-drying and mould holds, override changes), filterable by room and event type. Enable it in `Settings -> Control`.
 - **English UI** - The panel and card ship in English. Other languages fall back to it.
+
+## House Map
+
+The House Map editor is available from the panel Map tab. It edits floors, areas, connections, placements and vertical links.
+
+- **Drawing areas** - Paint free cells into the selected area. Drag to paint a frame. Double-click inside a closed frame to fill it. Open frames are refused.
+- **Negative coordinates** - Draw on any side of the grid origin. Save shifts each floor so its geometry starts at 0,0.
+- **Area colours** - Map cells use the saved area colour from the area list. Room labels show the current temperature and target when the overlay is on.
+- **Plan theme** - The dark plan button switches between the dark and light plan palettes. The browser keeps that choice.
+- **Connections** - Click one border to start a connection. Click another border to finish a straight or right-angle run. Each border segment remains editable on its own.
+- **Threshold bands** - Connections draw as solid bands that extend 1/3 tile to each side of the threshold. Connection colours are reserved and never used by room fills.
+- **Live flow** - The temperature overlay shows heat flow across interior thresholds. The label gives live watts and the equivalent room temperature rate in °C/h. The selected connection card shows signed rates for both rooms.
+- **Side cards** - Every card in the right column can collapse. Click its title to open or close the card.
+- **Saving** - The working copy stays local until Save map.
 
 ## Installation
 

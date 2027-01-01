@@ -128,10 +128,19 @@ class RHCOptimizer:
         self._glow_cache: dict[tuple[float, tuple[float, float]], float] = {}
         # Interior boundary rows (g0, delta, law, t_other) for this plan's rollout
         self._interior: list[tuple[float, float, str, float]] = []
+        # Per-block weather inputs for the model's weather channels (level 7)
+        self._weather_series: list[dict] = []
 
     def _qi(self, t_room: float, block: int = 0) -> float:
         """Interior exchange drive at *t_room* in block *block* (0 without boundaries)."""
         return interior_drive(t_room, self._interior, block) if self._interior else 0.0
+
+    def _qw(self, t_room: float, t_outdoor: float, block: int) -> float:
+        """Weather channel drive at one horizon block (0 without weather inputs)."""
+        if not self._weather_series:
+            return 0.0
+        idx = min(max(block, 0), len(self._weather_series) - 1)
+        return self.model.weather_drive(t_room, t_outdoor, self._weather_series[idx])
 
     def optimize(
         self,
@@ -142,6 +151,7 @@ class RHCOptimizer:
         dt_minutes: float = 5.0,
         *,
         solar_series: list[float] | None = None,
+        weather_series: list[dict] | None = None,
         residual_series: list[float] | None = None,
         occupancy_series: list[float] | None = None,
         aux_series: list[float] | None = None,
@@ -201,6 +211,7 @@ class RHCOptimizer:
         """
         self._glow_cache.clear()  # scale and decay may have changed since the last plan
         self._interior = interior or []
+        self._weather_series = weather_series or []
         if cool_target_series is None:
             cool_target_series = list(heat_target_series)
 
@@ -390,6 +401,7 @@ class RHCOptimizer:
                 q_residual=qr,
                 q_occupancy=qo,
                 q_aux=qa,
+                q_weather=self._qw(current_temp, T_out, i),
                 rebound_charge=charge,
             )
             if best_action == MODE_IDLE:
@@ -415,6 +427,7 @@ class RHCOptimizer:
                     q_residual=qr,
                     q_occupancy=qo,
                     q_aux=qa,
+                    q_weather=self._qw(current_temp, T_out, i),
                     rebound_charge=charge,
                 )
                 pf = max(pf, MIN_POWER_FRACTION) if pf_mode == best_action else MIN_POWER_FRACTION
@@ -438,6 +451,7 @@ class RHCOptimizer:
                         q_residual=qr,
                         q_occupancy=qo,
                         q_aux=qa,
+                        q_weather=self._qw(current_temp, T_out, i),
                         rebound_charge=charge,
                     )
                     pf = max(pf, MIN_POWER_FRACTION) if pf_mode == MODE_COOLING else MIN_POWER_FRACTION
@@ -474,6 +488,7 @@ class RHCOptimizer:
                 q_aux=qa,
                 q_rebound=qb,
                 q_interior=self._qi(current_temp, i),
+                q_weather=self._qw(current_temp, T_out, i),
                 # Level 5 settling: a run that starts this block is at age 0.
                 run_age_min=(blocks_in_mode * dt_minutes) if best_action == current_mode else 0.0,
             )
@@ -639,6 +654,7 @@ class RHCOptimizer:
                 q_aux=aux[j] if j < len(aux) else 0.0,
                 q_residual=qr,
                 q_interior=self._qi(T, j),
+                q_weather=self._qw(T, T_outdoor_series[j], j),
                 run_age_min=None if waiting else (j - (i + wait)) * dt_minutes,
             )
             target = goal[j + 1]
@@ -711,6 +727,7 @@ class RHCOptimizer:
                 q_residual=(q_residual[j - i] if j - i < len(q_residual) else 0.0) if waiting else 0.0,
                 q_rebound=qb,
                 q_interior=self._qi(T, j),
+                q_weather=self._qw(T, T_outdoor_series[j], j),
                 run_age_min=None if waiting else (j - (i + wait)) * dt_minutes,
             )
             if falls(j + 1) and T > goal[j + 1] + PREHEAT_DEADLINE_MARGIN:
@@ -763,6 +780,7 @@ class RHCOptimizer:
                 q_aux=q_aux[j] if j < len(q_aux) else 0.0,
                 q_residual=qr,
                 q_interior=self._qi(T, j),
+                q_weather=self._qw(T, T_outdoor_series[j], j),
                 run_age_min=(k - start) * dt_minutes if Q > 0.0 else None,
             )
             target = heat_target_series[j + 1]
@@ -778,6 +796,7 @@ class RHCOptimizer:
         dt_minutes: float,
         *,
         solar_series: list[float] | None = None,
+        weather_series: list[dict] | None = None,
         residual_series: list[float] | None = None,
         occupancy_series: list[float] | None = None,
         aux_series: list[float] | None = None,
@@ -797,6 +816,7 @@ class RHCOptimizer:
         n_blocks = min(len(plan.actions), len(T_outdoor_series))
         if interior is not None:
             self._interior = interior
+        self._weather_series = weather_series or []
         q_solar = solar_series or [0.0] * n_blocks
         q_residual = residual_series or [0.0] * n_blocks
         q_occupancy = occupancy_series or [0.0] * n_blocks
@@ -836,6 +856,7 @@ class RHCOptimizer:
                 q_aux=qa,
                 q_rebound=qb,
                 q_interior=self._qi(current_temp, i),
+                q_weather=self._qw(current_temp, T_outdoor_series[i], i),
                 run_age_min=age_blocks * dt_minutes,
             )
             next_temp = max(temp_lo, min(next_temp, temp_hi))
@@ -913,6 +934,7 @@ class RHCOptimizer:
                 q_residual=residual[0] if residual else 0.0,
                 q_occupancy=occupancy[0] if occupancy else 0.0,
                 q_aux=aux[0] if aux else 0.0,
+                q_weather=self._qw(T_room, T_outdoor, interior_offset),
                 rebound_charge=rebound_charge,
             )
 
@@ -941,6 +963,7 @@ class RHCOptimizer:
                     q_solar=qs,
                     q_occupancy=qo,
                     q_aux=qa,
+                    q_weather=self._qw(T, future_T_outdoor[j], interior_offset + j),
                     rebound_charge=charge,
                 )
                 pf_j = max(pf_j, MIN_POWER_FRACTION) if pf_mode == MODE_HEATING else MIN_POWER_FRACTION
@@ -983,6 +1006,7 @@ class RHCOptimizer:
                 q_aux=qa,
                 q_rebound=qb,
                 q_interior=self._qi(T, interior_offset + j),
+                q_weather=self._qw(T, future_T_outdoor[j], interior_offset + j),
                 run_age_min=(run_age_blocks + j) * dt_minutes,
             )
             # Clamp temperature in lookahead to prevent cost explosion
@@ -1021,6 +1045,7 @@ class RHCOptimizer:
         q_residual: float,
         q_occupancy: float,
         q_aux: float = 0.0,
+        q_weather: float = 0.0,
         rebound_charge: float | None = None,
     ) -> float:
         """Power fraction a HEATING/COOLING decision would actually be applied with.
@@ -1041,6 +1066,7 @@ class RHCOptimizer:
             q_residual=q_residual,
             q_occupancy=q_occupancy,
             q_aux=q_aux,
+            q_weather=q_weather,
             rebound_charge=rebound_charge,
         )
         return pf if mode == action and pf > 0.0 else 1.0
@@ -1109,6 +1135,7 @@ class RHCOptimizer:
         q_residual: float = 0.0,
         q_occupancy: float = 0.0,
         q_aux: float = 0.0,
+        q_weather: float = 0.0,
         rebound_charge: float | None = None,
     ) -> tuple[float, str]:
         """Analytical closed-form optimal heating/cooling power.
@@ -1155,6 +1182,12 @@ class RHCOptimizer:
                 T_drift += beta * self.model.Q_aux * q_aux / alpha
             else:
                 T_drift += self.model.Q_aux * q_aux * dt_h
+        # Add the learned weather channel drive (already degC/h in the C=1 model)
+        if q_weather:
+            if alpha > 0.01:
+                T_drift += beta * q_weather / alpha
+            else:
+                T_drift += q_weather * dt_h
         # AC rebound: the air still warming back towards the building mass
         if rebound_charge is not None and rebound_charge > 0:
             fast = self.model.Q_fast * mean_rebound(rebound_charge, 0.0, dt_minutes)

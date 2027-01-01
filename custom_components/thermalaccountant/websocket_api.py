@@ -292,6 +292,8 @@ _SETTINGS_SAVE_FIELDS = (
     "weather_split_enabled",
     "forecast_temp_entity",
     "forecast_cloud_entity",
+    "forecast_humidity_entity",
+    "forecast_precipitation_entity",
     "current_cloud_sensor",
     "current_wind_sensor",
     "forecast_wind_entity",
@@ -1584,6 +1586,8 @@ async def websocket_get_settings(
         vol.Optional("weather_split_enabled"): bool,
         vol.Optional("forecast_temp_entity"): str,
         vol.Optional("forecast_cloud_entity"): str,
+        vol.Optional("forecast_humidity_entity"): str,
+        vol.Optional("forecast_precipitation_entity"): str,
         vol.Optional("current_cloud_sensor"): str,
         vol.Optional("current_wind_sensor"): str,
         vol.Optional("forecast_wind_entity"): str,
@@ -2575,9 +2579,7 @@ async def websocket_covers_clear_override(
 # ---------------------------------------------------------------------------
 
 
-@websocket_api.websocket_command(
-    {vol.Required("type"): "thermalaccountant/electrical_estimates"}
-)
+@websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/electrical_estimates"})
 @websocket_api.async_response
 async def websocket_electrical_estimates(hass: HomeAssistant, connection, msg) -> None:
     """List current heat-pump electrical estimates for an accounting consumer."""

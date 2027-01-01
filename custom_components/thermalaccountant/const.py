@@ -325,18 +325,76 @@ INT_EXCITATION_EMA_ALPHA = 0.05  # Per-update weight (~20-update half life)
 #   3 Ancillary   - + beta_a ancillary heat channels (aggregate + per-source shadow)
 #   4 Structure   - + delta_g interior boundary channels (control/zone_graph.py)
 #   5 Response    - + heat pump capacity gamma and in-run settling kappa
+#   6 Joint       - shared interior boundary conductance solved across rooms
+#   7 Weather     - + forecast-driven envelope and precipitation channels
 # Every level trains on every observation regardless of the ceiling; the
 # ceiling only gates which one may serve. Selection is by accuracy (innovation
 # EMA) with a parsimony rule: the simplest level within tolerance of the best
 # fit serves, so complexity is only ever used when it earns its keep.
 # ---------------------------------------------------------------------------
-MODEL_COMPLEXITY_LEVELS = (1, 2, 3, 4, 5, 6)  # 4: interior boundaries, 5: capacity + settling, 6: joint boundary solve
+MODEL_COMPLEXITY_LEVELS = (1, 2, 3, 4, 5, 6, 7)  # 4: boundaries, 5: capacity + settling, 6: joint solve, 7: weather
 MODEL_COMPLEXITY_DEFAULT = 3  # Today's model: every channel trains and serves
 LADDER_MIN_UPDATES = 40  # Shadow-level samples before it may serve
 LADDER_TOLERANCE_REL = 0.10  # A better model must also beat the serving one by 10 % relative
 LADDER_TOLERANCE_ABS = 0.002  # ...or this K absolute (upgrade direction only; small numerical guard)
 LADDER_PARSIMONY_K = 0.003  # Tighter floor for the downgrade direction only: parsimony ties
 LADDER_SWITCH_HOLD = 20  # Updates between two serving-level switches (anti-flap)
+
+# ---------------------------------------------------------------------------
+# Weather forecast channels (complexity level 7).
+# Each channel is an additive drive (degC/h in the C=1 model) whose regressor
+# is built from current or forecast weather. Regressors are linear in the
+# learned coefficient, so the EKF can train them with the same Jacobian shape
+# as every other gain. A channel trains only while its weather driver is
+# active (excitation); an insignificant coefficient collapses to zero.
+#   wind         - extra envelope loss from wind-driven convection
+#   humidity     - latent load of ventilating/drying outdoor air
+#   humidity_wind- the same latent load, scaled by wind-driven air exchange
+#   rain         - evaporative cooling of a wetted envelope
+#   rain_temp    - rain cooling interaction with outdoor temperature (cold vs hot rain)
+#   snow         - insulation of a snow-covered envelope
+#   snow_melt    - endothermic melt when snow falls onto above-freezing surfaces
+# ---------------------------------------------------------------------------
+WEATHER_CHANNELS = ("wind", "humidity", "humidity_wind", "rain", "rain_temp", "snow", "snow_melt")
+WEATHER_REF_WIND_KMH = 10.0  # wind above this counts as extra convective loss
+WEATHER_WIND_NORM_MAX = 4.0
+WEATHER_WIND_EXCITATION = 0.2  # normalized wind excess (~12 km/h) before wind channels learn
+WEATHER_DT_EXCITATION_K = 0.5  # temperature gap below which a loss modifier says little
+WEATHER_HUMIDITY_EXCITATION_GKG = 1.0  # |indoor - outdoor| moisture gap before latent channels learn
+WEATHER_REF_PRECIP_MM = 2.0  # precipitation amount normalized by this (mm/h)
+WEATHER_PRECIP_NORM_MAX = 3.0
+WEATHER_PRECIP_EXCITATION = 0.05  # normalized amount (~0.1 mm/h) before precipitation channels learn
+WEATHER_RAIN_TEMP_REF_C = 10.0  # rain interaction centered here
+WEATHER_RAIN_TEMP_SCALE_C = 10.0
+WEATHER_SNOW_MELT_START_C = 0.5  # snow above this surface temperature starts melting
+WEATHER_SNOW_MELT_SCALE_C = 5.0
+# Learned coefficient bounds (C=1 units, per regressor unit)
+WEATHER_BOUNDS = {
+    "wind": (0.0, 0.5),
+    "humidity": (-0.5, 0.5),
+    "humidity_wind": (-0.5, 0.5),
+    "rain": (0.0, 2.0),
+    "rain_temp": (-2.0, 2.0),
+    "snow": (0.0, 0.5),
+    "snow_melt": (0.0, 2.0),
+}
+# Prior standard deviation at creation and process noise per update (only while excited)
+WEATHER_P_INIT_SIGMA = {
+    "wind": 0.25,
+    "humidity": 0.25,
+    "humidity_wind": 0.25,
+    "rain": 0.50,
+    "rain_temp": 0.50,
+    "snow": 0.25,
+    "snow_melt": 0.50,
+}
+WEATHER_Q = 2e-5
+# Significance gate: a coefficient whose estimate is not at least
+# WEATHER_COLLAPSE_Z standard deviations from zero shrinks toward zero at
+# WEATHER_COLLAPSE_RATE per update (a noise channel collapses; a proven one
+# is left alone and survives dry spells between weather events).
+WEATHER_COLLAPSE_Z = 1.5
+WEATHER_COLLAPSE_RATE = 0.003
 
 # Update interval in seconds
 UPDATE_INTERVAL = 30

@@ -81,10 +81,10 @@ from .const import (
     _any_known_cost,
     build_override_live,
     energy_cost_reference,
-    tou_cost_for_tier,
     is_override_active,
     is_override_suppressed,
     make_thermalaccountant_context,
+    tou_cost_for_tier,
 )
 from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
 from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
@@ -191,6 +191,7 @@ from .utils.schedule_utils import (
 from .utils.sensor_group_utils import group_sensors, group_switch, known_group_sensors
 from .utils.sensor_utils import read_sensor_value
 from .utils.temp_utils import celsius_delta_to_ha, ha_temp_to_celsius, ha_temp_unit_str
+from .utils.weather_features import absolute_humidity_gkg
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -339,6 +340,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self.outdoor_temp_source: str = "none"
         self.outdoor_humidity: float | None = None
         self.outdoor_wind: float | None = None
+        self.outdoor_precip_mm: float | None = None
+        self.outdoor_precip_type: str | None = None
         self._outdoor_unavailable_cycles: int = 0
         self._outdoor_warning_sent: bool = False
         self._window_manager = WindowManager()
@@ -543,6 +546,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # split sensor → weather entity → clear sky.
         cloud_coverage = self._weather_manager.resolve_current_cloud(settings)
         self.outdoor_wind = self._weather_manager.resolve_current_wind(settings)
+        if self.outdoor_humidity is None:
+            self.outdoor_humidity = self._weather_manager.resolve_current_humidity(settings)
+        self.outdoor_precip_mm, self.outdoor_precip_type = self._weather_manager.resolve_current_precipitation(settings)
         self._current_q_solar = compute_q_solar_norm(
             self.hass.config.latitude,
             self.hass.config.longitude,
@@ -562,7 +568,6 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         await self._async_switch_resting_rooms_off(stored_rooms, rooms, settings)
         await self._async_switch_deleted_rooms_off(settings)
-
 
         for area_id, room in rooms.items():
             # Live, not this cycle's snapshot: an area or room deleted while the cycle awaited another room
@@ -715,6 +720,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                                 if mode == "heating"
                                 else (-hp * model.Q_cool if mode == "cooling" else 0.0)
                             )
+                            pred_weather = self._current_weather(current_temp, rs.get("current_humidity"))
                             raw_pred = model.predict(
                                 current_temp,
                                 self.outdoor_temp_effective,
@@ -725,6 +731,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                                 q_rebound=mean_rebound(
                                     self._rebound_tracker.get_charge(area_id), model.cooling_drive(Q), 3.0
                                 ),
+                                q_weather=model.weather_drive(current_temp, self.outdoor_temp_effective, pred_weather),
                             )
                         # Sanity clamp: prevent unrealistic jumps in one prediction step
                         clamped = max(
@@ -1461,6 +1468,28 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         default = 1.0 if ha_temp_unit_str(self.hass) == "°F" else 0.5
         return default / 2, default
 
+    def _current_weather(self, current_temp: float | None, current_humidity: float | None) -> dict:
+        """Current weather inputs for the thermal model's forecast channels.
+
+        Indoor absolute humidity comes from the room's own temperature and
+        humidity sensor; without either, the latent channels stay dark.
+        """
+        indoor_ratio: float | None = None
+        if (
+            isinstance(current_temp, (int, float))
+            and not isinstance(current_temp, bool)
+            and isinstance(current_humidity, (int, float))
+            and not isinstance(current_humidity, bool)
+        ):
+            indoor_ratio = absolute_humidity_gkg(float(current_temp), float(current_humidity))
+        return {
+            "wind_kmh": self.outdoor_wind,
+            "humidity_pct": self.outdoor_humidity,
+            "precipitation_mm": self.outdoor_precip_mm,
+            "precipitation_type": self.outdoor_precip_type,
+            "indoor_humidity_gkg": indoor_ratio,
+        }
+
     async def _async_process_room(self, room: dict, settings: dict, outdoor_forecast: list[dict]) -> dict:
         """Process a single room: read sensor, evaluate schedule, apply control."""
         room = self._without_pending_override_seed(room)
@@ -1479,6 +1508,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         current_temp, current_temp_raw, current_humidity, has_external_sensor = self._read_room_sensors(
             room, area_id, settings, groups
         )
+        current_weather = self._current_weather(current_temp, current_humidity)
 
         # --- Outdoor room: skip all control logic ---
         if room.get("is_outdoor", False):
@@ -1863,6 +1893,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             model_manager=self._model_manager,
             outdoor_temp=self.outdoor_temp_effective,
             outdoor_forecast=outdoor_forecast,
+            current_weather=current_weather,
             settings=settings,
             previous_mode=self._previous_modes.get(area_id, MODE_IDLE),
             mode_on_since=self._mode_on_since.get(area_id),
@@ -2359,6 +2390,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             climate_active=climate_active,
             coil_dry_skip_training=coil_dry.skip_ekf_training,
             compressor_held=compressor_forced_on,
+            current_weather=current_weather,
         )
 
         room_state = self._build_room_state_dict(
@@ -2453,11 +2485,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         snap = self._tou_manager.snapshot()
         if snap.get("enabled"):
             rate = snap.get("rate")
-            rate_value = (
-                float(rate)
-                if isinstance(rate, (int, float)) and not isinstance(rate, bool)
-                else None
-            )
+            rate_value = float(rate) if isinstance(rate, (int, float)) and not isinstance(rate, bool) else None
             cost = tou_cost_for_tier(str(snap.get("tier") or TOU_TIER_UNKNOWN), settings, rate_value)
             if cost is not None:
                 return float(cost)
@@ -2568,22 +2596,14 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             target_heat, target_cool = baseline_targets(room, hour)
             shading = state.get("shading_factor")
             shading_value = (
-                float(shading)
-                if isinstance(shading, (int, float)) and not isinstance(shading, bool)
-                else 1.0
+                float(shading) if isinstance(shading, (int, float)) and not isinstance(shading, bool) else 1.0
             )
             occupancy = state.get("q_occupancy")
             occupancy_value = (
-                float(occupancy)
-                if isinstance(occupancy, (int, float)) and not isinstance(occupancy, bool)
-                else 0.0
+                float(occupancy) if isinstance(occupancy, (int, float)) and not isinstance(occupancy, bool) else 0.0
             )
             q_aux = state.get("q_aux")
-            q_aux_value = (
-                float(q_aux)
-                if isinstance(q_aux, (int, float)) and not isinstance(q_aux, bool)
-                else 0.0
-            )
+            q_aux_value = float(q_aux) if isinstance(q_aux, (int, float)) and not isinstance(q_aux, bool) else 0.0
             new_temp, new_mode, baseline_q = simulate_thermostat(
                 model,
                 temp=base_temp,
@@ -2618,9 +2638,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             if delivery_mode in (MODE_HEATING, MODE_COOLING):
                 delivered = delivery.get("delivered_w")
                 delivered_raw = (
-                    float(delivered)
-                    if isinstance(delivered, (int, float)) and not isinstance(delivered, bool)
-                    else 0.0
+                    float(delivered) if isinstance(delivered, (int, float)) and not isinstance(delivered, bool) else 0.0
                 )
                 if delivered_raw > 0.0:
                     a_mode = "heat" if delivery_mode == MODE_HEATING else "cool"
@@ -2661,6 +2679,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         shading_factor: float | None,
         q_occupancy: float,
         interior_temps: dict[str, float] | None,
+        weather: dict | None = None,
     ) -> None:
         """Integrate the model's flows for this cycle as Wh (plan §B6).
 
@@ -2690,7 +2709,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             aux_term = model.Q_aux * q_aux
             solar_term = model.Q_solar * self._current_q_solar * (shading_factor if shading_factor is not None else 0.0)
             occ_term = model.Q_occupancy * q_occupancy
-            gains = (aux_term + solar_term + occ_term) * c_ref
+            weather_term = (
+                model.weather_drive(float(t_room), float(t_out), weather)
+                if weather and isinstance(t_room, (int, float)) and t_out is not None
+                else 0.0
+            )
+            gains = (aux_term + solar_term + occ_term + weather_term) * c_ref
             interior = 0.0
             if interior_temps and t_room is not None:
                 for ch_id, g0, law, delta in self._model_manager.interior_view(area_id):
@@ -2766,6 +2790,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         climate_active: bool,
         coil_dry_skip_training: bool = False,
         compressor_held: set[str] | None = None,
+        current_weather: dict | None = None,
     ) -> tuple[str, float]:
         """Observe device state, train EKF, compute display mode.
 
@@ -2920,6 +2945,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 q_aux=q_aux,
                 aux_duties=aux_duties,
                 interior_temps=interior_temps,
+                weather=current_weather,
             )
             q_aux_eff = self._model_manager.effective_aux_q(area_id, q_aux, aux_duties or None)
             self._note_model_inputs(
@@ -2937,8 +2963,17 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # Diagnostic only - never consulted by control.
         try:
             self._energy_ledger_sample(
-                area_id, room, ekf_mode, ekf_pf, q_aux, current_temp_raw, ledger_prev_temp,
-                shading_factor, q_occupancy, interior_temps,
+                area_id,
+                room,
+                ekf_mode,
+                ekf_pf,
+                q_aux,
+                current_temp_raw,
+                ledger_prev_temp,
+                shading_factor,
+                q_occupancy,
+                interior_temps,
+                weather=current_weather,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Energy ledger failed for %s", area_id, exc_info=True)

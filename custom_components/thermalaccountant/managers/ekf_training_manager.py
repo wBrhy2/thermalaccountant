@@ -61,6 +61,7 @@ class EkfTrainingManager:
         aux_duties: list[float] | None = None,
         interior_temps: dict[str, float] | None = None,
         set_age: float | None = None,
+        weather: dict | None = None,
     ) -> None:
         """Flush accumulated EKF update (on mode change or window open)."""
         accumulated = self._accumulated_dt.pop(area_id, 0.0)
@@ -88,6 +89,7 @@ class EkfTrainingManager:
                 aux_duties=batch_duties,
                 interior_temps=batch_int,
                 set_age=set_age,
+                weather=weather,
             )
 
     def process(
@@ -110,6 +112,7 @@ class EkfTrainingManager:
         q_aux: float = 0.0,
         aux_duties: list[float] | None = None,
         interior_temps: dict[str, float] | None = None,
+        weather: dict | None = None,
     ) -> None:
         """Process an EKF training step for a room.
 
@@ -132,6 +135,7 @@ class EkfTrainingManager:
                 aux_duties=aux_duties,
                 interior_temps=interior_temps,
                 set_age=self._run_age.get(area_id),
+                weather=weather,
             )
             self.clear(area_id)
             # Always track temperature state to prevent stale _x[0]
@@ -161,6 +165,7 @@ class EkfTrainingManager:
                 aux_duties=aux_duties,
                 interior_temps=interior_temps,
                 set_age=self._run_age.get(area_id),
+                weather=weather,
             )
             self.clear(area_id)
         elif area_id not in self._synced:
@@ -184,7 +189,8 @@ class EkfTrainingManager:
                     q_aux=q_aux,
                     aux_duties=aux_duties,
                     interior_temps=interior_temps,
-                set_age=self._run_age.get(area_id),
+                    set_age=self._run_age.get(area_id),
+                    weather=weather,
                 )
 
             old_dt = self._accumulated_dt.get(area_id, 0.0)
@@ -217,7 +223,8 @@ class EkfTrainingManager:
                     else:
                         # dt-weighted mean per edge; edges added mid-batch join next flush
                         self._accumulated_int[area_id] = {
-                            k: (v * old_dt + interior_temps.get(k, v) * dt_minutes) / new_dt for k, v in prev_int.items()
+                            k: (v * old_dt + interior_temps.get(k, v) * dt_minutes) / new_dt
+                            for k, v in prev_int.items()
                         }
             self._accumulated_dt[area_id] = new_dt
             if ekf_mode != MODE_IDLE:
@@ -254,6 +261,7 @@ class EkfTrainingManager:
                     aux_duties=batch_duties,
                     interior_temps=batch_int,
                     set_age=self._run_age.get(area_id),
+                    weather=weather,
                 )
                 self._accumulated_dt[area_id] = 0.0
 
