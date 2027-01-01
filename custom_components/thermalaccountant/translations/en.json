@@ -1,0 +1,61 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ThermalAccountant",
+        "description": "Set up ThermalAccountant for room climate control. You set up the rooms afterwards in the ThermalAccountant panel in the sidebar.\n\nThermalAccountant is a maintained fork of RoomMind by SnazzyBean (MIT licensed), continued separately since v2.0 with a focus on multiple energy sources and cost optimization."
+      }
+    },
+    "abort": {
+      "already_configured": "ThermalAccountant is already configured."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Restart required",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Restart Home Assistant?",
+            "description": "ThermalAccountant {version} is installed, but Home Assistant is still running the old version. The update is done after a restart."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "ThermalAccountant entities to replace",
+      "description": "Each room now has one climate entity (`climate.thermalaccountant_` plus the room ID) that shows and controls the room: target temperature, comfort/eco presets, mode and what ThermalAccountant is doing right now. The old per-room entities keep working for now but will be removed in a future release. These are still referenced directly by automations or scripts:\n\n{entities}\n\nWhat to use instead:\n- target temperature sensor → the target temperature of the climate entity\n- mode sensor → its `hvac_action`\n- override entity → `climate.set_temperature` or a preset on the climate entity (holds until the next schedule change, preset Schedule (`none`) returns to the schedule)\n\nThis notice goes away once nothing uses them any more (checked when Home Assistant starts)."
+    },
+    "energy_price_replaced": {
+      "title": "Electricity price is now Time-of-Use",
+      "description": "The electricity price feature became part of Time-of-Use: your bound price source ({entity}) was carried over to the tariff settings, where it now drives the same price-aware heating and cooling — plus period names, calendars and manual tariff windows. Review the entries under Settings -> Time-of-Use; nothing else changed. This notice can be dismissed."
+    },
+    "legacy_folder_present": {
+      "title": "Remove the old RoomMind integration first",
+      "description": "ThermalAccountant found the legacy `{legacy}` integration folder still installed in `custom_components/`. While both folders exist, Home Assistant loads both integrations and the old one keeps its entities alive, so ThermalAccountant cannot adopt them. Delete the `custom_components/{legacy}` folder (HACS: remove the old RoomMind entry) and restart Home Assistant. Your rooms and models are already imported."
+    },
+    "renamed_entities": {
+      "title": "ThermalAccountant renamed entities from RoomMind",
+      "description": "These entities were kept and re-homed under the new name, so settings, automations and dashboards that still point at a `roommind_` entity id need one update:\n\n{entities}\n\nEverything else carried over: rooms, learned models and history files. If you want the old ids to keep working untouched, a rename alias is possible per-entity in the entity registry - but updating references once is cleaner."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Schedule",
+              "manual": "Manual"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room} air quality poor"
+      }
+    }
+  }
+}

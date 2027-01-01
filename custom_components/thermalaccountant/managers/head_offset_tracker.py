@@ -1,0 +1,160 @@
+"""Learned offset between an AC's own sensor and the room sensor.
+
+An AC regulates on the sensor in its indoor unit. That sensor reads the air
+at the unit's spot; a wall sensor reads the air at its own. Between the two
+sits a steady, mode-dependent difference - the geometry of the room and the
+unit's airflow, not a defect. It is worth knowing, because it makes the unit
+stop and restart at a room temperature other than what its setpoint says.
+ThermalAccountant learns it, never assumes it: the unit's reading is a full
+source, and where the room carries a second instrument the learned offset
+converts between the two.
+
+The tracker learns ``T_device - T_room`` per AC for heating, cooling and idle
+(the three differ), from what the device reports as its ``hvac_action``. The
+first minutes after a start or stop are skipped: the difference builds up or
+fades with the airflow, so the first readings still carry the previous state.
+"""
+
+from __future__ import annotations
+
+from ..const import (
+    HEAD_OFFSET_ALPHA,
+    HEAD_OFFSET_GRID_K,
+    HEAD_OFFSET_HYSTERESIS_K,
+    HEAD_OFFSET_MAX_K,
+    HEAD_OFFSET_MIN_SAMPLES,
+    HEAD_OFFSET_SETTLE_S,
+)
+
+# hvac_action -> offset kept for it. "fan" (air moving, compressor stopped) reads neither.
+_STATE_OF_ACTION = {"heating": "heat", "preheating": "heat", "cooling": "cool", "idle": "idle"}
+_STATES = ("heat", "cool", "idle")
+
+
+class HeadOffsetTracker:
+    """Per-AC EMA of the device sensor's offset from the room sensor, for heating, cooling and idle."""
+
+    def __init__(self) -> None:
+        # {entity_id: {"heat"|"cool"|"idle": [offset_k, n_samples]}}
+        self._offsets: dict[str, dict[str, list[float]]] = {}
+        # {entity_id: (state, since)}
+        self._state_since: dict[str, tuple[str, float]] = {}
+        # {(entity_id, intent): offset on the HEAD_OFFSET_GRID_K grid handed out last}
+        self._applied: dict[tuple[str, str], float] = {}
+        self.dirty = False
+
+    def observe(
+        self,
+        entity_id: str,
+        hvac_action: str | None,
+        device_temp: float | None,
+        room_temp: float | None,
+        now: float,
+    ) -> None:
+        """Fold one reading in. Only readings from a state the device has been in long enough count."""
+        state = _STATE_OF_ACTION.get(hvac_action or "")
+        if state is None or device_temp is None or room_temp is None:
+            self._state_since.pop(entity_id, None)
+            return
+        since = self._state_since.get(entity_id)
+        if since is None or since[0] != state:
+            self._state_since[entity_id] = (state, now)
+            return
+        if now - since[1] < HEAD_OFFSET_SETTLE_S:
+            return
+        delta = device_temp - room_temp
+        if abs(delta) > HEAD_OFFSET_MAX_K:
+            return
+        entry = self._offsets.setdefault(entity_id, {}).get(state)
+        if entry is None:
+            self._offsets[entity_id][state] = [delta, 1]
+        else:
+            entry[0] += HEAD_OFFSET_ALPHA * (delta - entry[0])
+            entry[1] += 1
+        self.dirty = True
+
+    def offset(self, entity_id: str, intent: str) -> float:
+        """Learned offset (K) for ``intent`` ("heat"/"cool"/"idle"), 0.0 until enough readings.
+
+        On a grid with hysteresis: hundredths of EMA noise moved the setpoint of a
+        whole-degree device across a rounding edge (a 1 K setback jump from 0.02 K).
+        """
+        entry = self._offsets.get(entity_id, {}).get(intent)
+        if entry is None or entry[1] < HEAD_OFFSET_MIN_SAMPLES:
+            return 0.0
+        key = (entity_id, intent)
+        applied = self._applied.get(key)
+        if applied is None or abs(entry[0] - applied) > HEAD_OFFSET_HYSTERESIS_K:
+            applied = round(entry[0] / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K + 0.0
+            self._applied[key] = applied
+        return applied
+
+    def fine_offset(self, entity_id: str, intent: str) -> float:
+        """The un-stepped EMA for ``intent`` - full precision, for correcting measurements.
+
+        ``offset()`` steps in half degrees so a setpoint never jitters; quantizing
+        a *reading* with it would shift the room's truth by up to a quarter degree.
+        """
+        entry = self._offsets.get(entity_id, {}).get(intent)
+        if entry is None or entry[1] < HEAD_OFFSET_MIN_SAMPLES:
+            return 0.0
+        return entry[0]
+
+    def peek(self, entity_id: str, intent: str) -> tuple[float, int]:
+        """(EMA offset, samples) for ``intent`` regardless of the confidence gate - display only."""
+        entry = self._offsets.get(entity_id, {}).get(intent)
+        return (entry[0], entry[1]) if entry else (0.0, 0)
+
+    def clear(self, entity_id: str) -> bool:
+        """Drop every learned direction for one device. True when something was there."""
+        had = self._offsets.pop(entity_id, None) is not None
+        for key in [k for k in self._applied if k[0] == entity_id]:
+            del self._applied[key]
+        self._state_since.pop(entity_id, None)
+        if had:
+            self.dirty = True
+        return had
+
+    def has(self, entity_id: str, intent: str) -> bool:
+        """True once enough readings back the offset for ``intent``.
+
+        The 0.0 that ``offset()`` hands out before calibration cannot be told
+        apart from a unit that already agrees with the room sensor - callers
+        that must know whether a conversion was actually learned (the ranked
+        view's ``corrected`` flag) gate on this instead.
+        """
+        entry = self._offsets.get(entity_id, {}).get(intent)
+        return entry is not None and entry[1] >= HEAD_OFFSET_MIN_SAMPLES
+
+    def prune(self, known_eids: set[str]) -> None:
+        """Drop offsets of devices that are no longer configured anywhere."""
+        stale = [eid for eid in self._offsets if eid not in known_eids]
+        for eid in stale:
+            del self._offsets[eid]
+        for eid in [eid for eid in self._state_since if eid not in known_eids]:
+            del self._state_since[eid]
+        for key in [key for key in self._applied if key[0] not in known_eids]:
+            del self._applied[key]
+        if stale:
+            self.dirty = True
+
+    def get_state(self) -> dict:
+        """Persistable state (the settle timers are not kept across restarts)."""
+        return {eid: {d: [round(v[0], 3), int(v[1])] for d, v in dirs.items()} for eid, dirs in self._offsets.items()}
+
+    def load_state(self, data: dict) -> None:
+        """Restore persisted offsets, skipping malformed entries."""
+        self._offsets = {}
+        self._applied = {}
+        for eid, dirs in (data or {}).items():
+            if not isinstance(dirs, dict):
+                continue
+            for state, value in dirs.items():
+                if state not in _STATES:
+                    continue
+                try:
+                    offset, n = float(value[0]), int(value[1])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if abs(offset) <= HEAD_OFFSET_MAX_K:
+                    self._offsets.setdefault(eid, {})[state] = [offset, n]

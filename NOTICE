@@ -1,0 +1,29 @@
+ThermalAccountant
+Copyright (c) 2026 Julien Lemay
+
+This product includes software developed as "RoomMind",
+Copyright (c) 2026 SnazzyBean, published under the MIT License (see LICENSE).
+Upstream project: https://github.com/snazzybean/roommind
+
+ThermalAccountant is a fork of RoomMind, taken at v2.0 and maintained
+separately since, with a focus on multi-source energy management and cost
+optimization:
+
+- Every energy source is priced in $/kWh regardless of fuel type, so grid
+  tariffs, generators, solar production and export credits compete on one
+  scale.
+- Time-of-use planning: tariff timelines, price history per tier, bounded
+  pre-charge windows and coast rules driven by the learned thermal model.
+- Multi-source temperature: rank order per room, staleness rules,
+  inter-sensor calibration and suspension of frozen sources.
+- Price-weighted model predictive control per room.
+
+The climate engine this fork runs on - the self-learning thermal model, the
+MPC, valve control, schedules, presence handling, mold prevention and the
+management panel - originates with RoomMind and its author. The MIT license
+text in LICENSE is kept verbatim, including the original copyright notice,
+as that license requires.
+
+Up to v2.x this project was published under the name RoomMind. The v3.0
+release renames it to ThermalAccountant and migrates existing installs on
+first setup; see docs/migration-3.0.md.
