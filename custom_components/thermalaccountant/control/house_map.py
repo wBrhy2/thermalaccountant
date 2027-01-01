@@ -51,6 +51,7 @@ MAX_SILL_M = 30.0
 MAX_DEPTH_M = 100.0
 
 EDGE_KINDS = ("opening", "door", "window", "wall")
+DOOR_PANEL_LAYOUTS = ("single", "side_by_side", "2x2_stacked")
 LINK_KINDS = ("opening", "door")
 PLACEMENT_KINDS = ("entity", "object")
 
@@ -274,12 +275,19 @@ def _validate_edge(
         "y2": key[3],
         "kind": kind,
     }
-    for key_name in ("label", "sensor_entity", "boundary_id", "connection_id"):
+    for key_name in ("label", "sensor_entity", "boundary_id", "connection_id", "preset", "panel_layout"):
         if key_name in raw:
             edge[key_name] = raw[key_name]
         _optional_str(edge, key_name, f"{field}.{key_name}")
     if edge.get("sensor_entity") and not ENTITY_ID_RE.match(edge["sensor_entity"]):
         _fail(f"{field}.sensor_entity is not an entity id")
+    if edge.get("panel_layout") and edge["panel_layout"] not in DOOR_PANEL_LAYOUTS:
+        _fail(f"{field}.panel_layout must be one of {', '.join(DOOR_PANEL_LAYOUTS)}")
+    if raw.get("panel_count") is not None:
+        panel_count = _as_int(raw["panel_count"], f"{field}.panel_count")
+        if panel_count < 1 or panel_count > 8:
+            _fail(f"{field}.panel_count out of range")
+        edge["panel_count"] = panel_count
     for key_name in ("width_m", "height_m", "sill_m"):
         if key_name in raw:
             edge[key_name] = raw[key_name]
@@ -292,8 +300,15 @@ def _validate_edge(
     return edge, key
 
 
-def _edge_signature(edge: dict[str, Any]) -> tuple[Any, ...]:
+def _edge_pair(edge: dict[str, Any], cell_areas: dict[tuple[int, int], str]) -> tuple[str | None, str | None]:
+    first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
+    a, b = cell_areas.get(first), cell_areas.get(second)
+    return tuple(sorted((a, b), key=lambda value: value or ""))  # type: ignore[return-value]
+
+
+def _edge_signature(edge: dict[str, Any], cell_areas: dict[tuple[int, int], str]) -> tuple[Any, ...]:
     return (
+        *_edge_pair(edge, cell_areas),
         edge.get("kind"),
         edge.get("label"),
         edge.get("sensor_entity"),
@@ -302,10 +317,13 @@ def _edge_signature(edge: dict[str, Any]) -> tuple[Any, ...]:
         edge.get("height_m"),
         edge.get("sill_m"),
         edge.get("r_value"),
+        edge.get("preset"),
+        edge.get("panel_count"),
+        edge.get("panel_layout"),
     )
 
 
-def _assign_connection_ids(edges: list[dict[str, Any]]) -> None:
+def _assign_connection_ids(edges: list[dict[str, Any]], cell_areas: dict[tuple[int, int], str]) -> None:
     """Give legacy segments a shared connection id, and validate explicit groups."""
     explicit: dict[str, tuple[Any, ...]] = {}
     used: set[str] = set()
@@ -313,9 +331,9 @@ def _assign_connection_ids(edges: list[dict[str, Any]]) -> None:
         cid = edge.get("connection_id")
         if not cid:
             continue
-        sig = _edge_signature(edge)
+        sig = _edge_signature(edge, cell_areas)
         if cid in explicit and explicit[cid] != sig:
-            _fail(f"connection '{cid}' mixes different edge settings")
+            _fail(f"connection '{cid}' mixes different edge settings or room pairs")
         explicit[cid] = sig
         used.add(cid)
 
@@ -329,7 +347,7 @@ def _assign_connection_ids(edges: list[dict[str, Any]]) -> None:
         if start in seen:
             continue
         first = ungrouped[start]
-        sig = _edge_signature(first)
+        sig = _edge_signature(first, cell_areas)
         stack = [start]
         group: list[int] = []
         seen.add(start)
@@ -341,7 +359,7 @@ def _assign_connection_ids(edges: list[dict[str, Any]]) -> None:
                 for other in point_map.get(point, []):
                     if other in seen:
                         continue
-                    if _edge_signature(ungrouped[other]) != sig:
+                    if _edge_signature(ungrouped[other], cell_areas) != sig:
                         continue
                     seen.add(other)
                     stack.append(other)
@@ -449,18 +467,24 @@ def validate_map(data: Any) -> dict[str, Any]:
         if len(raw_edges) > MAX_EDGES_PER_FLOOR:
             _fail(f"{field} has too many edges")
         edges: list[dict[str, Any]] = []
-        edge_geometry: set[tuple[int, int, int, int]] = set()
+        edge_geometry: dict[tuple[int, int, int, int], list[str]] = {}
         for edge_index, raw_edge in enumerate(raw_edges):
             edge_field = f"{field}.edges[{edge_index}]"
             edge, key = _validate_edge(raw_edge, edge_field, cell_areas)
             if edge["id"] in edge_ids:
                 _fail(f"duplicate edge id '{edge['id']}'")
             edge_ids.add(edge["id"])
-            if key in edge_geometry:
-                _fail(f"duplicate edge geometry at {edge_field}")
-            edge_geometry.add(key)
+            existing = edge_geometry.setdefault(key, [])
+            if existing:
+                # A wall run may carry one window or door run on the same border.
+                compatible = len(existing) == 1 and (
+                    (existing[0] == "wall") != (edge["kind"] == "wall")
+                )
+                if not compatible:
+                    _fail(f"duplicate edge geometry at {edge_field}")
+            existing.append(edge["kind"])
             edges.append(edge)
-        _assign_connection_ids(edges)
+        _assign_connection_ids(edges, cell_areas)
         floor["edges"] = edges
 
         raw_placements = raw_floor.get("placements", [])
@@ -635,6 +659,106 @@ def connection_groups(floor: dict[str, Any]) -> list[list[dict[str, Any]]]:
         cid = str(edge.get("connection_id") or edge["id"])
         groups.setdefault(cid, []).append(edge)
     return list(groups.values())
+
+
+def sync_map_room_boundaries(
+    map_data: Any, rooms: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    """Link interior map connections to room boundaries and create missing ones.
+
+    Returns the updated map and a map of area_id -> updated interior_boundaries
+    for rooms that changed. Map-owned boundaries use ids prefixed ``map_`` and
+    are removed when their map connection disappears.
+    """
+    normalized = validate_map(map_data)
+    tile = tile_m(normalized["tile"])
+    result_rooms = {aid: copy.deepcopy(room) for aid, room in rooms.items()}
+    changed: set[str] = set()
+    active_ids: set[str] = set()
+    heights = {
+        (floor["id"], area["area_id"]): area["height_m"]
+        for floor in normalized["floors"]
+        for area in floor["areas"]
+    }
+    for floor in normalized["floors"]:
+        cell_areas = {(x, y): area["area_id"] for area in floor["areas"] for x, y in area["cells"]}
+        for group in connection_groups(floor):
+            first_edge = group[0]
+            if first_edge["kind"] not in ("opening", "door"):
+                continue
+            first, second = edge_cells(
+                (first_edge["x1"], first_edge["y1"], first_edge["x2"], first_edge["y2"])
+            )
+            a, b = cell_areas.get(first), cell_areas.get(second)
+            if a is None or b is None or a == b or a not in result_rooms or b not in result_rooms:
+                continue
+            found: tuple[str, dict[str, Any]] | None = None
+            for owner, other in ((a, b), (b, a)):
+                for boundary in result_rooms[owner].get("interior_boundaries") or []:
+                    if isinstance(boundary, dict) and boundary.get("neighbor_area_id") == other:
+                        found = (owner, boundary)
+                        break
+                if found:
+                    break
+            if found is None:
+                owner, other = sorted((a, b))[0], sorted((a, b))[1]
+                cid = str(first_edge.get("connection_id") or first_edge["id"])
+                bid = f"map_{cid}"
+                eff = effective_connection_dimensions(
+                    group,
+                    tile,
+                    min(heights[(floor["id"], a)], heights[(floor["id"], b)]),
+                )
+                boundary = {
+                    "id": bid,
+                    "neighbor_area_id": other,
+                    "kind": first_edge["kind"],
+                    "sensor_entity": first_edge.get("sensor_entity", ""),
+                    "g_nominal_wk": edge_conductance_wk(first_edge["kind"], eff["flow_area_m2"]),
+                    "closed_factor": 0.12,
+                    "flow": "auto",
+                    "default_state": "closed",
+                    "label": first_edge.get("label", ""),
+                }
+                result_rooms[owner].setdefault("interior_boundaries", []).append(boundary)
+                changed.add(owner)
+                found = (owner, boundary)
+            owner, boundary = found
+            bid = str(boundary.get("id") or "")
+            if not bid:
+                bid = f"map_{first_edge.get('connection_id') or first_edge['id']}"
+                boundary["id"] = bid
+                changed.add(owner)
+            if boundary.get("kind") in ("opening", "door"):
+                for segment in group:
+                    segment["kind"] = boundary["kind"]
+            if not boundary.get("sensor_entity") and first_edge.get("sensor_entity"):
+                boundary["sensor_entity"] = first_edge["sensor_entity"]
+                changed.add(owner)
+            for segment in group:
+                segment["boundary_id"] = bid
+                if boundary.get("sensor_entity"):
+                    segment["sensor_entity"] = boundary["sensor_entity"]
+            active_ids.add(bid)
+    for owner, room in result_rooms.items():
+        boundaries = room.get("interior_boundaries")
+        if not boundaries:
+            continue
+        kept = [
+            boundary
+            for boundary in boundaries
+            if not (
+                isinstance(boundary, dict)
+                and str(boundary.get("id", "")).startswith("map_")
+                and boundary.get("id") not in active_ids
+            )
+        ]
+        if len(kept) != len(boundaries):
+            room["interior_boundaries"] = kept
+            changed.add(owner)
+    return validate_map(normalized), {
+        area_id: result_rooms[area_id].get("interior_boundaries", []) for area_id in changed
+    }
 
 
 def effective_link_dimensions(
@@ -991,3 +1115,44 @@ def apply_map_save(
         normalized, changed = convert_tile_preset(normalized, normalized["tile"])
     normalized["revision"] = current_map["revision"] + 1
     return validate_map(normalized), changed
+
+
+def heat_source_overlay(data: Any, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Place reported heat sources on the shared map without recalculating them."""
+    normalized = validate_map(data)
+    areas: dict[str, dict[str, Any]] = {}
+    for floor in normalized["floors"]:
+        for area in floor["areas"]:
+            cells = area.get("cells") or []
+            if not cells:
+                continue
+            areas[area["area_id"]] = {
+                "floor_id": floor["id"],
+                "x": sum(float(cell[0]) for cell in cells) / len(cells),
+                "y": sum(float(cell[1]) for cell in cells) / len(cells),
+            }
+    out: list[dict[str, Any]] = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        area_id = str(source.get("area_id") or "")
+        position = areas.get(area_id)
+        if position is None:
+            continue
+        out.append(
+            {
+                "source_id": source.get("source_id"),
+                "name": source.get("name"),
+                "category": source.get("category"),
+                "model": source.get("model"),
+                "area_id": area_id,
+                "floor_id": position["floor_id"],
+                "x": position["x"],
+                "y": position["y"],
+                "status": source.get("status"),
+                "missing": source.get("missing") or [],
+                "zone_gain_w": source.get("zone_gain_w"),
+                "fields": source.get("fields") or {},
+            }
+        )
+    return out

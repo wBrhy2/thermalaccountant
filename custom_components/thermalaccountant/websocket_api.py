@@ -86,6 +86,7 @@ from .control.house_map import (
     HouseMapError,
     RevisionConflict,
     describe_map,
+    sync_map_room_boundaries,
     unit_mode,
     validate_map,
 )
@@ -332,6 +333,9 @@ _SETTINGS_SAVE_FIELDS = (
     "room_order",
     "group_by_floor",
     "compressor_groups",
+    "heat_source_devices",
+    "gas_sources",
+    "config_sync_enabled",
     "tou_enabled",
     "tou_tier_source",
     "tou_lookahead",
@@ -1812,6 +1816,16 @@ async def websocket_save_settings(
     for key in _SETTINGS_SAVE_FIELDS:
         if key in msg:
             changes[key] = msg[key]
+    sync = getattr(hass.data.get(DOMAIN, {}).get("coordinator"), "_config_sync", None)
+    if sync is not None:
+        touched = sync.conflicts_touching(changes)
+        if touched:
+            connection.send_error(
+                msg["id"],
+                "sync_conflict",
+                f"Resolve synchronization conflicts before editing: {', '.join(touched)}",
+            )
+            return
     # Panel assets cached before the MPC-to-RHC rename write the old mode value.
     if changes.get("control_mode") == LEGACY_CONTROL_MODE_MPC:
         changes["control_mode"] = CONTROL_MODE_RHC
@@ -2019,6 +2033,41 @@ async def websocket_save_settings(
                     )
                     return
 
+    if "heat_source_devices" in changes:
+        devices = changes.get("heat_source_devices")
+        if not isinstance(devices, list):
+            connection.send_error(msg["id"], "invalid_heat_sources", "heat_source_devices must be a list")
+            return
+        ids: list[str] = []
+        allowed_models = {
+            "stored_water_heater",
+            "instantaneous_water_heater",
+            "gas_appliance",
+            "refrigeration",
+        }
+        for item in devices:
+            if not isinstance(item, dict):
+                connection.send_error(msg["id"], "invalid_heat_sources", "Each heat source must be an object")
+                return
+            source_id = str(item.get("source_id") or item.get("id") or "")
+            if not source_id or source_id in ids:
+                connection.send_error(msg["id"], "invalid_heat_sources", "Heat source IDs must be present and unique")
+                return
+            if item.get("model") not in allowed_models:
+                connection.send_error(msg["id"], "invalid_heat_sources", f"Unknown heat source model: {item.get('model')}")
+                return
+            ids.append(source_id)
+
+    if "gas_sources" in changes:
+        gas_sources = changes.get("gas_sources")
+        if not isinstance(gas_sources, list):
+            connection.send_error(msg["id"], "invalid_gas_sources", "gas_sources must be a list")
+            return
+        gas_ids = [str(item.get("id") or "") for item in gas_sources if isinstance(item, dict)]
+        if any(not item for item in gas_ids) or len(gas_ids) != len(set(gas_ids)):
+            connection.send_error(msg["id"], "invalid_gas_sources", "Gas source IDs must be present and unique")
+            return
+
     if "compressor_groups" in changes:
         # The group carries the shared exterior-unit specs: seed it from the
         # members' stored values, strip the member devices, and materialize
@@ -2026,6 +2075,15 @@ async def websocket_save_settings(
         changes["compressor_groups"] = await store.async_apply_compressor_groups(changes["compressor_groups"])
 
     settings = await store.async_save_settings(changes)
+    coordinator = hass.data[DOMAIN].get("coordinator")
+    sync = getattr(coordinator, "_config_sync", None)
+    if sync is not None:
+        sync.sync_local_changes(settings)
+        if sync.enabled:
+            await sync.async_exchange()
+            await sync.async_apply_remote_to_settings()
+        await sync.async_flush()
+        settings = store.get_settings()
     if "sensor_frozen_check_enabled" in changes or "sensor_auto_calibrate_enabled" in changes:
         # A global switch is the default for every granular one: rewrite all rooms.
         await store.async_apply_sensor_group_defaults(
@@ -2421,10 +2479,15 @@ def _map_orphans(hass: HomeAssistant, store, data: dict) -> dict:
 
 
 def _map_response(hass: HomeAssistant, store, data: dict, height_changes: list[dict] | None = None) -> dict:
+    coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
+    sources = coordinator.heat_sources_snapshot().get("devices", []) if coordinator is not None else []
+    from .control.house_map import heat_source_overlay
+
     payload: dict = {
         "map": data,
         "derived": describe_map(data),
         "orphans": _map_orphans(hass, store, data),
+        "heat_sources": heat_source_overlay(data, sources),
     }
     if height_changes is not None:
         payload["height_changes"] = height_changes
@@ -2460,7 +2523,10 @@ async def websocket_map_save(
     """Save the whole house map against an expected revision."""
     store = hass.data[DOMAIN]["store"]
     try:
-        saved, changed = await store.async_save_map(msg["map"], msg["expected_revision"])
+        synced, room_updates = sync_map_room_boundaries(msg["map"], store.get_rooms())
+        saved, changed = await store.async_save_map(synced, msg["expected_revision"])
+        for area_id, boundaries in room_updates.items():
+            await store.async_update_room(area_id, {"interior_boundaries": boundaries})
     except RevisionConflict as err:
         connection.send_error(msg["id"], "revision_conflict", str(err))
         return
@@ -2608,11 +2674,66 @@ async def websocket_electrical_estimates(hass: HomeAssistant, connection, msg) -
     )
 
 
+@websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/heat_sources/get"})
+@websocket_api.async_response
+async def websocket_heat_sources_get(hass: HomeAssistant, connection, msg) -> None:
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    connection.send_result(msg["id"], coordinator.heat_sources_snapshot())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/config_sync/set",
+        vol.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_config_sync_set(hass: HomeAssistant, connection, msg) -> None:
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    result = await coordinator._config_sync.async_set_enabled(bool(msg["enabled"]))
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/config_sync/resolve",
+        vol.Required("block_id"): str,
+        vol.Required("value"): vol.Any(dict, None),
+    }
+)
+@websocket_api.async_response
+async def websocket_config_sync_resolve(hass: HomeAssistant, connection, msg) -> None:
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    sync = coordinator._config_sync
+    try:
+        sync.store.resolve(msg["block_id"], msg["value"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "no_conflict", str(err))
+        return
+    await sync.async_flush()
+    if sync.enabled:
+        await sync.async_exchange()
+        await sync.async_apply_remote_to_settings()
+    connection.send_result(msg["id"], sync.snapshot())
+
+
 @callback
 def async_register_websocket_commands(hass: HomeAssistant) -> None:
     """Register all ThermalAccountant WebSocket commands."""
     websocket_api.async_register_command(hass, websocket_list_rooms)
     websocket_api.async_register_command(hass, websocket_electrical_estimates)
+    websocket_api.async_register_command(hass, websocket_heat_sources_get)
+    websocket_api.async_register_command(hass, websocket_config_sync_set)
+    websocket_api.async_register_command(hass, websocket_config_sync_resolve)
     websocket_api.async_register_command(hass, websocket_save_room)
     websocket_api.async_register_command(hass, websocket_delete_room)
     websocket_api.async_register_command(hass, websocket_list_zones)

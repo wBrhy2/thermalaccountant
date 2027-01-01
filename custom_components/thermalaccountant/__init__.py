@@ -15,11 +15,12 @@ from homeassistant.components.frontend import (
 )
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
+import voluptuous as vol
 
 from .const import DOMAIN, LEGACY_PANEL_URL_PATH, PLATFORMS, VERSION
 from .control.direct_valve import async_release_all_valves, clear_valve_cache
@@ -100,6 +101,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
     hass.data[DOMAIN]["coordinator"] = coordinator
+
+    async def _config_sync_exchange(call: ServiceCall) -> dict:
+        if call.data.get("protocol_version") != 1:
+            return {"protocol_version": 1, "operations": [], "acks": [], "error": "protocol_mismatch"}
+        return await coordinator._config_sync.async_receive(
+            list(call.data.get("operations") or []),
+            [str(item) for item in call.data.get("acks") or []],
+        )
+
+    if not hass.services.has_service(DOMAIN, "config_sync_exchange"):
+        hass.services.async_register(
+            DOMAIN,
+            "config_sync_exchange",
+            _config_sync_exchange,
+            schema=vol.Schema(
+                {
+                    vol.Required("protocol_version"): int,
+                    vol.Optional("operations", default=[]): list,
+                    vol.Optional("acks", default=[]): list,
+                }
+            ),
+            supports_response=SupportsResponse.ONLY,
+        )
     hass.data[DOMAIN]["electrical_estimator"] = ElectricalEstimatorProvider(coordinator)
     from .managers.tariff_provider import TariffProvider
 

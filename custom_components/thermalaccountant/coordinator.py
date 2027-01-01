@@ -106,12 +106,14 @@ from .control.zone_graph import ZoneGraph
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.ancillary_heat_tracker import AncillaryHeatTracker
+from .managers.heat_source_manager import HeatSourceManager
 from .managers.compressor_group_manager import (
     CompressorGroupConfig,
     CompressorGroupManager,
     CompressorGroupState,
     resolve_master_action,
 )
+from .managers.config_sync import ConfigSyncManager
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.device_efficiency import (
     _FUEL_BURNING,
@@ -375,6 +377,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._rebound_tracker = AcReboundTracker()
         # Ancillary heat sources (ovens, water heaters, dryers): duty capture for the thermal model
         self._ancillary_tracker = AncillaryHeatTracker()
+        self._heat_sources = HeatSourceManager()
+        self._config_sync = ConfigSyncManager(self)
+        self._config_sync_dirty = False
         # Joules ledger (plan §B6): the model's own flows summed through C_ref,
         # so energy in and energy out are auditable independently of equilibrium
         self._energy_ledger = EnergyLedger()
@@ -488,6 +493,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         # Read outdoor sensors from global settings
         settings = store.get_settings()
+        if self._config_sync.enabled:
+            self._config_sync.sync_local_changes(settings)
+            await self._config_sync.async_exchange()
+            await self._config_sync.async_apply_remote_to_settings()
+            await self._config_sync.async_flush()
+            settings = store.get_settings()
         # Activity log (opt-in): switching it off deletes the buffer, so no
         # room decisions linger anywhere after the feature is off.
         activity_enabled = bool(settings.get("activity_log_enabled", DEFAULT_ACTIVITY_LOG_ENABLED))
@@ -526,6 +537,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             self._sensor_offsets.load_state(settings.get("sensor_cal_offsets", {}))
             self._ventilation.load_state(settings.get("ventilation_state", {}))
             self._ancillary_tracker.load_state(settings.get("ancillary_heat_state", {}))
+            self._heat_sources.load_state(settings.get("heat_source_state", {}))
+            self._config_sync.load(settings)
             self._energy_ledger.load_state(settings.get("energy_ledger", {}))
             self._savings.load_state(settings.get("savings", {}))
             self._model_loaded = True
@@ -752,6 +765,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if self._ancillary_tracker.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ancillary_heat_state": self._ancillary_tracker.to_dict()})
             self._ancillary_tracker.dirty = False
+        if self._heat_sources.dirty and self._thermal_save_count == 0:
+            await store.async_save_settings({"heat_source_state": self._heat_sources.to_dict()})
+            self._heat_sources.dirty = False
+        await self._config_sync.async_flush()
 
         if self._energy_ledger.dirty and self._thermal_save_count == 0:
             self._energy_ledger.prune()
@@ -1844,15 +1861,38 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         q_aux_mix, aux_duties = self._ancillary_tracker.read_signals(
             area_id, aux_room, self.hass.states.get, time.time()
         )
-        if aux_duties:
+        typed_heat = self._heat_sources.read_area(
+            area_id, current_temp_raw, settings, self.hass, time.time()
+        )
+        typed_duties: list[float] = []
+        typed_sources: list[tuple[str, float]] = []
+        for snapshot in typed_heat.sources:
+            gain = max(0.0, float(snapshot.get("zone_gain_w") or 0.0))
+            if gain <= 0.0:
+                continue
+            nominal = max(1.0, float(snapshot.get("nominal_w") or 1000.0))
+            typed_sources.append((f"thermal:{snapshot['source_id']}", nominal))
+            typed_duties.append(min(1.0, gain / nominal))
+        if aux_duties or typed_sources:
             sources = self._ancillary_tracker.source_list(aux_room)
-            self._model_manager.ensure_src(area_id, [(eid, nominal) for eid, nominal, _kind in sources])
+            declared = [(eid, nominal) for eid, nominal, _kind in sources]
+            all_sources = declared + typed_sources
+            self._model_manager.ensure_src(area_id, all_sources)
+            all_duties = list(aux_duties) + typed_duties
+            total_nominal = sum(nominal for _eid, nominal in all_sources)
+            if total_nominal > 0:
+                q_aux_mix = sum(
+                    duty * nominal
+                    for duty, (_eid, nominal) in zip(all_duties, all_sources, strict=True)
+                ) / total_nominal
             # While the room has learned nothing, plan with the declared wattage
             self._model_manager.ensure_priors(
-                area_id, None, None, q_aux_w=sum(nominal for _eid, nominal, _kind in sources)
+                area_id, None, None, q_aux_w=total_nominal
             )
         # The scalar matching the active estimator's RCModel (Q_aux × q = total gain)
-        q_aux = self._model_manager.effective_aux_q(area_id, q_aux_mix, aux_duties or None)
+        q_aux = self._model_manager.effective_aux_q(
+            area_id, q_aux_mix, (list(aux_duties) + typed_duties) or None
+        )
 
         # Interior boundaries (zone graph): attach the channel identity (a door
         # contributes its open and closed channels; only the live state gets
@@ -2469,6 +2509,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # the conservation residual, readable by the panel's analytics view.
         room_state["energy_ledger"] = self._energy_ledger.snapshot(area_id)
         return room_state
+
+    def heat_sources_snapshot(self) -> dict[str, Any]:
+        snapshot = self._heat_sources.snapshot()
+        snapshot["gas_ledger"] = self._heat_sources.gas.snapshot()
+        snapshot["sync"] = self._config_sync.snapshot()
+        return snapshot
 
     def thermal_delivery_snapshot(self) -> dict[str, dict[str, Any]]:
         """Current delivered thermal watts by room for electrical estimation."""

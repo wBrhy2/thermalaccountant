@@ -17,7 +17,7 @@ from .utils.history_store import DETAIL_FIELDS
 
 # v2 adds what a simulation needs to rebuild a setup (device capabilities, referenced
 # entity states, full EKF state, schedule blocks, 48 h history).
-DIAGNOSTICS_SCHEMA_VERSION = 4  # v3 zone_graph, v4 the per-room energy ledger
+DIAGNOSTICS_SCHEMA_VERSION = 5  # v5 typed heat sources, gas ledger and config sync
 HISTORY_48H_MAX_ROWS = 1000
 _ROOM_ENTITY_KEYS = (
     "temperature_sensor",
@@ -458,6 +458,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "compressor_groups": compressor,
         "valve_protection": valve,
         "zone_graph": zone_graph,
+        "heat_sources": (coordinator.heat_sources_snapshot() if coordinator is not None else {}),
         "coil_dry_state": (coordinator._coil_dry_manager.get_state() if coordinator is not None else {}),
         # Live AC sensor offsets {entity: {"heat"|"cool"|"idle": [offset K, readings]}}; settings hold the last save
         "ac_head_offsets": (coordinator._head_offsets.get_state() if coordinator is not None else {}),
