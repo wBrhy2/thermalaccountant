@@ -91,6 +91,7 @@ from .control.house_map import (
     validate_map,
 )
 from .managers.savings_tracker import SavingsTracker
+from .managers.weather_manager import SPLIT_FORECAST_FIELDS, WeatherManager
 from .services.analytics_service import (
     _compute_target_forecast,  # noqa: F401 - re-exported for tests
     _csv_to_points,  # noqa: F401 - re-exported for tests
@@ -1588,6 +1589,24 @@ async def websocket_get_settings(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "thermalaccountant/settings/forecast_source/check",
+        vol.Required("sources"): {vol.In(tuple(SPLIT_FORECAST_FIELDS)): str},
+    }
+)
+@websocket_api.async_response
+async def websocket_check_forecast_sources(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Check whether split forecast entities deliver data for their field."""
+    manager = WeatherManager(hass)
+    results = await manager.async_check_split_sources(msg["sources"])
+    connection.send_result(msg["id"], {"sources": results})
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "thermalaccountant/settings/save",
         vol.Optional("outdoor_temp_sensor"): str,
         vol.Optional("outdoor_humidity_sensor"): str,
@@ -2623,7 +2642,7 @@ async def websocket_opportunities_list(
         store.get_map(),
         now,
         live_states=coordinator.rooms if coordinator else None,
-        forecast=coordinator._weather_manager.forecast() if coordinator else None,
+        forecast=coordinator._weather_manager.forecast if coordinator else None,
         outdoor_temp=coordinator.outdoor_temp_effective if coordinator else None,
     )
     if manager.dirty:
@@ -3245,6 +3264,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_override_clear)
     websocket_api.async_register_command(hass, websocket_get_settings)
     websocket_api.async_register_command(hass, websocket_save_settings)
+    websocket_api.async_register_command(hass, websocket_check_forecast_sources)
     websocket_api.async_register_command(hass, websocket_tou_preview)
     websocket_api.async_register_command(hass, websocket_get_analytics)
     websocket_api.async_register_command(hass, websocket_get_activity)

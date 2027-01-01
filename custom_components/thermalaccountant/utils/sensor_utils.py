@@ -36,6 +36,8 @@ def read_sensor_value(
     entity_id: str | None,
     area_id: str,
     value_name: str,
+    *,
+    log_errors: bool = True,
 ) -> float | None:
     """Read a numeric sensor value, returning None on failure.
 
@@ -66,10 +68,11 @@ def read_sensor_value(
     try:
         return float(state.state)
     except (ValueError, TypeError):
-        _LOGGER.warning(
-            "Room '%s': could not parse %s from '%s'",
-            area_id,
-            value_name,
-            state.state,
-        )
+        if log_errors:
+            _LOGGER.warning(
+                "Room '%s': could not parse %s from '%s'",
+                area_id,
+                value_name,
+                state.state,
+            )
         return None

@@ -86,6 +86,7 @@ Panel and dashboards:
 The House Map editor is available from the panel Map tab. It edits floors, areas, connections, placements and vertical links.
 
 - **Drawing areas** - Paint free cells into the selected area. Drag to paint a frame. Double-click inside a closed frame to fill it. Open frames are refused.
+- **Backup and export** - Each map save keeps the previous saved map as a backup. If the current map fails validation, the editor falls back to that backup and preserves the rejected payload until the next explicit save. Export map downloads the saved map as a JSON file.
 - **Negative coordinates** - Draw on any side of the grid origin. Save shifts each floor so its geometry starts at 0,0.
 - **Area colours** - Map cells use the saved area colour from the area list. Room labels show the current temperature and target when the overlay is on.
 - **Plan theme** - The dark plan button switches between the dark and light plan palettes. The browser keeps that choice.

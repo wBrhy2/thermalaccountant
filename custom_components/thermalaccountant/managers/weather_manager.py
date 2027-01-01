@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util.unit_conversion import DistanceConverter, SpeedConverter
 
 from ..utils.sensor_utils import read_sensor_value
-from ..utils.temp_utils import ha_temp_to_celsius
+from ..utils.temp_utils import celsius_to_ha_temp, ha_temp_to_celsius, ha_temp_unit_str
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ _LOGGER = logging.getLogger(__name__)
 # forecast entry key -> global setting naming the entity that supplies it.
 # The entity is either a weather.* entity (its hourly forecast carries the
 # field) or a plain sensor (its current reading holds for the coming hours).
-_SPLIT_FORECAST_FIELDS = {
+SPLIT_FORECAST_FIELDS = {
     "temperature": "forecast_temp_entity",
     "cloud_coverage": "forecast_cloud_entity",
     "wind_speed": "forecast_wind_entity",
@@ -138,7 +138,7 @@ class WeatherManager:
             self._outdoor_forecast = base
             return base
         merged = list(base)
-        for field, setting in _SPLIT_FORECAST_FIELDS.items():
+        for field, setting in SPLIT_FORECAST_FIELDS.items():
             entity_id = settings.get(setting, "")
             if not entity_id:
                 continue
@@ -208,7 +208,17 @@ class WeatherManager:
         if entity_id.startswith("weather."):
             series = await self._fetch_weather_forecast(entity_id)
             return series or None
-        raw = read_sensor_value(self.hass, entity_id, "global", field.replace("_", " "))
+        return self._read_scalar_field(entity_id, field)
+
+    def _read_scalar_field(self, entity_id: str, field: str, *, quiet: bool = False) -> float | None:
+        """Read a non-weather split source's scalar value in model units."""
+        raw = read_sensor_value(
+            self.hass,
+            entity_id,
+            "global",
+            field.replace("_", " "),
+            log_errors=not quiet,
+        )
         if raw is None:
             return None
         if field == "temperature":
@@ -223,6 +233,69 @@ class WeatherManager:
             state = self.hass.states.get(entity_id)
             return _convert_speed_to_kmh(self.hass, state, raw)
         return raw
+
+    async def async_check_split_sources(self, sources: dict[str, str]) -> dict[str, dict]:
+        """Report whether each split source yields a usable value for its field.
+
+        ``sources`` maps a forecast field (keys of ``SPLIT_FORECAST_FIELDS``) to
+        the selected entity. Each field comes back as ``{"available": True,
+        "value": <display value>, "unit": "<display unit>"}`` when the entity
+        has a value for that field, else ``{"available": False}``. Used by the
+        settings panel to flag split sources that return nothing for their
+        forecast type, and to show the current or upcoming value in normal use.
+        """
+        results: dict[str, dict] = {}
+        weather_cache: dict[str, list[dict]] = {}
+        for field, entity_id in sources.items():
+            if field not in SPLIT_FORECAST_FIELDS or not entity_id:
+                results[field] = {"available": False}
+                continue
+            value: float | None = None
+            if entity_id.startswith("weather."):
+                if entity_id not in weather_cache:
+                    weather_cache[entity_id] = await self._fetch_weather_forecast(entity_id)
+                for entry in weather_cache[entity_id]:
+                    candidate = _as_float(entry.get(field))
+                    if candidate is not None:
+                        value = candidate
+                        break
+            else:
+                value = self._read_scalar_field(entity_id, field, quiet=True)
+            if value is None or not math.isfinite(value):
+                results[field] = {"available": False}
+                continue
+            display, unit = self._display_split_value(field, value)
+            results[field] = {"available": True, "value": display, "unit": unit}
+        return results
+
+    def _display_split_value(self, field: str, value: float) -> tuple[float, str]:
+        """Canonical model value -> settings display value and unit."""
+        units = getattr(getattr(self.hass, "config", None), "units", None)
+        if field == "temperature":
+            return round(float(celsius_to_ha_temp(self.hass, value)), 1), ha_temp_unit_str(self.hass)
+        if field in ("humidity", "cloud_coverage"):
+            return round(value, 1), "%"
+        if field == "wind_speed":
+            unit = getattr(units, "wind_speed_unit", None)
+            if not isinstance(unit, str) or unit not in _SPEED_UNITS:
+                unit = "km/h"
+            if unit != "km/h":
+                try:
+                    value = float(SpeedConverter.convert(value, "km/h", unit))
+                except (TypeError, ValueError):
+                    unit = "km/h"
+            return round(value, 1), unit
+        if field == "precipitation":
+            unit = getattr(units, "precipitation_unit", None)
+            if not isinstance(unit, str) or unit not in _LENGTH_UNITS:
+                unit = "mm"
+            if unit != "mm":
+                try:
+                    value = float(DistanceConverter.convert(value, "mm", unit))
+                except (TypeError, ValueError):
+                    unit = "mm"
+            return round(value, 2), f"{unit}/h"
+        return round(value, 1), ""
 
     @staticmethod
     def _overlay(merged: list[dict], series: list[dict] | float, field: str) -> list[dict]:

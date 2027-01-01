@@ -205,6 +205,12 @@ class ThermalAccountantStore:
         # the map is first saved; geometry lives here, thermal parameters stay
         # in rooms/zone graph.
         self._map: dict | None = None
+        # Raw map that failed validation on load. Kept in the payload so an
+        # unrelated save never erases it; only an explicit map save replaces it.
+        self._preserved_map: object | None = None
+        # Previous valid map, retained as a fallback if the current map fails
+        # validation after a future schema or validation change.
+        self._map_backup: object | None = None
         # Set by async_load when a legacy price_entity was carried over to the
         # Time-of-Use settings; startup surfaces a one-time notice when set.
         self.migrated_price_source: str = ""
@@ -220,13 +226,26 @@ class ThermalAccountantStore:
         self._settings = stored.get("settings", {}) if stored else {}
         self._thermal_data = stored.get("thermal_data", {}) if stored else {}
         self._zones = stored.get("zones", {}) if stored else {}
-        raw_map = stored.get("map") if stored else None
+        raw_map = copy.deepcopy(stored.get("map")) if stored else None
+        raw_backup = copy.deepcopy(stored.get("map_backup")) if stored else None
         self._map = None
+        self._preserved_map = None
+        self._map_backup = raw_backup
+        backup_valid: dict | None = None
+        if raw_backup is not None:
+            try:
+                backup_valid = validate_map(raw_backup)
+            except HouseMapError as err:
+                _LOGGER.warning("Ignoring invalid stored house map backup: %s", err)
         if raw_map is not None:
             try:
                 self._map = validate_map(raw_map)
             except HouseMapError as err:
-                _LOGGER.warning("Ignoring invalid stored house map: %s", err)
+                self._preserved_map = raw_map
+                _LOGGER.warning("Preserving invalid stored house map: %s", err)
+        if self._map is None and backup_valid is not None:
+            self._map = copy.deepcopy(backup_valid)
+            _LOGGER.warning("Using stored house map backup")
 
         # One-time migrations (combined into single pass + single save)
         device_migrated = 0
@@ -346,8 +365,12 @@ class ThermalAccountantStore:
             "thermal_data": self._thermal_data,
             "zones": self._zones,
         }
-        if self._map is not None:
+        if self._preserved_map is not None:
+            payload["map"] = self._preserved_map
+        elif self._map is not None:
             payload["map"] = self._map
+        if self._map_backup is not None:
+            payload["map_backup"] = self._map_backup
         await self._store.async_save(payload)
 
     def get_rooms(self) -> dict[str, dict]:
@@ -755,8 +778,12 @@ class ThermalAccountantStore:
         Returns the stored map and the list of area-height changes applied by
         an authoritative tile-mode conversion.
         """
+        current = self._map
         saved, changed = apply_map_save(self._map, incoming, expected_revision)
+        if current is not None:
+            self._map_backup = copy.deepcopy(current)
         self._map = saved
+        self._preserved_map = None
         await self._async_save()
         return copy.deepcopy(saved), changed
 
