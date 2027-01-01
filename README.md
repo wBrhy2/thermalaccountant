@@ -89,9 +89,12 @@ The House Map editor is available from the panel Map tab. It edits floors, areas
 - **Negative coordinates** - Draw on any side of the grid origin. Save shifts each floor so its geometry starts at 0,0.
 - **Area colours** - Map cells use the saved area colour from the area list. Room labels show the current temperature and target when the overlay is on.
 - **Plan theme** - The dark plan button switches between the dark and light plan palettes. The browser keeps that choice.
-- **Connections** - Click one border to start a connection. Click another border to finish a straight or right-angle run. Each border segment remains editable on its own.
+- **Connections** - Click one border to start a connection. Click another border to finish a straight or right-angle run. A run is one connection. Selecting or erasing any segment acts on the whole run. A new run beside it stays separate.
+- **Window and wall values** - Window runs set width, height, sill height and R rating. Exterior wall runs set R rating. Width defaults to the run length times the tile size.
+- **Exterior loss split** - Exterior wall and window runs split the room's learned external loss by area / R. The learned alpha stays the room total. The map shows each run's share and live loss.
 - **Threshold bands** - Connections draw as solid bands that extend 1/3 tile to each side of the threshold. Connection colours are reserved and never used by room fills.
-- **Live flow** - The temperature overlay shows heat flow across interior thresholds. The label gives live watts and the equivalent room temperature rate in °C/h. The selected connection card shows signed rates for both rooms.
+- **Live flow** - The temperature overlay shows heat flow across interior thresholds. The label gives live watts and the equivalent room temperature rate in °C/h. A missing room temperature shows `no temp` on the connection. The selected connection card shows signed rates for both rooms.
+- **North rose** - Drag the compass rose in the map corner to point north. The map stores the angle for future sun and orientation calculations.
 - **Side cards** - Every card in the right column can collapse. Click its title to open or close the card.
 - **Saving** - The working copy stays local until Save map.
 

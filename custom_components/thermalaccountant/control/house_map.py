@@ -50,13 +50,21 @@ MAX_HEIGHT_MEASURE_M = 30.0
 MAX_SILL_M = 30.0
 MAX_DEPTH_M = 100.0
 
-EDGE_KINDS = ("opening", "door", "window")
+EDGE_KINDS = ("opening", "door", "window", "wall")
 LINK_KINDS = ("opening", "door")
 PLACEMENT_KINDS = ("entity", "object")
 
 DOOR_DEFAULT_HEIGHT_M = 2.03
 WINDOW_DEFAULT_HEIGHT_M = 1.2
 WINDOW_DEFAULT_SILL_M = 0.9
+MIN_R_VALUE = 0.01
+MAX_R_VALUE = 1000.0
+DEFAULT_R_VALUES = {
+    "wall": 2.0,
+    "window": 0.35,
+    "door": 0.7,
+    "opening": 2.0,
+}
 
 # Nominal conductance of an unbound map opening/door per square metre of flow
 # area. A doorway (~1.9 m2) lands near the room-boundary defaults in const
@@ -93,6 +101,7 @@ def empty_map(tile: str = DEFAULT_TILE) -> dict[str, Any]:
         "schema": MAP_SCHEMA_VERSION,
         "revision": 0,
         "tile": tile,
+        "north_angle_deg": 0.0,
         "floors": [],
         "links": [],
     }
@@ -240,7 +249,7 @@ def _validate_edge(
     x2 = _as_int(raw.get("x2"), f"{field}.x2")
     y2 = _as_int(raw.get("y2"), f"{field}.y2")
     for coord, name in ((x1, "x1"), (y1, "y1"), (x2, "x2"), (y2, "y2")):
-        if coord < 0 or coord > MAX_GRID_COORD + 1:
+        if coord < -MAX_GRID_COORD or coord > MAX_GRID_COORD + 1:
             _fail(f"{field}.{name} out of range")
     key = _canonical_edge(x1, y1, x2, y2)
     if abs(key[0] - key[2]) + abs(key[1] - key[3]) != 1:
@@ -255,6 +264,8 @@ def _validate_edge(
         _fail(f"{field} does not touch a drawn area")
     if first_area is not None and first_area == second_area:
         _fail(f"{field} lies inside one area")
+    if kind == "wall" and first_area is not None and second_area is not None:
+        _fail(f"{field} wall must be on an exterior border")
     edge: dict[str, Any] = {
         "id": edge_id,
         "x1": key[0],
@@ -263,7 +274,7 @@ def _validate_edge(
         "y2": key[3],
         "kind": kind,
     }
-    for key_name in ("label", "sensor_entity", "boundary_id"):
+    for key_name in ("label", "sensor_entity", "boundary_id", "connection_id"):
         if key_name in raw:
             edge[key_name] = raw[key_name]
         _optional_str(edge, key_name, f"{field}.{key_name}")
@@ -272,8 +283,77 @@ def _validate_edge(
     for key_name in ("width_m", "height_m", "sill_m"):
         if key_name in raw:
             edge[key_name] = raw[key_name]
+    if raw.get("r_value") is not None:
+        r_value = _as_number(raw["r_value"], f"{field}.r_value")
+        if r_value < MIN_R_VALUE or r_value > MAX_R_VALUE:
+            _fail(f"{field}.r_value out of range")
+        edge["r_value"] = r_value
     _validate_measurements(edge, field)
     return edge, key
+
+
+def _edge_signature(edge: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        edge.get("kind"),
+        edge.get("label"),
+        edge.get("sensor_entity"),
+        edge.get("boundary_id"),
+        edge.get("width_m"),
+        edge.get("height_m"),
+        edge.get("sill_m"),
+        edge.get("r_value"),
+    )
+
+
+def _assign_connection_ids(edges: list[dict[str, Any]]) -> None:
+    """Give legacy segments a shared connection id, and validate explicit groups."""
+    explicit: dict[str, tuple[Any, ...]] = {}
+    used: set[str] = set()
+    for edge in edges:
+        cid = edge.get("connection_id")
+        if not cid:
+            continue
+        sig = _edge_signature(edge)
+        if cid in explicit and explicit[cid] != sig:
+            _fail(f"connection '{cid}' mixes different edge settings")
+        explicit[cid] = sig
+        used.add(cid)
+
+    ungrouped = [edge for edge in edges if not edge.get("connection_id")]
+    point_map: dict[tuple[int, int], list[int]] = {}
+    for index, edge in enumerate(ungrouped):
+        for point in ((edge["x1"], edge["y1"]), (edge["x2"], edge["y2"])):
+            point_map.setdefault(point, []).append(index)
+    seen: set[int] = set()
+    for start in range(len(ungrouped)):
+        if start in seen:
+            continue
+        first = ungrouped[start]
+        sig = _edge_signature(first)
+        stack = [start]
+        group: list[int] = []
+        seen.add(start)
+        while stack:
+            current = stack.pop()
+            group.append(current)
+            edge = ungrouped[current]
+            for point in ((edge["x1"], edge["y1"]), (edge["x2"], edge["y2"])):
+                for other in point_map.get(point, []):
+                    if other in seen:
+                        continue
+                    if _edge_signature(ungrouped[other]) != sig:
+                        continue
+                    seen.add(other)
+                    stack.append(other)
+        base = f"conn:{min(ungrouped[i]['id'] for i in group)}"
+        cid = base
+        n = 1
+        while cid in used:
+            n += 1
+            cid = f"{base}:{n}"
+        used.add(cid)
+        for index in group:
+            ungrouped[index]["connection_id"] = cid
 
 
 def validate_map(data: Any) -> dict[str, Any]:
@@ -289,6 +369,8 @@ def validate_map(data: Any) -> dict[str, Any]:
     tile = _as_str(data.get("tile", DEFAULT_TILE), "tile")
     if tile not in TILE_PRESETS:
         _fail(f"tile must be one of {', '.join(TILE_PRESETS)}")
+    north_angle = _as_number(data.get("north_angle_deg", 0.0), "north_angle_deg")
+    north_angle = round(north_angle % 360.0, 6)
 
     raw_floors = data.get("floors", [])
     if not isinstance(raw_floors, list):
@@ -378,6 +460,7 @@ def validate_map(data: Any) -> dict[str, Any]:
                 _fail(f"duplicate edge geometry at {edge_field}")
             edge_geometry.add(key)
             edges.append(edge)
+        _assign_connection_ids(edges)
         floor["edges"] = edges
 
         raw_placements = raw_floor.get("placements", [])
@@ -501,6 +584,7 @@ def validate_map(data: Any) -> dict[str, Any]:
         "schema": MAP_SCHEMA_VERSION,
         "revision": revision,
         "tile": tile,
+        "north_angle_deg": north_angle,
         "floors": floors,
         "links": links,
     }
@@ -513,9 +597,19 @@ def validate_map(data: Any) -> dict[str, Any]:
 
 def effective_edge_dimensions(edge: dict[str, Any], tile: float, area_height_m: float) -> dict[str, float]:
     """Physical dimensions of an in-floor edge for flow/area modelling."""
+    return effective_connection_dimensions([edge], tile, area_height_m)
+
+
+def effective_connection_dimensions(
+    edges: list[dict[str, Any]], tile: float, area_height_m: float
+) -> dict[str, float]:
+    """Physical dimensions of one logical connection run for modelling."""
+    if not edges:
+        _fail("connection must have at least one segment")
+    edge = edges[0]
     kind = edge.get("kind", "opening")
-    width = float(edge.get("width_m", tile))
-    if kind == "opening":
+    width = float(edge.get("width_m", tile * len(edges)))
+    if kind in ("opening", "wall"):
         height = float(edge.get("height_m", area_height_m))
     elif kind == "door":
         height = float(edge.get("height_m", min(DOOR_DEFAULT_HEIGHT_M, area_height_m)))
@@ -529,7 +623,18 @@ def effective_edge_dimensions(edge: dict[str, Any], tile: float, area_height_m: 
     if kind == "window":
         sill_default = min(WINDOW_DEFAULT_SILL_M, max(0.0, area_height_m - height))
         result["sill_m"] = round(float(edge.get("sill_m", sill_default)), 6)
+    r_value = edge.get("r_value", DEFAULT_R_VALUES.get(kind, 2.0))
+    result["r_value"] = round(float(r_value), 6)
     return result
+
+
+def connection_groups(floor: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Edges grouped into logical click-run connections, preserving order."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for edge in floor.get("edges", []):
+        cid = str(edge.get("connection_id") or edge["id"])
+        groups.setdefault(cid, []).append(edge)
+    return list(groups.values())
 
 
 def effective_link_dimensions(
@@ -600,15 +705,16 @@ def map_boundaries(data: Any) -> list[dict[str, Any]]:
 
     for floor in normalized["floors"]:
         cell_areas = {(x, y): area["area_id"] for area in floor["areas"] for x, y in area["cells"]}
-        for edge in floor["edges"]:
-            if edge["kind"] == "window" or edge.get("boundary_id"):
+        for group in connection_groups(floor):
+            edge = group[0]
+            if edge["kind"] in ("window", "wall") or edge.get("boundary_id"):
                 continue
             first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
             a, b = cell_areas.get(first), cell_areas.get(second)
             if a is None or b is None or a == b:
                 continue
-            eff = effective_edge_dimensions(
-                edge,
+            eff = effective_connection_dimensions(
+                group,
                 tile,
                 min(heights[(floor["id"], a)], heights[(floor["id"], b)]),
             )
@@ -694,11 +800,6 @@ def describe_map(data: Any) -> dict[str, Any]:
             }
             for area in floor["areas"]
         }
-        edges_by_key: dict[tuple[int, int, int, int], dict[str, Any]] = {}
-        for edge in floor["edges"]:
-            key = (edge["x1"], edge["y1"], edge["x2"], edge["y2"])
-            edges_by_key[key] = edge
-
         pair_lengths: dict[tuple[str, str], float] = {}
         pair_edges: dict[tuple[str, str], list[dict[str, Any]]] = {}
         exterior_edges: dict[str, list[dict[str, Any]]] = {a["area_id"]: [] for a in floor["areas"]}
@@ -716,45 +817,60 @@ def describe_map(data: Any) -> dict[str, Any]:
                 area_stats[first_area]["perimeter_m"] += tile
                 area_stats[second_area]["perimeter_m"] += tile
                 pair_lengths[pair] = pair_lengths.get(pair, 0.0) + tile
-                edge = edges_by_key.get(key)
-                if edge is not None:
-                    eff = effective_edge_dimensions(
-                        edge,
-                        tile,
-                        min(
-                            area_by_floor[floor["id"]][first_area]["height_m"],
-                            area_by_floor[floor["id"]][second_area]["height_m"],
-                        ),
-                    )
-                    pair_edges.setdefault(pair, []).append(
-                        {
-                            "id": edge["id"],
-                            "kind": edge["kind"],
-                            "length_m": round(tile, 6),
-                            "geometry": [key[0], key[1], key[2], key[3]],
-                            "effective": eff,
-                            "g_nominal_wk": edge_conductance_wk(edge["kind"], eff["flow_area_m2"]),
-                        }
-                    )
                 continue
             owner = first_area or second_area
             if owner is None:
                 continue
             area_stats[owner]["perimeter_m"] += tile
             area_stats[owner]["exterior_perimeter_m"] += tile
-            edge = edges_by_key.get(key)
-            if edge is not None:
-                exterior_edges[owner].append(
+
+        for group in connection_groups(floor):
+            edge = group[0]
+            first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
+            first_area = cells.get(first)
+            second_area = cells.get(second)
+            if (
+                first_area is not None
+                and second_area is not None
+                and first_area != second_area
+            ):
+                pair = tuple(sorted((first_area, second_area)))
+                eff = effective_connection_dimensions(
+                    group,
+                    tile,
+                    min(
+                        area_by_floor[floor["id"]][first_area]["height_m"],
+                        area_by_floor[floor["id"]][second_area]["height_m"],
+                    ),
+                )
+                pair_edges.setdefault(pair, []).append(
                     {
                         "id": edge["id"],
+                        "connection_id": edge.get("connection_id"),
                         "kind": edge["kind"],
-                        "length_m": round(tile, 6),
-                        "geometry": [key[0], key[1], key[2], key[3]],
-                        "effective": effective_edge_dimensions(
-                            edge, tile, area_by_floor[floor["id"]][owner]["height_m"]
-                        ),
+                        "length_m": round(tile * len(group), 6),
+                        "geometry": [edge["x1"], edge["y1"], edge["x2"], edge["y2"]],
+                        "effective": eff,
+                        "g_nominal_wk": edge_conductance_wk(edge["kind"], eff["flow_area_m2"]),
                     }
                 )
+                continue
+            owner = first_area or second_area
+            if owner is None or (first_area is not None and second_area is not None):
+                continue
+            eff = effective_connection_dimensions(
+                group, tile, area_by_floor[floor["id"]][owner]["height_m"]
+            )
+            exterior_edges[owner].append(
+                {
+                    "id": edge["id"],
+                    "connection_id": edge.get("connection_id"),
+                    "kind": edge["kind"],
+                    "length_m": round(tile * len(group), 6),
+                    "geometry": [edge["x1"], edge["y1"], edge["x2"], edge["y2"]],
+                    "effective": eff,
+                }
+            )
 
         connections = [
             {

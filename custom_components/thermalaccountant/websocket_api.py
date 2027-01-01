@@ -719,7 +719,17 @@ async def websocket_list_rooms(
         else:
             learning_paused_reason = None
 
+        external_alpha = None
+        if coordinator is not None:
+            manager = getattr(coordinator, "_model_manager", None)
+            if manager is not None and area_id in manager.get_room_ids():
+                try:
+                    model = manager.get_model(area_id)
+                    external_alpha = model.U / model.C
+                except Exception:  # noqa: BLE001 - a missing model leaves the value absent
+                    external_alpha = None
         room_data["live"] = {
+            "external_alpha": external_alpha,
             "current_temp": live.get("current_temp"),
             "current_humidity": live.get("current_humidity"),
             "target_temp": live.get("target_temp"),
