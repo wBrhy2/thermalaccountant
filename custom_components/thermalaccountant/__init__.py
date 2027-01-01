@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 
 from homeassistant.components.frontend import (
@@ -19,6 +20,7 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsRespon
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
@@ -101,6 +103,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
     hass.data[DOMAIN]["coordinator"] = coordinator
+
+    async def _async_tick_surveys(_now) -> None:
+        await coordinator.async_tick_surveys()
+
+    entry.async_on_unload(async_track_time_interval(hass, _async_tick_surveys, timedelta(seconds=60)))
 
     async def _config_sync_exchange(call: ServiceCall) -> dict:
         if call.data.get("protocol_version") != 1:

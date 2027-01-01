@@ -100,7 +100,7 @@ from .control.rhc_controller import (
     is_hold_throttled,
     is_rhc_active,
 )
-from .control.solar import compute_q_solar_norm
+from .control.solar import compute_q_solar_norm, solar_azimuth, solar_elevation
 from .control.thermal_model import RoomModelManager, interior_regressor
 from .control.zone_graph import ZoneGraph
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
@@ -145,6 +145,9 @@ from .managers.tou_segment_solver import SolverDynamics
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_manager import WindowManager
+from .opportunities.manager import OpportunityManager
+from .surveys.geometry import survey_elements
+from .surveys.manager import SurveyManager
 from .utils.activity_log import (
     KIND_COIL_DRY,
     KIND_COMPRESSOR,
@@ -177,7 +180,10 @@ from .utils.device_utils import (
 from .utils.history_store import HistoryStore
 from .utils.notification_utils import (
     async_send_sensor_stall_notification,
+    async_send_survey_prompt,
     dismiss_sensor_stall_notification,
+    dismiss_survey_prompt,
+    filter_eligible_targets,
 )
 from .utils.presence_utils import is_room_vacant, room_manually_held
 from .utils.price_utils import PriceSignal
@@ -385,6 +391,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._energy_ledger = EnergyLedger()
         # Lifetime savings against a plain day/night thermostat (settings["savings"])
         self._savings = SavingsTracker()
+        self._opportunities = OpportunityManager()
+        self._surveys = SurveyManager()
         # Last delivered thermal output per room, read by the electrical estimator.
         # This is a power snapshot, separate from the diagnostic Wh ledger.
         self._thermal_delivery: dict[str, dict[str, Any]] = {}
@@ -477,6 +485,74 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self.async_add_climate_entities: Any = None
         self.async_add_binary_sensor_entities: Any = None
 
+    def survey_context(self, settings: dict | None = None) -> dict[str, Any]:
+        """Current weather and room temperatures for survey preflight and calibration."""
+        store = self.hass.data[DOMAIN]["store"]
+        settings = settings if settings is not None else store.get_settings()
+        now = time.time()
+        room_temps: dict[str, float] = {}
+        for area_id, state in (self.rooms or {}).items():
+            temp = state.get("current_temp") if isinstance(state, dict) else None
+            if isinstance(temp, (int, float)):
+                room_temps[str(area_id)] = float(temp)
+        cloud = self._weather_manager.resolve_current_cloud(settings)
+        wind_kmh = self.outdoor_wind
+        wind = float(wind_kmh) / 3.6 if isinstance(wind_kmh, (int, float)) else None
+        precip_type = (self.outdoor_precip_type or "").lower()
+        precip_mm = self.outdoor_precip_mm or 0.0
+        precipitating = float(precip_mm) > 0.05 or any(
+            word in precip_type for word in ("rain", "snow", "hail", "sleet", "shower")
+        )
+        lat, lon = self.hass.config.latitude, self.hass.config.longitude
+        return {
+            "now": now,
+            "room_temperatures": room_temps,
+            "outdoor_temperature": self.outdoor_temp_effective,
+            "wind_ms": wind,
+            "cloud_pct": cloud,
+            "precipitating": precipitating,
+            "sun_elevation_deg": solar_elevation(lat, lon, now),
+            "sun_azimuth_deg": solar_azimuth(lat, lon, now),
+        }
+
+    def survey_room_ua(self, store: Any) -> dict[str, float]:
+        """Learned whole-room conductance in W/K, for surveyed loss shares."""
+        values: dict[str, float] = {}
+        for area_id, room in (store.get_rooms() or {}).items():
+            if not isinstance(room, dict):
+                continue
+            try:
+                model = self._model_manager.get_model(area_id)
+                c_ref = float(room.get("c_ref_wh_per_k") or C_REF_WH_PER_K_DEFAULT)
+                ua = float(model.U) * c_ref
+            except Exception:  # noqa: BLE001
+                continue
+            if math.isfinite(ua) and ua > 0.0:
+                values[area_id] = ua
+        return values
+
+    async def async_tick_surveys(self) -> None:
+        """Evaluate live calibration opportunities and advance the prompt gate."""
+        store = self.hass.data[DOMAIN]["store"]
+        settings = store.get_settings()
+        elements = survey_elements(store.get_map())
+        context = self.survey_context(settings)
+        targets = settings.get("mold_prevention_notify_targets", [])
+        eligible = [str(t["entity_id"]) for t in filter_eligible_targets(self.hass, targets)]
+        outcome = self._surveys.tick(elements, context, time.time(), eligible)
+        for prompt_id in outcome.get("dismiss") or []:
+            dismiss_survey_prompt(self.hass, prompt_id)
+        prompt = outcome.get("send")
+        if prompt:
+            await async_send_survey_prompt(
+                self.hass,
+                prompt,
+                target_entity=str(prompt.get("notify_target") or ""),
+            )
+        if outcome.get("changed") or self._surveys.dirty:
+            await store.async_save_settings({"surveys": self._surveys.to_dict()})
+            self._surveys.dirty = False
+
     async def _async_update_data(self) -> dict:
         """Fetch and compute state for all rooms.
 
@@ -541,6 +617,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             self._config_sync.load(settings)
             self._energy_ledger.load_state(settings.get("energy_ledger", {}))
             self._savings.load_state(settings.get("savings", {}))
+            self._opportunities.load_state(settings.get("opportunities", {}))
+            self._surveys.load_state(settings.get("surveys", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -778,6 +856,14 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if self._savings.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"savings": self._savings.to_dict()})
             self._savings.dirty = False
+
+        if self._opportunities.dirty and self._thermal_save_count == 0:
+            await store.async_save_settings({"opportunities": self._opportunities.to_dict()})
+            self._opportunities.dirty = False
+
+        if self._surveys.dirty and self._thermal_save_count == 0:
+            await store.async_save_settings({"surveys": self._surveys.to_dict()})
+            self._surveys.dirty = False
 
         # Rotate history periodically
         self._history_rotate_count += 1
@@ -2767,9 +2853,27 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                     t_j = interior_temps.get(ch_id)
                     if isinstance(t_j, (int, float)):
                         interior += (g0 + delta) * interior_regressor(t_j - t_room, law) * c_ref
+            now = time.time()
+            envelope_w = None
+            if isinstance(t_room, (int, float)) and isinstance(t_out, (int, float)):
+                envelope_w = model.U * c_ref * (float(t_room) - float(t_out))
+            vent_entity = room.get("ventilation_entity")
+            vent_on = bool(vent_entity and self._ventilation.is_running(vent_entity))
+            self._opportunities.record_cycle(
+                area_id,
+                now=now,
+                dt_h=dt_h,
+                mode=ekf_mode or "",
+                t_room=t_room,
+                t_out=t_out,
+                envelope_w=envelope_w,
+                solar_w=solar_term * c_ref,
+                vent_on=vent_on,
+            )
+            self._opportunities.record_delivery(area_id, now, dt_h, delivered)
             self._energy_ledger.sample(
                 area_id,
-                now=time.time(),
+                now=now,
                 dt_h=dt_h,
                 c_ref_wh_k=c_ref,
                 t_room=t_room,

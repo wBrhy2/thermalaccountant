@@ -97,6 +97,8 @@ from .services.analytics_service import (
     _safe_float,  # noqa: F401 - re-exported for tests
     build_analytics_data,
 )
+from .surveys.estimator import room_shares
+from .surveys.geometry import apply_survey_r, survey_elements
 from .utils.area_utils import REST_SWITCHED_OFF, rooms_with_area, rooms_without_area
 from .utils.device_utils import (
     COIL_DRY_INHERIT,
@@ -114,6 +116,7 @@ from .utils.device_utils import (
     ValveEntities,
     get_valve_entities,
 )
+from .utils.notification_utils import dismiss_survey_prompt
 from .utils.schedule_utils import mask_override_band, next_schedule_change, override_preset_band
 
 _LOGGER = logging.getLogger(__name__)
@@ -2600,6 +2603,120 @@ async def websocket_map_mode_switch(
 # ---------------------------------------------------------------------------
 
 
+@websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/opportunities/list"})
+@websocket_api.async_response
+async def websocket_opportunities_list(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Scan supported measures and return proposed, implemented and dismissed items."""
+    coordinator = _get_coordinator(hass)
+    manager = getattr(coordinator, "_opportunities", None) if coordinator else None
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    store = hass.data[DOMAIN]["store"]
+    now = time.time()
+    manager.scan(
+        store.get_rooms(),
+        store.get_map(),
+        now,
+        live_states=coordinator.rooms if coordinator else None,
+        forecast=coordinator._weather_manager.forecast() if coordinator else None,
+        outdoor_temp=coordinator.outdoor_temp_effective if coordinator else None,
+    )
+    if manager.dirty:
+        await store.async_save_settings({"opportunities": manager.to_dict()})
+        manager.dirty = False
+    connection.send_result(msg["id"], manager.snapshot(now))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/opportunities/implement",
+        vol.Required("item_id"): str,
+        vol.Optional("details"): dict,
+    }
+)
+@websocket_api.async_response
+async def websocket_opportunities_implement(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Mark a proposal implemented and start tracking its savings."""
+    coordinator = _get_coordinator(hass)
+    manager = getattr(coordinator, "_opportunities", None) if coordinator else None
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    item = manager.implement(msg["item_id"], time.time(), msg.get("details"))
+    if item is None:
+        connection.send_error(msg["id"], "not_found", "Proposal not found")
+        return
+    store = hass.data[DOMAIN]["store"]
+    await store.async_save_settings({"opportunities": manager.to_dict()})
+    manager.dirty = False
+    connection.send_result(msg["id"], manager.snapshot(time.time()))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/opportunities/dismiss",
+        vol.Required("item_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_opportunities_dismiss(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Hide a proposal without claiming savings."""
+    coordinator = _get_coordinator(hass)
+    manager = getattr(coordinator, "_opportunities", None) if coordinator else None
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    item = manager.dismiss(msg["item_id"], time.time())
+    if item is None:
+        connection.send_error(msg["id"], "not_allowed", "Proposal cannot be dismissed")
+        return
+    store = hass.data[DOMAIN]["store"]
+    await store.async_save_settings({"opportunities": manager.to_dict()})
+    manager.dirty = False
+    connection.send_result(msg["id"], manager.snapshot(time.time()))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/opportunities/restore",
+        vol.Required("item_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_opportunities_restore(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return a dismissed proposal to the active list."""
+    coordinator = _get_coordinator(hass)
+    manager = getattr(coordinator, "_opportunities", None) if coordinator else None
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    item = manager.restore(msg["item_id"], time.time())
+    if item is None:
+        connection.send_error(msg["id"], "not_found", "Dismissed proposal not found")
+        return
+    store = hass.data[DOMAIN]["store"]
+    await store.async_save_settings({"opportunities": manager.to_dict()})
+    manager.dirty = False
+    connection.send_result(msg["id"], manager.snapshot(time.time()))
+
+
 @websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/diagnostics/get"})
 @websocket_api.async_response
 async def websocket_get_diagnostics(
@@ -2726,6 +2843,391 @@ async def websocket_config_sync_resolve(hass: HomeAssistant, connection, msg) ->
     connection.send_result(msg["id"], sync.snapshot())
 
 
+# ---------------------------------------------------------------------------
+# Envelope surveys and calibration prompts
+# ---------------------------------------------------------------------------
+
+
+def _survey_manager(hass: HomeAssistant):
+    coordinator = _get_coordinator(hass)
+    return getattr(coordinator, "_surveys", None) if coordinator is not None else None
+
+
+def _survey_context(hass: HomeAssistant) -> dict:
+    coordinator = _get_coordinator(hass)
+    if coordinator is not None:
+        return coordinator.survey_context()
+    return {
+        "now": time.time(),
+        "room_temperatures": {},
+        "outdoor_temperature": None,
+        "wind_ms": None,
+        "cloud_pct": None,
+        "precipitating": False,
+        "sun_elevation_deg": None,
+        "sun_azimuth_deg": None,
+    }
+
+
+def _survey_room_ua(hass: HomeAssistant, store) -> dict[str, float]:
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        return {}
+    try:
+        return coordinator.survey_room_ua(store)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _survey_summary(survey: dict) -> dict:
+    """Survey without the repeated pass payload, enough to list and review it."""
+    passes = [p for p in survey.get("passes") or [] if isinstance(p, dict)]
+    active = next((p for p in reversed(passes) if p.get("completed_at") is None), None)
+    return {
+        **{
+            key: survey.get(key)
+            for key in (
+                "id",
+                "element_id",
+                "room_id",
+                "room_name",
+                "status",
+                "origin",
+                "taped",
+                "element",
+                "plan",
+                "created_at",
+                "updated_at",
+                "completed_at",
+                "result",
+                "applied_at",
+                "applied_r",
+            )
+        },
+        "pass_kinds": [p.get("kind") for p in passes],
+        "active_pass_kind": active.get("kind") if active else None,
+        "measured_points": len((active or {}).get("entries") or {}) if active else 0,
+    }
+
+
+def _survey_overview(hass: HomeAssistant, now: float) -> dict:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    elements = survey_elements(store.get_map())
+    context = _survey_context(hass)
+    if manager is None:
+        return {
+            "elements": elements,
+            "surveys": [],
+            "subscription": {},
+            "pending": None,
+            "snooze": None,
+            "live_opportunities": [],
+            "profiles": {},
+            "context": context,
+            "now": now,
+        }
+    surveys = manager.surveys()
+    room_ua = _survey_room_ua(hass, store)
+    profiles: dict[str, dict] = {}
+    for room_id in sorted({str(e["room_id"]) for e in elements}):
+        profiles[room_id] = room_shares(
+            room_id,
+            elements,
+            surveys,
+            room_ua_wk=room_ua.get(room_id),
+        )
+    return {
+        "elements": elements,
+        "surveys": [_survey_summary(s) for s in surveys],
+        "subscription": manager.subscription,
+        "pending": manager.pending,
+        "snooze": manager.snooze,
+        "live_opportunities": manager.live_opportunities(elements, context, now),
+        "profiles": profiles,
+        "context": context,
+        "now": now,
+    }
+
+
+async def _save_surveys(store, manager) -> None:
+    await store.async_save_settings({"surveys": manager.to_dict()})
+    manager.dirty = False
+
+
+@websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/surveys/overview"})
+@websocket_api.async_response
+async def websocket_surveys_overview(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    connection.send_result(msg["id"], _survey_overview(hass, time.time()))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/start",
+        vol.Required("element_id"): str,
+        vol.Optional("taped", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_start(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    elements = survey_elements(store.get_map())
+    element = next((e for e in elements if e["id"] == msg["element_id"]), None)
+    if element is None:
+        connection.send_error(msg["id"], "not_found", "Exterior element not found on the map")
+        return
+    survey = manager.start_survey(element, time.time(), taped=msg.get("taped", False))
+    await _save_surveys(store, manager)
+    connection.send_result(msg["id"], {"survey": survey, "context": _survey_context(hass)})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/followup",
+        vol.Required("survey_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_followup(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    try:
+        survey = manager.start_followup(msg["survey_id"], time.time())
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_allowed", str(err))
+        return
+    await _save_surveys(store, manager)
+    connection.send_result(msg["id"], {"survey": survey, "context": _survey_context(hass)})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/measure",
+        vol.Required("survey_id"): str,
+        vol.Required("point_id"): str,
+        vol.Required("side"): vol.In(["inside", "outside"]),
+        vol.Required("surface_c"): vol.Coerce(float),
+        vol.Required("air_c"): vol.Coerce(float),
+        vol.Required("other_air_c"): vol.Coerce(float),
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_measure(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    survey = manager.survey(msg["survey_id"])
+    if survey is None:
+        connection.send_error(msg["id"], "not_found", "Survey not found")
+        return
+    elements = survey_elements(store.get_map())
+    element = next((e for e in elements if e["id"] == survey.get("element_id")), survey.get("element"))
+    try:
+        survey = manager.measure(
+            msg["survey_id"],
+            msg["point_id"],
+            msg["side"],
+            surface_c=msg["surface_c"],
+            air_c=msg["air_c"],
+            other_air_c=msg["other_air_c"],
+            element=element,
+            context=_survey_context(hass),
+            now=time.time(),
+        )
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    await _save_surveys(store, manager)
+    connection.send_result(msg["id"], {"survey": survey})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/taped",
+        vol.Required("survey_id"): str,
+        vol.Required("taped"): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_taped(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    try:
+        survey = manager.set_taped(msg["survey_id"], msg["taped"], time.time())
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_allowed", str(err))
+        return
+    await _save_surveys(store, manager)
+    connection.send_result(msg["id"], {"survey": survey})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/complete",
+        vol.Required("survey_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_complete(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    now = time.time()
+    try:
+        survey = manager.complete(msg["survey_id"], now)
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    elements = survey_elements(store.get_map())
+    completion = manager.completion_info(survey, elements, now)
+    await _save_surveys(store, manager)
+    connection.send_result(
+        msg["id"],
+        {
+            "survey": survey,
+            "completion": completion,
+            "subscription": manager.subscription,
+            "context": _survey_context(hass),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/apply",
+        vol.Required("survey_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_apply(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    survey = manager.survey(msg["survey_id"])
+    if survey is None:
+        connection.send_error(msg["id"], "not_found", "Survey not found")
+        return
+    result = survey.get("result") or {}
+    headline = result.get("headline") if isinstance(result, dict) else None
+    r_value = headline.get("r") if isinstance(headline, dict) else None
+    if not isinstance(r_value, (int, float)):
+        connection.send_error(msg["id"], "not_allowed", "No usable R estimate to apply")
+        return
+    map_data = store.get_map()
+    element = survey.get("element") or {}
+    changed = apply_survey_r(
+        map_data,
+        element_id=str(survey.get("element_id") or ""),
+        edge_ids=list(element.get("edge_ids") or []),
+        r_value=float(r_value),
+    )
+    if not changed:
+        connection.send_error(msg["id"], "not_found", "The mapped element no longer exists")
+        return
+    try:
+        await store.async_save_map(map_data, int(map_data.get("revision") or 0))
+    except (HouseMapError, RevisionConflict) as err:
+        connection.send_error(msg["id"], "map_save_failed", str(err))
+        return
+    survey = manager.mark_applied(msg["survey_id"], float(r_value), time.time())
+    await _save_surveys(store, manager)
+    connection.send_result(
+        msg["id"],
+        {
+            "survey": _survey_summary(survey),
+            "applied_r": round(float(r_value), 3),
+            "overview": _survey_overview(hass, time.time()),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/subscription",
+        vol.Required("action"): vol.In(["enable", "confirm", "disable", "decline", "hours"]),
+        vol.Optional("start"): str,
+        vol.Optional("end"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_subscription(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    action = msg["action"]
+    pending = manager.pending
+    try:
+        if action in ("enable", "confirm"):
+            manager.enable_subscription(msg.get("start"), msg.get("end"), time.time())
+        elif action in ("disable", "decline"):
+            manager.disable_subscription(declined=True)
+        else:
+            if msg.get("start") is None or msg.get("end") is None:
+                raise ValueError("bad_hours")
+            manager.set_hours(msg["start"], msg["end"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    if pending and pending.get("id"):
+        dismiss_survey_prompt(hass, str(pending["id"]))
+    await _save_surveys(store, manager)
+    connection.send_result(msg["id"], {"overview": _survey_overview(hass, time.time())})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/surveys/prompt",
+        vol.Required("action"): vol.In(["start", "later", "no"]),
+        vol.Required("prompt_id"): str,
+        vol.Optional("taped", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_surveys_prompt(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    store = hass.data[DOMAIN]["store"]
+    manager = _survey_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    elements = survey_elements(store.get_map())
+    try:
+        outcome = manager.respond_prompt(
+            msg["prompt_id"],
+            msg["action"],
+            elements,
+            time.time(),
+            taped=msg.get("taped", False),
+        )
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    dismiss_survey_prompt(hass, msg["prompt_id"])
+    await _save_surveys(store, manager)
+    payload: dict = {"overview": _survey_overview(hass, time.time())}
+    if outcome.get("survey") is not None:
+        payload["survey"] = outcome["survey"]
+        payload["context"] = _survey_context(hass)
+    connection.send_result(msg["id"], payload)
+
+
 @callback
 def async_register_websocket_commands(hass: HomeAssistant) -> None:
     """Register all ThermalAccountant WebSocket commands."""
@@ -2752,6 +3254,19 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_boost_learning)
     websocket_api.async_register_command(hass, websocket_offsets_reset)
     websocket_api.async_register_command(hass, websocket_get_diagnostics)
+    websocket_api.async_register_command(hass, websocket_opportunities_list)
+    websocket_api.async_register_command(hass, websocket_opportunities_implement)
+    websocket_api.async_register_command(hass, websocket_opportunities_dismiss)
+    websocket_api.async_register_command(hass, websocket_opportunities_restore)
+    websocket_api.async_register_command(hass, websocket_surveys_overview)
+    websocket_api.async_register_command(hass, websocket_surveys_start)
+    websocket_api.async_register_command(hass, websocket_surveys_followup)
+    websocket_api.async_register_command(hass, websocket_surveys_measure)
+    websocket_api.async_register_command(hass, websocket_surveys_taped)
+    websocket_api.async_register_command(hass, websocket_surveys_complete)
+    websocket_api.async_register_command(hass, websocket_surveys_apply)
+    websocket_api.async_register_command(hass, websocket_surveys_subscription)
+    websocket_api.async_register_command(hass, websocket_surveys_prompt)
     websocket_api.async_register_command(hass, websocket_covers_clear_override)
     websocket_api.async_register_command(hass, websocket_map_get)
     websocket_api.async_register_command(hass, websocket_map_save)

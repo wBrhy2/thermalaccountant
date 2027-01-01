@@ -93,7 +93,7 @@ The House Map editor is available from the panel Map tab. It edits floors, areas
 - **Saved room links** - Save map links interior opening and door runs to room boundaries. Existing boundaries are reused. Missing boundaries are created on one side. Map-created boundaries are removed when their run is deleted.
 - **Corners and cuts** - Connection bands have rounded corners. Separate connections that touch get a dark separator line.
 - **Connection list** - The Connections card lists every run on the floor with kind, location, size and R rating. Click a row to edit it.
-- **Presets** - Doors, walls and windows have construction presets with typical R values. The last entry is Custom. Door presets include patio doors, glass doors, panel count and the stacked double patio door. Wall presets cover common frame thickness and insulation. Window presets cover single, double and triple glazing with air, argon or krypton. Air options note that leaked gas-filled windows fall into that group.
+- **Presets** - Doors, walls and windows have construction presets with typical R values. The last entry is Custom. Door presets cover hollow, solid, panel, steel, fiberglass and timber doors, patio and glass doors, and garage doors from uninsulated single steel panels through insulated steel and sandwich panels, each with an approximate R-value and construction note. Wall presets cover common frame thickness and insulation. Window presets cover single, double and triple glazing with air, argon or krypton. Air options note that leaked gas-filled windows fall into that group.
 - **Window and wall values** - Window runs set width, height, sill height and R rating. Exterior wall runs set R rating. Width defaults to the run length times the tile size.
 - **Wall openings** - One exterior wall run may share a border with one window or door run. The opening area is subtracted from the wall area.
 - **Exterior loss split** - Exterior wall and window runs split the room's learned external loss by area / R. Walls use net area after openings. The learned alpha stays the room total. The map shows each run's share and live loss.
@@ -102,6 +102,22 @@ The House Map editor is available from the panel Map tab. It edits floors, areas
 - **North rose** - Drag the compass rose in the map corner to point north. The map stores the angle for future sun and orientation calculations.
 - **Side cards** - Every card in the right column can collapse. Click its title to open or close the card.
 - **Saving** - The working copy stays local until Save map.
+
+## Airflow model
+
+The airflow simulation adds wind and stack driven opening flow, interior door exchange, mechanical ventilation, fans, moisture and CO2 transport on top of the house map. It exposes missing inputs as missing with stable reason codes, returns per-path flows and a diagnostic pressure, and keeps the inactive baseline forecast unchanged. Forecast policies compare opening scenarios under the same weather, tariff and equipment, with uncertainty ranges and no assumed actuator confirmation. Details: Airflow Model. Requirements: Airflow model requirements.
+
+## Envelope surveys
+
+The Surveys tab turns the House Map into a guided IR walk-through for exterior walls, windows and doors. It draws the element from its mapped size, marks matching inside and outside dots, and asks for the air temperature beside each surface. The result is a bounded R range with confidence, suspected cold spots from point anomalies, and relative loss shares across measured elements in the same room. When most of a room's exterior area is measured, its learned loss provides an effective R per element. An accepted estimate can update the mapped R while the survey keeps the range and provenance.
+
+Calibration prompts are opt-in after a survey. The model tracks several live opportunities across any element or room, but asks one prompt at a time, inside a persistent hour range defaulting to 09:00 to 21:00. A prompt can start the survey, snooze once while the opportunity stays live, or turn calibration prompts off. Another prompt needs a fresh confirmation; an ignored prompt or missing confirmation turns prompts off. Details: Envelope Surveys.
+
+## Home Assistant MCP access
+
+ThermalAccountant has no MCP server of its own. The official Home Assistant MCP integration exposes LLM tool sets. Device control reaches ThermalAccountant entities that are exposed to voice assistants. The administrator Home Assistant set can call actions and inspect state. ThermalAccountant registers no LLM tool set, so panel operations are not in those official tool sets.
+
+The panel and the full feature API use Home Assistant's authenticated WebSocket API. A client with an MCP tool that sends WebSocket commands can use every command under `thermalaccountant/`, including surveys, opportunities and settings. Access uses the same Home Assistant user, with no extra endpoint, port or token. The current commands cover the core v4.1.6 API and the features added since then. Details: Home Assistant MCP access. Agent rules: Home Assistant MCP agent instructions.
 
 ## Installation
 

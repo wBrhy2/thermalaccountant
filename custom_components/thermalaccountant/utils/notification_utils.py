@@ -133,7 +133,14 @@ async def _async_deliver(hass: HomeAssistant, recipients: list[str], message: st
         async_create(hass, message, title=title, notification_id=tag)
 
 
-async def _async_notify(hass: HomeAssistant, target: str, message: str, title: str, tag: str) -> None:
+async def _async_notify(
+    hass: HomeAssistant,
+    target: str,
+    message: str,
+    title: str,
+    tag: str,
+    extra_data: dict | None = None,
+) -> None:
     """Send to a notify entity, or to a legacy notify service typed in by hand.
 
     ``notify.send_message`` accepts only message and title and rejects ``data``
@@ -156,8 +163,70 @@ async def _async_notify(hass: HomeAssistant, target: str, message: str, title: s
         raise ValueError("no notify entity or service with this name")
     data: dict = {"message": message, "title": title}
     if service.startswith("mobile_app_"):
-        data["data"] = {"tag": tag, "group": "thermalaccountant"}
+        extra = {"tag": tag, "group": "thermalaccountant"}
+        if extra_data:
+            extra.update(extra_data)
+        data["data"] = extra
     await hass.services.async_call("notify", service, data, blocking=True)
+
+
+SURVEY_NOTIF_PREFIX = "thermalaccountant_survey_"
+
+
+def survey_prompt_notification_id(prompt_id: str) -> str:
+    return f"{SURVEY_NOTIF_PREFIX}{prompt_id}"
+
+
+def filter_eligible_targets(hass: HomeAssistant, targets: list[dict]) -> list[dict]:
+    """Notification targets allowed right now by their home/away rule."""
+    eligible: list[dict] = []
+    for target in targets or []:
+        if not isinstance(target, dict) or not target.get("entity_id"):
+            continue
+        person = target.get("person_entity", "")
+        if target.get("notify_when", "always") == "home_only" and person and not _is_person_home(hass, person):
+            continue
+        eligible.append(target)
+    return eligible
+
+
+async def async_send_survey_prompt(
+    hass: HomeAssistant,
+    prompt: dict,
+    *,
+    target_entity: str = "",
+) -> None:
+    """Try one push to the assigned phone; the sidebar is the fallback when none took it."""
+    notification_id = survey_prompt_notification_id(str(prompt.get("id") or ""))
+    sent = False
+    if target_entity:
+        try:
+            async with asyncio.timeout(NOTIFY_TIMEOUT_S):
+                await _async_notify(
+                    hass,
+                    target_entity,
+                    str(prompt.get("message") or ""),
+                    str(prompt.get("title") or "ThermalAccountant"),
+                    notification_id,
+                    extra_data={
+                        "url": "/thermalaccountant/surveys",
+                        "clickAction": "/thermalaccountant/surveys",
+                    },
+                )
+            sent = True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to send calibration prompt to %s: %s", target_entity, repr(err))
+    if not sent:
+        async_create(
+            hass,
+            str(prompt.get("message") or ""),
+            title=str(prompt.get("title") or "ThermalAccountant"),
+            notification_id=notification_id,
+        )
+
+
+def dismiss_survey_prompt(hass: HomeAssistant, prompt_id: str) -> None:
+    async_dismiss(hass, survey_prompt_notification_id(prompt_id))
 
 
 def dismiss_mold_notification(

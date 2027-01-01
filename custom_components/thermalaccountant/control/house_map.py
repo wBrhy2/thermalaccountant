@@ -54,6 +54,22 @@ EDGE_KINDS = ("opening", "door", "window", "wall")
 DOOR_PANEL_LAYOUTS = ("single", "side_by_side", "2x2_stacked")
 LINK_KINDS = ("opening", "door")
 PLACEMENT_KINDS = ("entity", "object")
+OPENING_TYPES = (
+    "casement",
+    "awning",
+    "hopper",
+    "slider",
+    "tilt_turn",
+    "double_hung",
+    "door",
+    "patio_door",
+    "louvre",
+    "fixed",
+    "unknown",
+)
+# Seen from inside the room: hinge side for hinged windows, travel direction
+# for sliders and hung sashes, and top/bottom for awning/hopper windows.
+OPENING_SIDES = ("left", "right", "up", "down")
 
 DOOR_DEFAULT_HEIGHT_M = 2.03
 WINDOW_DEFAULT_HEIGHT_M = 1.2
@@ -103,6 +119,7 @@ def empty_map(tile: str = DEFAULT_TILE) -> dict[str, Any]:
         "revision": 0,
         "tile": tile,
         "north_angle_deg": 0.0,
+        "north_calibrated": False,
         "floors": [],
         "links": [],
     }
@@ -150,6 +167,44 @@ def _as_number(value: Any, field: str) -> float:
     if not math.isfinite(number):
         _fail(f"{field} must be finite")
     return number
+
+
+def _as_bool(value: Any, field: str) -> bool:
+    if not isinstance(value, bool):
+        _fail(f"{field} must be true or false")
+    return value
+
+
+def _optional_fraction(container: dict[str, Any], key: str, field: str) -> None:
+    if key not in container or container[key] is None:
+        container.pop(key, None)
+        return
+    value = _as_number(container[key], field)
+    if value < 0.0 or value > 1.0:
+        _fail(f"{field} out of range")
+    container[key] = value
+
+
+def _optional_flow_fields(obj: dict[str, Any], raw: dict[str, Any], field: str) -> None:
+    """Backward-compatible optional airflow metadata on edges and links."""
+    if raw.get("operable") is not None:
+        obj["operable"] = _as_bool(raw["operable"], f"{field}.operable")
+    if raw.get("opening_type") is not None:
+        opening_type = _as_str(raw["opening_type"], f"{field}.opening_type")
+        if opening_type not in OPENING_TYPES:
+            _fail(f"{field}.opening_type must be one of {', '.join(OPENING_TYPES)}")
+        obj["opening_type"] = opening_type
+    if raw.get("opening_side") is not None:
+        opening_side = _as_str(raw["opening_side"], f"{field}.opening_side")
+        if opening_side not in OPENING_SIDES:
+            _fail(f"{field}.opening_side must be one of {', '.join(OPENING_SIDES)}")
+        obj["opening_side"] = opening_side
+    for key in ("max_open_fraction", "assumed_open_fraction", "shelter_factor", "discharge_coefficient"):
+        if raw.get(key) is not None:
+            value = _as_number(raw[key], f"{field}.{key}")
+            if value < 0.0 or value > 1.0:
+                _fail(f"{field}.{key} out of range")
+            obj[key] = value
 
 
 def _coord(value: Any, field: str) -> int:
@@ -296,6 +351,12 @@ def _validate_edge(
         if r_value < MIN_R_VALUE or r_value > MAX_R_VALUE:
             _fail(f"{field}.r_value out of range")
         edge["r_value"] = r_value
+    if raw.get("default_state") is not None:
+        default_state = _as_str(raw["default_state"], f"{field}.default_state")
+        if default_state not in ("open", "closed"):
+            _fail(f"{field}.default_state must be open or closed")
+        edge["default_state"] = default_state
+    _optional_flow_fields(edge, raw, field)
     _validate_measurements(edge, field)
     return edge, key
 
@@ -320,6 +381,14 @@ def _edge_signature(edge: dict[str, Any], cell_areas: dict[tuple[int, int], str]
         edge.get("preset"),
         edge.get("panel_count"),
         edge.get("panel_layout"),
+        edge.get("default_state"),
+        edge.get("operable"),
+        edge.get("opening_type"),
+        edge.get("opening_side"),
+        edge.get("max_open_fraction"),
+        edge.get("assumed_open_fraction"),
+        edge.get("shelter_factor"),
+        edge.get("discharge_coefficient"),
     )
 
 
@@ -389,6 +458,7 @@ def validate_map(data: Any) -> dict[str, Any]:
         _fail(f"tile must be one of {', '.join(TILE_PRESETS)}")
     north_angle = _as_number(data.get("north_angle_deg", 0.0), "north_angle_deg")
     north_angle = round(north_angle % 360.0, 6)
+    north_calibrated = _as_bool(data.get("north_calibrated", False), "north_calibrated")
 
     raw_floors = data.get("floors", [])
     if not isinstance(raw_floors, list):
@@ -416,6 +486,11 @@ def validate_map(data: Any) -> dict[str, Any]:
         name = _as_str(raw_floor.get("name", ""), f"{field}.name")
         level = _as_int(raw_floor.get("level", 0), f"{field}.level")
         floor: dict[str, Any] = {"id": floor_id, "name": name, "level": level}
+        if raw_floor.get("elevation_m") is not None:
+            elevation = _as_number(raw_floor["elevation_m"], f"{field}.elevation_m")
+            if elevation < -500.0 or elevation > 1000.0:
+                _fail(f"{field}.elevation_m out of range")
+            floor["elevation_m"] = elevation
         if raw_floor.get("ha_floor_id") is not None:
             ha_floor_id = _as_str(raw_floor["ha_floor_id"], f"{field}.ha_floor_id")
             if ha_floor_id:
@@ -477,9 +552,7 @@ def validate_map(data: Any) -> dict[str, Any]:
             existing = edge_geometry.setdefault(key, [])
             if existing:
                 # A wall run may carry one window or door run on the same border.
-                compatible = len(existing) == 1 and (
-                    (existing[0] == "wall") != (edge["kind"] == "wall")
-                )
+                compatible = len(existing) == 1 and ((existing[0] == "wall") != (edge["kind"] == "wall"))
                 if not compatible:
                     _fail(f"duplicate edge geometry at {edge_field}")
             existing.append(edge["kind"])
@@ -601,6 +674,7 @@ def validate_map(data: Any) -> dict[str, Any]:
         for key_name in ("width_m", "height_m", "depth_m"):
             if key_name in raw_link:
                 link[key_name] = raw_link[key_name]
+        _optional_flow_fields(link, raw_link, field)
         _validate_measurements(link, field, vertical=True)
         links.append(link)
 
@@ -609,6 +683,7 @@ def validate_map(data: Any) -> dict[str, Any]:
         "revision": revision,
         "tile": tile,
         "north_angle_deg": north_angle,
+        "north_calibrated": north_calibrated,
         "floors": floors,
         "links": links,
     }
@@ -624,9 +699,7 @@ def effective_edge_dimensions(edge: dict[str, Any], tile: float, area_height_m: 
     return effective_connection_dimensions([edge], tile, area_height_m)
 
 
-def effective_connection_dimensions(
-    edges: list[dict[str, Any]], tile: float, area_height_m: float
-) -> dict[str, float]:
+def effective_connection_dimensions(edges: list[dict[str, Any]], tile: float, area_height_m: float) -> dict[str, float]:
     """Physical dimensions of one logical connection run for modelling."""
     if not edges:
         _fail("connection must have at least one segment")
@@ -676,9 +749,7 @@ def sync_map_room_boundaries(
     changed: set[str] = set()
     active_ids: set[str] = set()
     heights = {
-        (floor["id"], area["area_id"]): area["height_m"]
-        for floor in normalized["floors"]
-        for area in floor["areas"]
+        (floor["id"], area["area_id"]): area["height_m"] for floor in normalized["floors"] for area in floor["areas"]
     }
     for floor in normalized["floors"]:
         cell_areas = {(x, y): area["area_id"] for area in floor["areas"] for x, y in area["cells"]}
@@ -686,9 +757,7 @@ def sync_map_room_boundaries(
             first_edge = group[0]
             if first_edge["kind"] not in ("opening", "door"):
                 continue
-            first, second = edge_cells(
-                (first_edge["x1"], first_edge["y1"], first_edge["x2"], first_edge["y2"])
-            )
+            first, second = edge_cells((first_edge["x1"], first_edge["y1"], first_edge["x2"], first_edge["y2"]))
             a, b = cell_areas.get(first), cell_areas.get(second)
             if a is None or b is None or a == b or a not in result_rooms or b not in result_rooms:
                 continue
@@ -953,11 +1022,7 @@ def describe_map(data: Any) -> dict[str, Any]:
             first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
             first_area = cells.get(first)
             second_area = cells.get(second)
-            if (
-                first_area is not None
-                and second_area is not None
-                and first_area != second_area
-            ):
+            if first_area is not None and second_area is not None and first_area != second_area:
                 pair = tuple(sorted((first_area, second_area)))
                 eff = effective_connection_dimensions(
                     group,
@@ -982,9 +1047,7 @@ def describe_map(data: Any) -> dict[str, Any]:
             owner = first_area or second_area
             if owner is None or (first_area is not None and second_area is not None):
                 continue
-            eff = effective_connection_dimensions(
-                group, tile, area_by_floor[floor["id"]][owner]["height_m"]
-            )
+            eff = effective_connection_dimensions(group, tile, area_by_floor[floor["id"]][owner]["height_m"])
             exterior_edges[owner].append(
                 {
                     "id": edge["id"],
