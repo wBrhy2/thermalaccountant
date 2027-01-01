@@ -101,6 +101,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coordinator
     hass.data[DOMAIN]["coordinator"] = coordinator
     hass.data[DOMAIN]["electrical_estimator"] = ElectricalEstimatorProvider(coordinator)
+    from .managers.tariff_provider import TariffProvider
+
+    hass.data[DOMAIN]["tariff_provider"] = TariffProvider(coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_track_area_changes(hass))
@@ -193,6 +196,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN].pop(entry.entry_id)
         hass.data[DOMAIN].pop("coordinator", None)
         hass.data[DOMAIN].pop("electrical_estimator", None)
+        hass.data[DOMAIN].pop("tariff_provider", None)
 
     # Remove panel if no entries remain
     if not hass.data[DOMAIN]:

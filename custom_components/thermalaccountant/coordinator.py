@@ -3786,6 +3786,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         the first cycle ran or while no tariff source answers."""
         return self._tou_manager.price_signal()
 
+    def tou_snapshot(self) -> dict[str, Any]:
+        """Current Time-of-Use snapshot, exposed through the tariff provider."""
+        return self._tou_manager.snapshot()
+
     def _price_level_for(self, room: dict) -> str | None:
         """Price level the heat source orchestration may follow (opt-in per room)."""
         signal = self.price_signal
