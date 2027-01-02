@@ -21,6 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 NOTIF_PREFIX = "thermalaccountant_mold_"
 # Per target; a phone push that hangs must not hold back the others or the fallback
 NOTIFY_TIMEOUT_S = 15
+# The tick-driven outbox uses a shorter bound so one dead phone cannot stall it.
+DELIVERY_TIMEOUT_S = 5.0
 
 
 class NotificationThrottler:
@@ -60,7 +62,7 @@ async def async_send_mold_notification(
     message: str,
     title: str,
     tag_suffix: str = "risk",
-) -> asyncio.Task[None] | None:
+) -> None:
     """Send mold notification to configured targets.
 
     For each target dict ``{entity_id, person_entity, notify_when}``:
@@ -70,17 +72,8 @@ async def async_send_mold_notification(
       or to the legacy notify service of that name.
 
     If *targets* is empty, a persistent HA notification is created as fallback.
-    The sends run in a background task (returned), each waits for the delivery,
-    so the coordinator cycle does not; the fallback follows when all of them failed.
-
-    Args:
-        hass: Home Assistant instance.
-        area_id: Room/area identifier (used for deduplication tags).
-        area_name: Human-readable area name (for display in notifications).
-        targets: List of notification target dicts.
-        message: Notification body text.
-        title: Notification title.
-        tag_suffix: Suffix for deduplication tag (e.g. "risk", "prevention").
+    Delivery is awaited inline with a bounded timeout; production coordinator
+    paths enqueue into the persisted delivery outbox instead.
     """
     tag = f"{NOTIF_PREFIX}{area_id}_{tag_suffix}"
     notification_id = tag
@@ -113,10 +106,49 @@ async def async_send_mold_notification(
         # All targets were skipped → persistent fallback
         async_create(hass, message, title=title, notification_id=notification_id)
         return None
-    task: asyncio.Task[None] = hass.async_create_background_task(
-        _async_deliver(hass, recipients, message, title, tag), name=f"thermalaccountant_notify_{tag}"
+    await _async_deliver(hass, recipients, message, title, tag)
+    return None
+
+
+def create_persistent_for_entry(hass: HomeAssistant, entry: dict) -> None:
+    """Create the durable sidebar notification for one outbox entry."""
+    async_create(
+        hass,
+        str(entry.get("message") or ""),
+        title=str(entry.get("title") or "ThermalAccountant"),
+        notification_id=str(entry.get("notification_id") or entry.get("id") or "thermalaccountant"),
     )
-    return task
+
+
+def dismiss_persistent_id(hass: HomeAssistant, notification_id: str) -> None:
+    async_dismiss(hass, notification_id)
+
+
+async def async_attempt_delivery(hass: HomeAssistant, entry: dict) -> tuple[bool, str]:
+    """Try one persisted outbox delivery within the bounded tick timeout.
+
+    Returns ``(sent_any, last_error)``.  A target list with no targets is
+    handled by the caller as a persistent notification.  One success is enough
+    to count the entry delivered.
+    """
+    targets = [str(target) for target in entry.get("targets") or [] if target]
+    if not targets:
+        return False, "no_targets"
+    title = str(entry.get("title") or "ThermalAccountant")
+    message = str(entry.get("message") or "")
+    notification_id = str(entry.get("notification_id") or entry.get("id") or "")
+    extra_data = entry.get("extra_data") if isinstance(entry.get("extra_data"), dict) else None
+    sent_any = False
+    last_error = ""
+    for target in targets:
+        try:
+            async with asyncio.timeout(DELIVERY_TIMEOUT_S):
+                await _async_notify(hass, target, message, title, notification_id, extra_data=extra_data)
+            sent_any = True
+        except Exception as err:  # noqa: BLE001
+            last_error = repr(err)
+            _LOGGER.warning("Failed to deliver %s to %s: %s", entry.get("id"), target, last_error)
+    return sent_any, last_error
 
 
 async def _async_deliver(hass: HomeAssistant, recipients: list[str], message: str, title: str, tag: str) -> None:
@@ -168,6 +200,89 @@ async def _async_notify(
             extra.update(extra_data)
         data["data"] = extra
     await hass.services.async_call("notify", service, data, blocking=True)
+
+
+MANUAL_ACTION_NOTIF_PREFIX = "thermalaccountant_manual_"
+
+
+def manual_action_notification_id(prompt_id: str) -> str:
+    return f"{MANUAL_ACTION_NOTIF_PREFIX}{prompt_id}"
+
+
+async def async_send_manual_action_prompt(
+    hass: HomeAssistant,
+    prompt: dict,
+    *,
+    target_entity: str = "",
+) -> None:
+    """Send one manual-action prompt to a phone with Done and Dismiss actions.
+
+    The sidebar notification is the fallback when no push could be delivered.
+    """
+    from ..manual_actions.manager import action_event_id
+
+    prompt_id = str(prompt.get("id") or "")
+    notification_id = manual_action_notification_id(prompt_id)
+    title = str(prompt.get("title") or "ThermalAccountant")
+    message = str(prompt.get("message") or "")
+    sent = False
+    if target_entity:
+        try:
+            async with asyncio.timeout(NOTIFY_TIMEOUT_S):
+                await _async_notify(
+                    hass,
+                    target_entity,
+                    message,
+                    title,
+                    notification_id,
+                    extra_data={
+                        "actions": [
+                            {
+                                "action": action_event_id(prompt_id, "done"),
+                                "title": str(prompt.get("action_label") or "Done"),
+                            },
+                            {
+                                "action": action_event_id(prompt_id, "dismiss"),
+                                "title": str(prompt.get("dismiss_label") or "Dismiss"),
+                            },
+                        ],
+                        "url": "/thermalaccountant",
+                        "clickAction": "/thermalaccountant",
+                    },
+                )
+            sent = True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to send manual action prompt to %s: %s", target_entity, repr(err))
+    if not sent:
+        async_create(hass, message, title=title, notification_id=notification_id)
+
+
+def dismiss_manual_action_prompt(hass: HomeAssistant, prompt_id: str) -> None:
+    async_dismiss(hass, manual_action_notification_id(prompt_id))
+
+
+async def async_send_manual_action_notice(
+    hass: HomeAssistant,
+    notice: dict,
+    *,
+    target_entity: str = "",
+) -> None:
+    """Send a plain notice such as an automatic session timeout."""
+    notification_id = f"{MANUAL_ACTION_NOTIF_PREFIX}notice_{notice.get('id') or ''}"
+    title = str(notice.get("title") or "ThermalAccountant")
+    message = str(notice.get("message") or "")
+    sent = False
+    if target_entity:
+        try:
+            async with asyncio.timeout(NOTIFY_TIMEOUT_S):
+                await _async_notify(
+                    hass, target_entity, message, title, notification_id, extra_data={"tag": notification_id}
+                )
+            sent = True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to send manual action notice to %s: %s", target_entity, repr(err))
+    if not sent:
+        async_create(hass, message, title=title, notification_id=notification_id)
 
 
 SURVEY_NOTIF_PREFIX = "thermalaccountant_survey_"
@@ -259,7 +374,7 @@ async def async_send_sensor_stall_notification(
     entity_name: str,
     reason: str,
     targets: list[dict],
-) -> asyncio.Task[None] | None:
+) -> None:
     """Announce a suspended source: a persistent notification always, push to targets too.
 
     The persistent notice is the system-level record the dashboard bell shows,
@@ -289,14 +404,10 @@ async def async_send_sensor_stall_notification(
     if not recipients:
         return None
 
-    async def _deliver() -> None:
-        for entity in recipients:
-            try:
-                async with asyncio.timeout(NOTIFY_TIMEOUT_S):
-                    await _async_notify(hass, entity, message, title, f"stall_{entity_id}")
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("Failed to send sensor-stall notification to %s: %r", entity, err)
-
-    return hass.async_create_background_task(
-        _deliver(), name=f"thermalaccountant_stall_{area_id}"
-    )
+    for entity in recipients:
+        try:
+            async with asyncio.timeout(NOTIFY_TIMEOUT_S):
+                await _async_notify(hass, entity, message, title, f"stall_{entity_id}")
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to send sensor-stall notification to %s: %r", entity, err)
+    return None

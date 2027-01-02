@@ -82,6 +82,11 @@ DEFAULT_R_VALUES = {
     "door": 0.7,
     "opening": 2.0,
 }
+WALL_SCOPES = ("interior", "exterior")
+DEFAULT_WALL_DEFAULTS = {
+    "interior": {"preset": "custom", "r_value": 2.0, "hollow": False},
+    "exterior": {"preset": "custom", "r_value": 2.0},
+}
 
 # Nominal conductance of an unbound map opening/door per square metre of flow
 # area. A doorway (~1.9 m2) lands near the room-boundary defaults in const
@@ -120,6 +125,7 @@ def empty_map(tile: str = DEFAULT_TILE) -> dict[str, Any]:
         "tile": tile,
         "north_angle_deg": 0.0,
         "north_calibrated": False,
+        "wall_defaults": copy.deepcopy(DEFAULT_WALL_DEFAULTS),
         "floors": [],
         "links": [],
     }
@@ -235,6 +241,73 @@ def _optional_str(container: dict[str, Any], key: str, field: str) -> None:
     container[key] = value
 
 
+def _validate_wall_defaults(raw: Any) -> dict[str, Any]:
+    """Building-wide wall construction defaults, per interior/exterior scope."""
+    if raw is None:
+        return copy.deepcopy(DEFAULT_WALL_DEFAULTS)
+    if not isinstance(raw, dict):
+        _fail("wall_defaults must be an object")
+    out: dict[str, Any] = {}
+    for scope in WALL_SCOPES:
+        base = DEFAULT_WALL_DEFAULTS[scope]
+        entry_raw = raw.get(scope)
+        if entry_raw is None:
+            entry_raw = {}
+        if not isinstance(entry_raw, dict):
+            _fail(f"wall_defaults.{scope} must be an object")
+        entry: dict[str, Any] = {}
+        preset_raw = entry_raw.get("preset", base.get("preset"))
+        if preset_raw is None:
+            preset = str(base.get("preset", "custom"))
+        else:
+            preset = _as_str(preset_raw, f"wall_defaults.{scope}.preset")
+        if not preset:
+            _fail(f"wall_defaults.{scope}.preset must not be empty")
+        entry["preset"] = preset
+        r_raw = entry_raw.get("r_value", base["r_value"])
+        r_value = _as_number(r_raw, f"wall_defaults.{scope}.r_value")
+        if r_value < MIN_R_VALUE or r_value > MAX_R_VALUE:
+            _fail(f"wall_defaults.{scope}.r_value out of range")
+        entry["r_value"] = r_value
+        if scope == "interior":
+            entry["hollow"] = _as_bool(
+                entry_raw.get("hollow", base.get("hollow", False)),
+                "wall_defaults.interior.hollow",
+            )
+        elif entry_raw.get("hollow") is not None:
+            _fail("wall_defaults.exterior.hollow is only valid for interior walls")
+        out[scope] = entry
+    return out
+
+
+def wall_default_r_value(map_data: Any, *, interior: bool) -> float:
+    """Building default R rating for an interior or exterior wall run."""
+    defaults = map_data.get("wall_defaults") if isinstance(map_data, dict) else None
+    if not isinstance(defaults, dict):
+        return float(DEFAULT_R_VALUES["wall"])
+    scope = "interior" if interior else "exterior"
+    entry = defaults.get(scope)
+    if not isinstance(entry, dict):
+        return float(DEFAULT_WALL_DEFAULTS[scope]["r_value"])
+    try:
+        return float(entry.get("r_value", DEFAULT_WALL_DEFAULTS[scope]["r_value"]))
+    except (TypeError, ValueError):
+        return float(DEFAULT_WALL_DEFAULTS[scope]["r_value"])
+
+
+def wall_default_hollow(map_data: Any, *, interior: bool = True) -> bool:
+    """Building default hollow flag for an interior wall run."""
+    if not interior or not isinstance(map_data, dict):
+        return False
+    defaults = map_data.get("wall_defaults")
+    if not isinstance(defaults, dict):
+        return bool(DEFAULT_WALL_DEFAULTS["interior"]["hollow"])
+    entry = defaults.get("interior")
+    if not isinstance(entry, dict):
+        return bool(DEFAULT_WALL_DEFAULTS["interior"]["hollow"])
+    return bool(entry.get("hollow", DEFAULT_WALL_DEFAULTS["interior"]["hollow"]))
+
+
 def _validate_measurements(obj: dict[str, Any], field: str, vertical: bool = False) -> None:
     _optional_measure(obj, "width_m", MIN_MEASURE_M, MAX_WIDTH_M, f"{field}.width_m")
     _optional_measure(obj, "height_m", MIN_MEASURE_M, MAX_HEIGHT_MEASURE_M, f"{field}.height_m")
@@ -282,6 +355,12 @@ def edge_cells(key: tuple[int, int, int, int]) -> tuple[tuple[int, int], tuple[i
     return (x1 - 1, y1), (x1, y1)
 
 
+def edge_is_interior(edge: dict[str, Any], cell_areas: dict[tuple[int, int], str]) -> bool:
+    """True when both sides of an edge belong to drawn areas."""
+    first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
+    return cell_areas.get(first) is not None and cell_areas.get(second) is not None
+
+
 def cell_border_keys(x: int, y: int) -> tuple[tuple[int, int, int, int], ...]:
     """The four unit border segments of a cell, canonicalized."""
     return (
@@ -320,8 +399,7 @@ def _validate_edge(
         _fail(f"{field} does not touch a drawn area")
     if first_area is not None and first_area == second_area:
         _fail(f"{field} lies inside one area")
-    if kind == "wall" and first_area is not None and second_area is not None:
-        _fail(f"{field} wall must be on an exterior border")
+    interior_border = first_area is not None and second_area is not None
     edge: dict[str, Any] = {
         "id": edge_id,
         "x1": key[0],
@@ -351,6 +429,13 @@ def _validate_edge(
         if r_value < MIN_R_VALUE or r_value > MAX_R_VALUE:
             _fail(f"{field}.r_value out of range")
         edge["r_value"] = r_value
+    if raw.get("hollow") is not None:
+        hollow = _as_bool(raw["hollow"], f"{field}.hollow")
+        if kind != "wall":
+            _fail(f"{field}.hollow is only valid on a wall")
+        if not interior_border:
+            _fail(f"{field}.hollow is only valid on an interior wall")
+        edge["hollow"] = hollow
     if raw.get("default_state") is not None:
         default_state = _as_str(raw["default_state"], f"{field}.default_state")
         if default_state not in ("open", "closed"):
@@ -378,6 +463,7 @@ def _edge_signature(edge: dict[str, Any], cell_areas: dict[tuple[int, int], str]
         edge.get("height_m"),
         edge.get("sill_m"),
         edge.get("r_value"),
+        edge.get("hollow"),
         edge.get("preset"),
         edge.get("panel_count"),
         edge.get("panel_layout"),
@@ -459,6 +545,7 @@ def validate_map(data: Any) -> dict[str, Any]:
     north_angle = _as_number(data.get("north_angle_deg", 0.0), "north_angle_deg")
     north_angle = round(north_angle % 360.0, 6)
     north_calibrated = _as_bool(data.get("north_calibrated", False), "north_calibrated")
+    wall_defaults = _validate_wall_defaults(data.get("wall_defaults"))
 
     raw_floors = data.get("floors", [])
     if not isinstance(raw_floors, list):
@@ -702,6 +789,7 @@ def validate_map(data: Any) -> dict[str, Any]:
         "tile": tile,
         "north_angle_deg": north_angle,
         "north_calibrated": north_calibrated,
+        "wall_defaults": wall_defaults,
         "floors": floors,
         "links": links,
     }
@@ -717,7 +805,12 @@ def effective_edge_dimensions(edge: dict[str, Any], tile: float, area_height_m: 
     return effective_connection_dimensions([edge], tile, area_height_m)
 
 
-def effective_connection_dimensions(edges: list[dict[str, Any]], tile: float, area_height_m: float) -> dict[str, float]:
+def effective_connection_dimensions(
+    edges: list[dict[str, Any]],
+    tile: float,
+    area_height_m: float,
+    default_wall_r_value: float | None = None,
+) -> dict[str, float]:
     """Physical dimensions of one logical connection run for modelling."""
     if not edges:
         _fail("connection must have at least one segment")
@@ -738,7 +831,13 @@ def effective_connection_dimensions(edges: list[dict[str, Any]], tile: float, ar
     if kind == "window":
         sill_default = min(WINDOW_DEFAULT_SILL_M, max(0.0, area_height_m - height))
         result["sill_m"] = round(float(edge.get("sill_m", sill_default)), 6)
-    r_value = edge.get("r_value", DEFAULT_R_VALUES.get(kind, 2.0))
+    r_value = edge.get("r_value")
+    if r_value is None:
+        r_value = (
+            default_wall_r_value
+            if kind == "wall" and default_wall_r_value is not None
+            else DEFAULT_R_VALUES.get(kind, 2.0)
+        )
     result["r_value"] = round(float(r_value), 6)
     return result
 
@@ -883,8 +982,17 @@ def link_footprint_dimensions(link: dict[str, Any], tile: float) -> tuple[float,
     return (max(xs) - min(xs) + 1) * tile, (max(ys) - min(ys) + 1) * tile
 
 
-def edge_conductance_wk(kind: str, flow_area_m2: float) -> float:
-    """Nominal W/K of an unbound map opening/door from its flow area (0 for windows)."""
+def edge_conductance_wk(kind: str, flow_area_m2: float, r_value: float | None = None) -> float:
+    """Nominal W/K of an unbound map edge from its flow area.
+
+    Openings and doors exchange air and use a fixed conductance per square
+    metre; interior walls conduct through their R rating (U = 1 / R). Windows
+    are always exterior and return 0.
+    """
+    if kind == "wall":
+        if not r_value or r_value <= 0:
+            return 0.0
+        return round(flow_area_m2 / float(r_value), 6)
     coeff = {"opening": MAP_OPENING_G_WK_PER_M2, "door": MAP_DOOR_G_WK_PER_M2}.get(kind)
     if coeff is None:
         return 0.0
@@ -908,7 +1016,15 @@ def map_boundaries(data: Any) -> list[dict[str, Any]]:
     }
     groups: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
 
-    def _add(source: str, target: str, kind: str, sensor: str, default_state: str, g: float) -> None:
+    def _add(
+        source: str,
+        target: str,
+        kind: str,
+        sensor: str,
+        default_state: str,
+        g: float,
+        flow: str = "auto",
+    ) -> None:
         if g <= 0:
             return
         a, b = sorted((source, target))
@@ -921,16 +1037,18 @@ def map_boundaries(data: Any) -> list[dict[str, Any]]:
                 "kind": kind,
                 "sensor_entity": sensor,
                 "default_state": default_state,
+                "flow": flow,
                 "g_nominal_wk": round(g, 6),
             }
         else:
             row["g_nominal_wk"] = round(row["g_nominal_wk"] + g, 6)
 
+    interior_wall_r = wall_default_r_value(normalized, interior=True)
     for floor in normalized["floors"]:
         cell_areas = {(x, y): area["area_id"] for area in floor["areas"] for x, y in area["cells"]}
         for group in connection_groups(floor):
             edge = group[0]
-            if edge["kind"] in ("window", "wall") or edge.get("boundary_id"):
+            if edge["kind"] == "window" or edge.get("boundary_id"):
                 continue
             first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
             a, b = cell_areas.get(first), cell_areas.get(second)
@@ -940,6 +1058,7 @@ def map_boundaries(data: Any) -> list[dict[str, Any]]:
                 group,
                 tile,
                 min(heights[(floor["id"], a)], heights[(floor["id"], b)]),
+                default_wall_r_value=interior_wall_r,
             )
             _add(
                 a,
@@ -947,7 +1066,8 @@ def map_boundaries(data: Any) -> list[dict[str, Any]]:
                 edge["kind"],
                 edge.get("sensor_entity", ""),
                 "",
-                edge_conductance_wk(edge["kind"], eff["flow_area_m2"]),
+                edge_conductance_wk(edge["kind"], eff["flow_area_m2"], eff["r_value"]),
+                flow="linear" if edge["kind"] == "wall" else "auto",
             )
 
     for link in normalized["links"]:
@@ -1047,6 +1167,8 @@ def describe_map(data: Any) -> dict[str, Any]:
             area_stats[owner]["perimeter_m"] += tile
             area_stats[owner]["exterior_perimeter_m"] += tile
 
+        interior_wall_r = wall_default_r_value(normalized, interior=True)
+        exterior_wall_r = wall_default_r_value(normalized, interior=False)
         for group in connection_groups(floor):
             edge = group[0]
             first, second = edge_cells((edge["x1"], edge["y1"], edge["x2"], edge["y2"]))
@@ -1061,6 +1183,7 @@ def describe_map(data: Any) -> dict[str, Any]:
                         area_by_floor[floor["id"]][first_area]["height_m"],
                         area_by_floor[floor["id"]][second_area]["height_m"],
                     ),
+                    default_wall_r_value=interior_wall_r,
                 )
                 pair_edges.setdefault(pair, []).append(
                     {
@@ -1070,14 +1193,21 @@ def describe_map(data: Any) -> dict[str, Any]:
                         "length_m": round(tile * len(group), 6),
                         "geometry": [edge["x1"], edge["y1"], edge["x2"], edge["y2"]],
                         "effective": eff,
-                        "g_nominal_wk": edge_conductance_wk(edge["kind"], eff["flow_area_m2"]),
+                        "g_nominal_wk": edge_conductance_wk(
+                            edge["kind"], eff["flow_area_m2"], eff["r_value"]
+                        ),
                     }
                 )
                 continue
             owner = first_area or second_area
             if owner is None or (first_area is not None and second_area is not None):
                 continue
-            eff = effective_connection_dimensions(group, tile, area_by_floor[floor["id"]][owner]["height_m"])
+            eff = effective_connection_dimensions(
+                group,
+                tile,
+                area_by_floor[floor["id"]][owner]["height_m"],
+                default_wall_r_value=exterior_wall_r,
+            )
             exterior_edges[owner].append(
                 {
                     "id": edge["id"],

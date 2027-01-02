@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, VACATION_SENTINEL_UNTIL
 from .coordinator import ThermalAccountantCoordinator
 from .utils.area_utils import rooms_with_area
+from .virtual_openings import door_key, mapped_virtual_door_pairs, window_key
 
 
 def _create_room_switches(
@@ -22,6 +23,14 @@ def _create_room_switches(
 ) -> list[SwitchEntity]:
     """Create switch entities for a room."""
     return [ThermalAccountantCoverAutoSwitch(coordinator, area_id)]
+
+
+def _create_virtual_window_switch(coordinator: ThermalAccountantCoordinator, area_id: str) -> SwitchEntity:
+    return ThermalAccountantVirtualOpeningSwitch(coordinator, "window", room_id=area_id)
+
+
+def _create_virtual_door_switch(coordinator: ThermalAccountantCoordinator, first: str, second: str) -> SwitchEntity:
+    return ThermalAccountantVirtualOpeningSwitch(coordinator, "door", first=first, second=second)
 
 
 async def async_setup_entry(
@@ -43,11 +52,93 @@ async def async_setup_entry(
     for area_id, room in rooms.items():
         entities.append(ThermalAccountantClimateControlSwitch(coordinator, area_id))
         coordinator._climate_control_switch_areas.add(area_id)
+        if not room.get("window_sensors") and not room.get("is_outdoor"):
+            entities.append(_create_virtual_window_switch(coordinator, area_id))
+            coordinator._virtual_opening_window_areas.add(area_id)
         if room.get("covers"):
             entities.extend(_create_room_switches(coordinator, area_id))
             coordinator._switch_entity_areas.add(area_id)
+    try:
+        door_pairs = mapped_virtual_door_pairs(store.get_map())
+    except Exception:  # noqa: BLE001
+        door_pairs = []
+    for first, second in door_pairs:
+        if first not in rooms or second not in rooms:
+            continue
+        entities.append(_create_virtual_door_switch(coordinator, first, second))
+        coordinator._virtual_opening_door_pairs.add((first, second))
 
     async_add_entities(entities)
+
+
+class ThermalAccountantVirtualOpeningSwitch(CoordinatorEntity, SwitchEntity):
+    """Controllable persisted virtual window or door state for openings without a sensor."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:window-open-variant"
+
+    def __init__(
+        self,
+        coordinator: ThermalAccountantCoordinator,
+        kind: str,
+        *,
+        room_id: str = "",
+        first: str = "",
+        second: str = "",
+    ) -> None:
+        super().__init__(coordinator)
+        self._kind = kind
+        self._room_id = room_id
+        self._first = first
+        self._second = second
+        if kind == "window":
+            self._key = window_key(room_id)
+            self._attr_unique_id = f"{DOMAIN}_{room_id}_virtual_window"
+            self._attr_name = f"{room_id} Virtual Window"
+            self._attr_icon = "mdi:window-open-variant"
+            self.entity_id = f"switch.{DOMAIN}_{room_id}_virtual_window"
+        else:
+            a, b = sorted((first, second))
+            self._first, self._second = a, b
+            self._key = door_key(a, b)
+            self._attr_unique_id = f"{DOMAIN}_door_{a}:{b}_virtual"
+            self._attr_name = f"Virtual Door {a} {b}"
+            self._attr_icon = "mdi:door-open"
+            self.entity_id = f"switch.{DOMAIN}_door_{a}_{b}_virtual"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.virtual_opening_is_open(self._key)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        opening = self.coordinator._virtual_openings.opening(self._key) or {}
+        return {
+            "kind": self._kind,
+            "key": self._key,
+            "source": opening.get("source", ""),
+            "updated_at": opening.get("updated_at"),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_virtual_opening(
+            self._kind,
+            True,
+            area_id=self._room_id,
+            first=self._first,
+            second=self._second,
+            source="user",
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_virtual_opening(
+            self._kind,
+            False,
+            area_id=self._room_id,
+            first=self._first,
+            second=self._second,
+            source="user",
+        )
 
 
 class ThermalAccountantCoverAutoSwitch(CoordinatorEntity, SwitchEntity):

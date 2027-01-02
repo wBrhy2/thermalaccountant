@@ -102,11 +102,11 @@ from .control.rhc_controller import (
 )
 from .control.solar import compute_q_solar_norm, solar_azimuth, solar_elevation
 from .control.thermal_model import RoomModelManager, interior_regressor
+from .control.zone_flow import compute_flow_coupling
 from .control.zone_graph import ZoneGraph
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.ancillary_heat_tracker import AncillaryHeatTracker
-from .managers.heat_source_manager import HeatSourceManager
 from .managers.compressor_group_manager import (
     CompressorGroupConfig,
     CompressorGroupManager,
@@ -115,6 +115,7 @@ from .managers.compressor_group_manager import (
 )
 from .managers.config_sync import ConfigSyncManager
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
+from .managers.delivery_manager import MAX_ATTEMPTS, DeliveryManager
 from .managers.device_efficiency import (
     _FUEL_BURNING,
     _active_cool_fuel,
@@ -127,6 +128,7 @@ from .managers.ekf_training_manager import EkfTrainingManager
 from .managers.energy_ledger import EnergyLedger
 from .managers.frozen_source_manager import FrozenSourceManager
 from .managers.head_offset_tracker import _STATE_OF_ACTION, HeadOffsetTracker
+from .managers.heat_source_manager import HeatSourceManager
 from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sources
 from .managers.mold_manager import MoldManager
 from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
@@ -145,6 +147,8 @@ from .managers.tou_segment_solver import SolverDynamics
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_manager import WindowManager
+from .manual_actions.manager import ManualActionManager, action_event_id, action_room_ids
+from .manual_actions.rules import evaluate_manual_action_advice, interior_door_pairs
 from .opportunities.manager import OpportunityManager
 from .surveys.geometry import survey_elements
 from .surveys.manager import SurveyManager
@@ -179,11 +183,16 @@ from .utils.device_utils import (
 )
 from .utils.history_store import HistoryStore
 from .utils.notification_utils import (
-    async_send_sensor_stall_notification,
-    async_send_survey_prompt,
+    async_attempt_delivery,
+    create_persistent_for_entry,
+    dismiss_manual_action_prompt,
+    dismiss_persistent_id,
     dismiss_sensor_stall_notification,
     dismiss_survey_prompt,
     filter_eligible_targets,
+    manual_action_notification_id,
+    sensor_stall_notification_id,
+    survey_prompt_notification_id,
 )
 from .utils.presence_utils import is_room_vacant, room_manually_held
 from .utils.price_utils import PriceSignal
@@ -200,6 +209,10 @@ from .utils.sensor_group_utils import group_sensors, group_switch, known_group_s
 from .utils.sensor_utils import read_sensor_value
 from .utils.temp_utils import celsius_delta_to_ha, ha_temp_to_celsius, ha_temp_unit_str
 from .utils.weather_features import absolute_humidity_gkg
+from .virtual_openings import (
+    VirtualOpeningManager,
+    mapped_virtual_door_pairs,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,10 +236,18 @@ ROOM_ENTITY_SUFFIXES = (
     "_mode",
     "_override",
     "_climate_control",
+    "_manual_action",
+    "_manual_action_active",
+    "_manual_action_end",
+    "_manual_window",
+    "_manual_window_active",
+    "_manual_window_end",
     "_cover_auto",
     "_cover_paused",
     "_air_quality",
+    "_virtual_window",
 )
+MANUAL_FAN_UID_PREFIX = f"{DOMAIN}_manual_fan_"
 # Suffixes only valid when the room has covers configured.
 COVER_ENTITY_SUFFIXES = ("_cover_auto", "_cover_paused")
 # Suffixes only valid when the room has a CO2 or VOC sensor (#267).
@@ -276,6 +297,23 @@ def _setpoint_side(attr: str, state: Any, device_type: str, climate_mode: str) -
     if climate_mode == CLIMATE_MODE_COOL_ONLY:
         return "cool"
     return None
+
+
+def _manual_fan_uid_pair(uid: str) -> tuple[str, str] | None:
+    """Room pair carried by a manual fan helper unique_id, else None."""
+    if not uid.startswith(MANUAL_FAN_UID_PREFIX):
+        return None
+    rest = uid[len(MANUAL_FAN_UID_PREFIX) :]
+    for suffix in ("_active", "_end"):
+        if rest.endswith(suffix):
+            rest = rest[: -len(suffix)]
+            break
+    if ":" not in rest:
+        return None
+    first, _, second = rest.partition(":")
+    if not first or not second or first == second:
+        return None
+    return (first, second) if first < second else (second, first)
 
 
 def _match_room_entity(parts: str, rooms: dict) -> tuple[str, str] | None:
@@ -393,6 +431,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._savings = SavingsTracker()
         self._opportunities = OpportunityManager()
         self._surveys = SurveyManager()
+        self._manual_actions = ManualActionManager()
+        self._deliveries = DeliveryManager()
+        self._virtual_openings = VirtualOpeningManager()
         # Last delivered thermal output per room, read by the electrical estimator.
         # This is a power snapshot, separate from the diagnostic Wh ledger.
         self._thermal_delivery: dict[str, dict[str, Any]] = {}
@@ -484,6 +525,14 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self.async_add_switch_entities: Any = None
         self.async_add_climate_entities: Any = None
         self.async_add_binary_sensor_entities: Any = None
+        self.async_add_button_entities: Any = None
+        self._manual_action_binary_areas: set[str] = set()
+        self._manual_action_button_areas: set[str] = set()
+        self._manual_action_fan_sensor_pairs: set[tuple[str, str]] = set()
+        self._manual_action_fan_binary_pairs: set[tuple[str, str]] = set()
+        self._manual_action_fan_button_pairs: set[tuple[str, str]] = set()
+        self._virtual_opening_window_areas: set[str] = set()
+        self._virtual_opening_door_pairs: set[tuple[str, str]] = set()
 
     def survey_context(self, settings: dict | None = None) -> dict[str, Any]:
         """Current weather and room temperatures for survey preflight and calibration."""
@@ -531,6 +580,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 values[area_id] = ua
         return values
 
+    async def async_tick_sequences(self) -> None:
+        """One interval-driven pass for surveys, manual actions and expiry cleanup."""
+        await self.async_tick_surveys()
+        await self.async_tick_manual_actions()
+        await self.async_clear_expired_targets()
+
     async def async_tick_surveys(self) -> None:
         """Evaluate live calibration opportunities and advance the prompt gate."""
         store = self.hass.data[DOMAIN]["store"]
@@ -539,19 +594,483 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         context = self.survey_context(settings)
         targets = settings.get("mold_prevention_notify_targets", [])
         eligible = [str(t["entity_id"]) for t in filter_eligible_targets(self.hass, targets)]
-        outcome = self._surveys.tick(elements, context, time.time(), eligible)
+        now = time.time()
+        outcome = self._surveys.tick(elements, context, now, eligible)
         for prompt_id in outcome.get("dismiss") or []:
             dismiss_survey_prompt(self.hass, prompt_id)
+            self._cancel_delivery(f"survey_prompt:{prompt_id}")
         prompt = outcome.get("send")
-        if prompt:
-            await async_send_survey_prompt(
-                self.hass,
-                prompt,
-                target_entity=str(prompt.get("notify_target") or ""),
+        if prompt and bool(settings.get("mold_notifications_enabled", True)):
+            self._enqueue_survey_prompt(prompt, now)
+        if outcome.get("changed") or self._surveys.dirty or self._deliveries.dirty:
+            await store.async_save_settings(
+                {"surveys": self._surveys.to_dict(), "deliveries": self._deliveries.to_dict()}
             )
-        if outcome.get("changed") or self._surveys.dirty:
-            await store.async_save_settings({"surveys": self._surveys.to_dict()})
             self._surveys.dirty = False
+            self._deliveries.dirty = False
+        await self.async_process_deliveries(now)
+
+    async def async_process_deliveries(self, now: float | None = None, limit: int = 4) -> None:
+        """Deliver due outbox entries with a bounded timeout and persisted retry."""
+        store = self.hass.data[DOMAIN]["store"]
+        now = time.time() if now is None else now
+        due = self._deliveries.due(now, limit)
+        if not due:
+            if self._deliveries.dirty:
+                await store.async_save_settings({"deliveries": self._deliveries.to_dict()})
+                self._deliveries.dirty = False
+            return
+        for entry in due:
+            entry_id = str(entry.get("id") or "")
+            targets = [str(target) for target in entry.get("targets") or [] if target]
+            if not targets:
+                if not entry.get("persistent_created"):
+                    create_persistent_for_entry(self.hass, entry)
+                self._deliveries.mark_delivered(entry_id, now)
+                continue
+            sent, error = await async_attempt_delivery(self.hass, entry)
+            if sent:
+                if entry.get("persistent_created") and not entry.get("keep_persistent"):
+                    dismiss_persistent_id(self.hass, str(entry.get("notification_id") or entry_id))
+                self._deliveries.mark_delivered(entry_id, now)
+                continue
+            attempts = self._deliveries.mark_failed(entry_id, error, now)
+            if not entry.get("persistent_created"):
+                create_persistent_for_entry(self.hass, entry)
+                self._deliveries.set_persistent_created(entry_id, True)
+            if attempts >= MAX_ATTEMPTS:
+                self._deliveries.mark_delivered(entry_id, now)
+        await store.async_save_settings({"deliveries": self._deliveries.to_dict()})
+        self._deliveries.dirty = False
+
+    def _cancel_delivery(self, entry_id: str) -> None:
+        if self._deliveries.cancel(entry_id) is not None:
+            pass
+
+    def _enqueue_survey_prompt(self, prompt: dict[str, Any], now: float) -> None:
+        prompt_id = str(prompt.get("id") or "")
+        target = str(prompt.get("notify_target") or "")
+        notification_id = survey_prompt_notification_id(prompt_id)
+        self._deliveries.enqueue(
+            {
+                "id": f"survey_prompt:{prompt_id}",
+                "kind": "survey_prompt",
+                "source_id": prompt_id,
+                "title": str(prompt.get("title") or "ThermalAccountant"),
+                "message": str(prompt.get("message") or ""),
+                "notification_id": notification_id,
+                "targets": [target] if target else [],
+                "extra_data": {
+                    "url": "/thermalaccountant/surveys",
+                    "clickAction": "/thermalaccountant/surveys",
+                },
+                "created_at": now,
+            },
+            now,
+        )
+
+    def _enqueue_manual_prompt(self, prompt: dict[str, Any], now: float) -> None:
+        prompt_id = str(prompt.get("id") or "")
+        target = str(prompt.get("notify_target") or "")
+        notification_id = manual_action_notification_id(prompt_id)
+        self._deliveries.enqueue(
+            {
+                "id": f"manual_prompt:{prompt_id}",
+                "kind": "manual_prompt",
+                "source_id": prompt_id,
+                "title": str(prompt.get("title") or "ThermalAccountant"),
+                "message": str(prompt.get("message") or ""),
+                "notification_id": notification_id,
+                "targets": [target] if target else [],
+                "extra_data": {
+                    "actions": [
+                        {
+                            "action": action_event_id(prompt_id, "done"),
+                            "title": str(prompt.get("action_label") or "Done"),
+                        },
+                        {
+                            "action": action_event_id(prompt_id, "dismiss"),
+                            "title": str(prompt.get("dismiss_label") or "Dismiss"),
+                        },
+                    ],
+                    "url": "/thermalaccountant",
+                    "clickAction": "/thermalaccountant",
+                },
+                "created_at": now,
+            },
+            now,
+        )
+
+    def _enqueue_manual_notice(self, notice: dict[str, Any], now: float) -> None:
+        notice_id = str(notice.get("id") or "")
+        target = str(notice.get("target_entity") or "")
+        notification_id = f"thermalaccountant_manual_notice_{notice_id}"
+        self._deliveries.enqueue(
+            {
+                "id": f"manual_notice:{notice_id}",
+                "kind": "manual_notice",
+                "source_id": notice_id,
+                "title": str(notice.get("title") or "ThermalAccountant"),
+                "message": str(notice.get("message") or ""),
+                "notification_id": notification_id,
+                "targets": [target] if target else [],
+                "extra_data": {"tag": notification_id},
+                "created_at": now,
+            },
+            now,
+        )
+
+    def manual_action_context(self, settings: dict | None = None) -> dict[str, Any]:
+        """Room facts, map and weather needed to evaluate manual actions live."""
+        store = self.hass.data[DOMAIN]["store"]
+        settings = settings if settings is not None else store.get_settings()
+        now = time.time()
+        rooms: dict[str, dict[str, Any]] = {}
+        stored = store.get_rooms() or {}
+        live_states = self.rooms or {}
+        for area_id, room in stored.items():
+            if not isinstance(room, dict) or room.get("is_outdoor"):
+                continue
+            live = live_states.get(area_id)
+            current_temp = live.get("current_temp") if isinstance(live, dict) else None
+            rooms[str(area_id)] = {**room, "current_temp": current_temp}
+        wind_kmh = self.outdoor_wind
+        wind_ms = float(wind_kmh) / 3.6 if isinstance(wind_kmh, (int, float)) else None
+        precip_type = (self.outdoor_precip_type or "").lower()
+        precip_mm = self.outdoor_precip_mm or 0.0
+        precipitating = float(precip_mm) > 0.05 or any(
+            word in precip_type for word in ("rain", "snow", "hail", "sleet", "shower")
+        )
+        return {
+            "now": now,
+            "rooms": rooms,
+            "outdoor_temperature": self.outdoor_temp_effective,
+            "wind_ms": wind_ms,
+            "precipitating": precipitating,
+        }
+
+    async def async_tick_manual_actions(self) -> None:
+        """Evaluate live manual-action advice and advance its prompt gate."""
+        store = self.hass.data[DOMAIN]["store"]
+        settings = store.get_settings()
+        context = self.manual_action_context(settings)
+        try:
+            map_data = store.get_map()
+        except Exception:  # noqa: BLE001
+            map_data = None
+        now = time.time()
+        for session in self._manual_actions.sessions().values():
+            self._open_manual_window_session(session, now)
+        advice = evaluate_manual_action_advice(
+            context["rooms"],
+            map_data,
+            context,
+            self._manual_actions.sessions(),
+            now,
+        )
+        targets = settings.get("mold_prevention_notify_targets", [])
+        eligible = [str(target["entity_id"]) for target in filter_eligible_targets(self.hass, targets)]
+        notifications_enabled = bool(settings.get("mold_notifications_enabled", True))
+        outcome = self._manual_actions.tick(advice, now, eligible if notifications_enabled else [])
+        for prompt in outcome.get("dismiss") or []:
+            prompt_id = str(prompt.get("id") or "")
+            dismiss_manual_action_prompt(self.hass, prompt_id)
+            self._cancel_delivery(f"manual_prompt:{prompt_id}")
+        if notifications_enabled:
+            for prompt in outcome.get("send") or []:
+                self._enqueue_manual_prompt(prompt, now)
+            for notice in outcome.get("notices") or []:
+                self._enqueue_manual_notice(notice, now)
+        for session in outcome.get("ended_sessions") or []:
+            self._close_manual_window_session(session, now)
+        self.ensure_manual_action_fan_entities()
+        self.ensure_virtual_opening_entities()
+        if (
+            outcome.get("changed")
+            or self._manual_actions.dirty
+            or self._deliveries.dirty
+            or self._virtual_openings.dirty
+        ):
+            await store.async_save_settings(
+                {
+                    "manual_actions": self._manual_actions.to_dict(),
+                    "deliveries": self._deliveries.to_dict(),
+                    "virtual_openings": self._virtual_openings.to_dict(),
+                }
+            )
+            self._manual_actions.dirty = False
+            self._deliveries.dirty = False
+            self._virtual_openings.dirty = False
+        await self.async_process_deliveries(now)
+        if outcome.get("changed"):
+            self.async_update_listeners()
+        if outcome.get("notices"):
+            # An automatic timeout or a vanished room released the climate hold.
+            await self.async_request_refresh()
+
+    def _close_manual_window_session(self, session: dict[str, Any], now: float) -> None:
+        if session.get("kind") != "window":
+            return
+        session_id = str(session.get("id") or "")
+        area_id = str(session.get("room_id") or "")
+        if area_id:
+            self._virtual_openings.close_session_window(area_id, session_id, now=now)
+
+    def _open_manual_window_session(self, session: dict[str, Any], now: float) -> None:
+        if session.get("kind") != "window":
+            return
+        area_id = str(session.get("room_id") or "")
+        session_id = str(session.get("id") or "")
+        if area_id and session_id:
+            self._virtual_openings.ensure_session_window(area_id, session_id, now=now)
+
+    async def async_respond_manual_action(
+        self, prompt_id: str, action: str, now: float | None = None
+    ) -> dict[str, Any]:
+        """Apply a Done or Dismiss response and restore or hold climate control at once."""
+        store = self.hass.data[DOMAIN]["store"]
+        now = time.time() if now is None else now
+        outcome = self._manual_actions.respond_prompt(prompt_id, action, now)
+        dismiss_manual_action_prompt(self.hass, prompt_id)
+        self._cancel_delivery(f"manual_prompt:{prompt_id}")
+        session = outcome.get("session")
+        if isinstance(session, dict):
+            if outcome.get("result") == "started":
+                self._open_manual_window_session(session, now)
+            elif outcome.get("result") == "stopped":
+                self._close_manual_window_session(session, now)
+        await store.async_save_settings(
+            {
+                "manual_actions": self._manual_actions.to_dict(),
+                "deliveries": self._deliveries.to_dict(),
+                "virtual_openings": self._virtual_openings.to_dict(),
+            }
+        )
+        self._manual_actions.dirty = False
+        self._deliveries.dirty = False
+        self._virtual_openings.dirty = False
+        self.async_update_listeners()
+        await self.async_request_refresh()
+        return outcome
+
+    async def async_finish_manual_action(self, session_id: str, now: float | None = None) -> dict[str, Any]:
+        """End an active session early, for example after closing the window sooner."""
+        store = self.hass.data[DOMAIN]["store"]
+        now = time.time() if now is None else now
+        outcome = self._manual_actions.finish_session(session_id, now)
+        prompt = outcome.get("prompt")
+        if isinstance(prompt, dict):
+            prompt_id = str(prompt.get("id") or "")
+            dismiss_manual_action_prompt(self.hass, prompt_id)
+            self._cancel_delivery(f"manual_prompt:{prompt_id}")
+        session = outcome.get("session")
+        if isinstance(session, dict):
+            self._close_manual_window_session(session, now)
+        await store.async_save_settings(
+            {
+                "manual_actions": self._manual_actions.to_dict(),
+                "deliveries": self._deliveries.to_dict(),
+                "virtual_openings": self._virtual_openings.to_dict(),
+            }
+        )
+        self._manual_actions.dirty = False
+        self._deliveries.dirty = False
+        self._virtual_openings.dirty = False
+        self.async_update_listeners()
+        await self.async_request_refresh()
+        return outcome
+
+    def manual_action_room_summary(self, area_id: str) -> dict[str, Any]:
+        """Entity-facing state for every manual action involving a room."""
+        return self._manual_actions.summary_for_room(area_id)
+
+    def manual_action_key_summary(self, key: str) -> dict[str, Any]:
+        """Entity-facing state for one manual action key."""
+        return self._manual_actions.summary_for_key(key)
+
+    def manual_action_fan_pairs(self) -> set[tuple[str, str]]:
+        """Mapped interior door pairs plus any pair with a pending or active fan action."""
+        pairs: set[tuple[str, str]] = set()
+        try:
+            map_data = self.hass.data[DOMAIN]["store"].get_map()
+            pairs.update(interior_door_pairs(map_data))
+        except Exception:  # noqa: BLE001
+            pass
+        for key in self._manual_actions.keys():
+            if not key.startswith("fan:"):
+                continue
+            rooms = action_room_ids(key)
+            if len(rooms) == 2:
+                first, second = sorted(rooms)
+                pairs.add((first, second))
+        return pairs
+
+    async def _after_manual_action_termination(self, outcome: dict[str, Any], now: float) -> None:
+        store = self.hass.data[DOMAIN]["store"]
+        for prompt in outcome.get("prompts") or []:
+            prompt_id = str(prompt.get("id") or "")
+            dismiss_manual_action_prompt(self.hass, prompt_id)
+            self._cancel_delivery(f"manual_prompt:{prompt_id}")
+        for session in outcome.get("sessions") or []:
+            self._close_manual_window_session(session, now)
+        await store.async_save_settings(
+            {
+                "manual_actions": self._manual_actions.to_dict(),
+                "deliveries": self._deliveries.to_dict(),
+                "virtual_openings": self._virtual_openings.to_dict(),
+            }
+        )
+        self._manual_actions.dirty = False
+        self._deliveries.dirty = False
+        self._virtual_openings.dirty = False
+        self.async_update_listeners()
+        await self.async_request_refresh()
+
+    async def async_terminate_manual_action_key(self, key: str, now: float | None = None) -> dict[str, Any]:
+        """End a prompt or session for one manual action key from a dashboard button."""
+        now = time.time() if now is None else now
+        outcome = self._manual_actions.terminate_key(key, now)
+        await self._after_manual_action_termination(outcome, now)
+        return outcome
+
+    async def async_terminate_manual_action_room(self, area_id: str, now: float | None = None) -> dict[str, Any]:
+        """End every prompt and session involving one room from a dashboard button."""
+        now = time.time() if now is None else now
+        outcome = self._manual_actions.terminate_room(area_id, now)
+        await self._after_manual_action_termination(outcome, now)
+        return outcome
+
+    async def async_sync_manual_action_dashboard_cards(self) -> bool:
+        """Ensure the storage dashboard has the map and room cards when opted in.
+
+        Returns False when no storage dashboard is available or saving failed.
+        """
+        from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE, ConfigNotFound
+
+        from .manual_actions.dashboard_cards import merge_dashboard_cards
+
+        lovelace = self.hass.data.get(LOVELACE_DATA)
+        if lovelace is None:
+            return False
+        dashboards = getattr(lovelace, "dashboards", None) or {}
+        config_obj = dashboards.get("lovelace") or dashboards.get(None)
+        if config_obj is None or getattr(config_obj, "mode", None) != MODE_STORAGE:
+            return False
+        try:
+            config = await config_obj.async_load(False)
+        except ConfigNotFound:
+            config = None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not read the dashboard config for interactive cards: %r", err)
+            return False
+        store = self.hass.data[DOMAIN]["store"]
+        rooms = rooms_with_area(self.hass, store.get_rooms())
+        merged, changed = merge_dashboard_cards(config, list(rooms))
+        if not changed:
+            return True
+        try:
+            await config_obj.async_save(merged)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not save the ThermalAccountant interactive cards: %r", err)
+            return False
+        return True
+
+    def virtual_opening_is_open(self, key: str) -> bool:
+        opening = self._virtual_openings.opening(key)
+        return bool(opening and opening.get("state") == "open")
+
+    async def async_set_virtual_opening(
+        self,
+        kind: str,
+        is_open: bool,
+        *,
+        area_id: str = "",
+        first: str = "",
+        second: str = "",
+        source: str = "user",
+        now: float | None = None,
+    ) -> None:
+        """Set a user-visible virtual window/door state and persist it."""
+        store = self.hass.data[DOMAIN]["store"]
+        now = time.time() if now is None else now
+        if kind == "window":
+            self._virtual_openings.set_window_open(area_id, is_open, source=source, now=now)
+        elif kind == "door":
+            self._virtual_openings.set_door_open(first, second, is_open, source=source, now=now)
+        else:
+            raise ValueError("bad_virtual_opening_kind")
+        await store.async_save_settings({"virtual_openings": self._virtual_openings.to_dict()})
+        self._virtual_openings.dirty = False
+        self.async_update_listeners()
+        await self.async_request_refresh()
+
+    def ensure_virtual_opening_entities(self) -> None:
+        """Add switch entities for newly created virtual window or door states."""
+        add_entities = getattr(self, "async_add_switch_entities", None)
+        if not callable(add_entities):
+            return
+        try:
+            from .switch import (
+                _create_virtual_door_switch,
+                _create_virtual_window_switch,
+            )
+
+            store = self.hass.data[DOMAIN]["store"]
+            rooms = rooms_with_area(self.hass, store.get_rooms())
+            map_data = store.get_map()
+        except Exception:  # noqa: BLE001
+            return
+        entities = []
+        for area_id, room in rooms.items():
+            if room.get("window_sensors") or room.get("is_outdoor"):
+                continue
+            if area_id in self._virtual_opening_window_areas:
+                continue
+            entities.append(_create_virtual_window_switch(self, area_id))
+            self._virtual_opening_window_areas.add(area_id)
+        for first, second in mapped_virtual_door_pairs(map_data):
+            if first not in rooms or second not in rooms:
+                continue
+            if (first, second) in self._virtual_opening_door_pairs:
+                continue
+            entities.append(_create_virtual_door_switch(self, first, second))
+            self._virtual_opening_door_pairs.add((first, second))
+        if entities:
+            add_entities(entities)
+
+    def ensure_manual_action_fan_entities(self) -> None:
+        """Create fan-pair helper entities for newly mapped or newly active pairs."""
+        pairs = self.manual_action_fan_pairs()
+        new_sensor = pairs - self._manual_action_fan_sensor_pairs
+        if new_sensor and hasattr(self, "async_add_entities") and self.async_add_entities:
+            from .sensor import _create_fan_manual_action_entities
+
+            entities = []
+            for first, second in sorted(new_sensor):
+                entities.extend(_create_fan_manual_action_entities(self, first, second))
+            if entities:
+                self.async_add_entities(entities)
+            self._manual_action_fan_sensor_pairs.update(new_sensor)
+        new_binary = pairs - self._manual_action_fan_binary_pairs
+        if new_binary and hasattr(self, "async_add_binary_sensor_entities") and self.async_add_binary_sensor_entities:
+            from .binary_sensor import _create_fan_manual_action_entities as create_fan_binaries
+
+            entities = []
+            for first, second in sorted(new_binary):
+                entities.extend(create_fan_binaries(self, first, second))
+            if entities:
+                self.async_add_binary_sensor_entities(entities)
+            self._manual_action_fan_binary_pairs.update(new_binary)
+        new_button = pairs - self._manual_action_fan_button_pairs
+        if new_button and hasattr(self, "async_add_button_entities") and self.async_add_button_entities:
+            from .button import _create_fan_manual_action_entities as create_fan_buttons
+
+            entities = []
+            for first, second in sorted(new_button):
+                entities.extend(create_fan_buttons(self, first, second))
+            if entities:
+                self.async_add_button_entities(entities)
+            self._manual_action_fan_button_pairs.update(new_button)
 
     async def _async_update_data(self) -> dict:
         """Fetch and compute state for all rooms.
@@ -564,6 +1083,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         5. Returns state dict consumed by sensor entities
         """
         store = self.hass.data[DOMAIN]["store"]
+        await self.async_clear_expired_targets()
         stored_rooms = store.get_rooms()
         rooms = rooms_with_area(self.hass, stored_rooms)
 
@@ -619,6 +1139,9 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             self._savings.load_state(settings.get("savings", {}))
             self._opportunities.load_state(settings.get("opportunities", {}))
             self._surveys.load_state(settings.get("surveys", {}))
+            self._manual_actions.load_state(settings.get("manual_actions", {}))
+            self._deliveries.load_state(settings.get("deliveries", {}))
+            self._virtual_openings.load_state(settings.get("virtual_openings", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -681,9 +1204,28 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         # (at most one cycle stale at 30 s); M2 feeds diagnostics only.
         try:
             graph_temps = {a: rs.get("current_temp") for a, rs in room_states.items()}
-            self._zone_graph.rebuild(rooms, store.get_zones(), graph_temps, store.get_map())
-            self._zone_graph.update_door_states(self.hass.states.get, time.time())
-            self._zone_graph.update_temps(graph_temps, self.outdoor_temp_effective, time.time())
+            now_ts = time.time()
+            map_data = store.get_map()
+            self._zone_graph.rebuild(rooms, store.get_zones(), graph_temps, map_data)
+            self._zone_graph.update_door_states(self.hass.states.get, now_ts, self._virtual_openings.door_state)
+
+            def _flow_fn(node_temps: dict[str, float]) -> object | None:
+                return compute_flow_coupling(
+                    map_data,
+                    self._zone_graph,
+                    node_temps,
+                    outdoor_temp_c=self.outdoor_temp_effective,
+                    wind_kmh=self.outdoor_wind,
+                    state_getter=self.hass.states.get,
+                    now=now_ts,
+                )
+
+            self._zone_graph.update_temps(
+                graph_temps,
+                self.outdoor_temp_effective,
+                now_ts,
+                flow_fn=_flow_fn if self._zone_graph.estimated_node_ids() else None,
+            )
             # Diagnostics and the map visualizer report the learned effective
             # conductance (independent deltas, or the shared joint correction
             # where level 6 serves), not the nominal declaration.
@@ -864,6 +1406,18 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         if self._surveys.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"surveys": self._surveys.to_dict()})
             self._surveys.dirty = False
+
+        if self._manual_actions.dirty and self._thermal_save_count == 0:
+            await store.async_save_settings({"manual_actions": self._manual_actions.to_dict()})
+            self._manual_actions.dirty = False
+
+        if self._deliveries.dirty and self._thermal_save_count == 0:
+            await store.async_save_settings({"deliveries": self._deliveries.to_dict()})
+            self._deliveries.dirty = False
+
+        if self._virtual_openings.dirty and self._thermal_save_count == 0:
+            await store.async_save_settings({"virtual_openings": self._virtual_openings.to_dict()})
+            self._virtual_openings.dirty = False
 
         # Rotate history periodically
         self._history_rotate_count += 1
@@ -1256,16 +1810,83 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                     area_id, time.time(), KIND_SENSOR, f"{self._view_name(eid)} suspended: {reason}"
                 )
             _LOGGER.warning("ThermalAccountant: suspended %s source '%s': %s", kind, eid, reason)
-            self.hass.async_create_task(
-                async_send_sensor_stall_notification(
-                    self.hass,
-                    area_id,
-                    eid,
-                    self._view_name(eid),
-                    reason,
-                    settings.get("mold_prevention_notify_targets", []),
-                )
+            self._enqueue_stall_notification(
+                area_id,
+                eid,
+                self._view_name(eid),
+                reason,
+                settings.get("mold_prevention_notify_targets", []),
             )
+
+    def _enqueue_stall_notification(
+        self,
+        area_id: str,
+        entity_id: str,
+        entity_name: str,
+        reason: str,
+        targets: list[dict],
+    ) -> None:
+        now = time.time()
+        title = "ThermalAccountant: sensor suspended"
+        message = (
+            f"{entity_name} was suspended as a temperature source in this room: {reason}. "
+            "It returns automatically once it reports a change."
+        )
+        notification_id = sensor_stall_notification_id(entity_id)
+        eligible = filter_eligible_targets(self.hass, targets)
+        recipients = [str(target["entity_id"]) for target in eligible if target.get("entity_id")]
+        entry = {
+            "id": f"sensor_stall:{entity_id}",
+            "kind": "sensor_stall",
+            "source_id": entity_id,
+            "title": title,
+            "message": message,
+            "notification_id": notification_id,
+            "targets": recipients,
+            "extra_data": {"tag": f"stall_{entity_id}"},
+            "created_at": now,
+            "persistent_created": True,
+            "keep_persistent": True,
+        }
+        create_persistent_for_entry(self.hass, entry)
+        if recipients:
+            self._deliveries.enqueue(entry, now)
+            self._deliveries.set_persistent_created(entry["id"], True)
+
+    def _enqueue_mold_notification(
+        self,
+        area_id: str,
+        area_name: str,
+        targets: list[dict],
+        *,
+        message: str,
+        title: str,
+        tag_suffix: str = "risk",
+    ) -> None:
+        now = time.time()
+        notification_id = f"thermalaccountant_mold_{area_id}_{tag_suffix}"
+        eligible = filter_eligible_targets(self.hass, targets)
+        recipients = [str(target["entity_id"]) for target in eligible if target.get("entity_id")]
+        self._deliveries.enqueue(
+            {
+                "id": f"mold:{area_id}:{tag_suffix}:{int(now * 1000)}",
+                "kind": "mold",
+                "source_id": f"{area_id}:{tag_suffix}",
+                "title": title,
+                "message": message,
+                "notification_id": notification_id,
+                "targets": recipients,
+                "extra_data": None,
+                "created_at": now,
+            },
+            now,
+        )
+
+    def _cancel_mold_deliveries(self, area_id: str, tag_suffix: str) -> None:
+        prefix = f"mold:{area_id}:{tag_suffix}:"
+        for entry in self._deliveries.pending():
+            if str(entry.get("id") or "").startswith(prefix):
+                self._deliveries.cancel(str(entry.get("id")))
 
     def _ventilation_entity(self, room: dict) -> str:
         """The first ventilation entity in the group that is not suspended."""
@@ -1336,16 +1957,13 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             if self._activity_enabled:
                 self._activity_log.record(area_id, now, KIND_SENSOR, f"{self._view_name(eid)} suspended: {reason}")
             _LOGGER.warning("ThermalAccountant: suspended temperature source '%s' in room: %s", eid, reason)
-            self.hass.async_create_task(
-                async_send_sensor_stall_notification(
-                    self.hass,
-                    area_id,
-                    eid,
-                    self._view_name(eid),
-                    reason,
-                    # ThermalAccountant's single push-recipient list (named for mold, used for all).
-                    settings.get("mold_prevention_notify_targets", []),
-                )
+            self._enqueue_stall_notification(
+                area_id,
+                eid,
+                self._view_name(eid),
+                reason,
+                # ThermalAccountant's single push-recipient list (named for mold, used for all).
+                settings.get("mold_prevention_notify_targets", []),
             )
         # Same-cycle visibility for the panel, including just-issued suspensions.
         room_state["sensor_suspended"] = {
@@ -1453,6 +2071,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             celsius_delta_to_ha_fn=lambda d: celsius_delta_to_ha(self.hass, d),  # type: ignore[misc]
             ha_temp_unit_str_fn=lambda: ha_temp_unit_str(self.hass),  # type: ignore[misc]
             can_heat=get_can_heat_cool(room, acs_can_heat=check_acs_can_heat(self.hass, room))[0],
+            delivery_sink=self._enqueue_mold_notification,
+            cancel_sink=self._cancel_mold_deliveries,
         )
         return (
             mold.risk_level,
@@ -1947,9 +2567,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         q_aux_mix, aux_duties = self._ancillary_tracker.read_signals(
             area_id, aux_room, self.hass.states.get, time.time()
         )
-        typed_heat = self._heat_sources.read_area(
-            area_id, current_temp_raw, settings, self.hass, time.time()
-        )
+        typed_heat = self._heat_sources.read_area(area_id, current_temp_raw, settings, self.hass, time.time())
         typed_duties: list[float] = []
         typed_sources: list[tuple[str, float]] = []
         for snapshot in typed_heat.sources:
@@ -1967,18 +2585,14 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             all_duties = list(aux_duties) + typed_duties
             total_nominal = sum(nominal for _eid, nominal in all_sources)
             if total_nominal > 0:
-                q_aux_mix = sum(
-                    duty * nominal
-                    for duty, (_eid, nominal) in zip(all_duties, all_sources, strict=True)
-                ) / total_nominal
+                q_aux_mix = (
+                    sum(duty * nominal for duty, (_eid, nominal) in zip(all_duties, all_sources, strict=True))
+                    / total_nominal
+                )
             # While the room has learned nothing, plan with the declared wattage
-            self._model_manager.ensure_priors(
-                area_id, None, None, q_aux_w=total_nominal
-            )
+            self._model_manager.ensure_priors(area_id, None, None, q_aux_w=total_nominal)
         # The scalar matching the active estimator's RCModel (Q_aux × q = total gain)
-        q_aux = self._model_manager.effective_aux_q(
-            area_id, q_aux_mix, (list(aux_duties) + typed_duties) or None
-        )
+        q_aux = self._model_manager.effective_aux_q(area_id, q_aux_mix, (list(aux_duties) + typed_duties) or None)
 
         # Interior boundaries (zone graph): attach the channel identity (a door
         # contributes its open and closed channels; only the live state gets
@@ -1996,8 +2610,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 t_j = ntemps.get(edge.edge_id)
                 if t_j is None:
                     continue
+                flow_delta = self._zone_graph.flow_delta_wk(edge.edge_id)
                 for ch_id, g_wk, law in edge.channels():
-                    sigs.append((ch_id, g_wk / max(c_ref, 1.0), law))
+                    g_eff = g_wk + (flow_delta if ch_id == edge.active_channel else 0.0)
+                    sigs.append((ch_id, max(0.0, g_eff) / max(c_ref, 1.0), law))
                     if ch_id == edge.active_channel:
                         interior_temps[ch_id] = t_j
             self._model_manager.set_boundaries(area_id, sigs, c_ref)
@@ -2083,9 +2699,12 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
         # Pause climate control when any window/door is open (with configurable delays)
         window_states = self._read_window_states(room)
+        virtual_window_open = not room.get("window_sensors") and self._virtual_openings.window_open(area_id)
         raw_state = self._window_manager.resolve_raw(
             area_id, window_states, self._missing_window_sensors(window_states)
         )
+        if virtual_window_open:
+            raw_state = True
         # Pending: sensors unavailable and no state known yet (typically right after
         # a restart).  Keep the current pause state and send no commands; update()
         # is skipped so the first real reading still counts as the first observation.
@@ -2101,6 +2720,11 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 room.get("window_open_delay", 0),
                 room.get("window_close_delay", 0),
             )
+        # A confirmed manual window action holds the room like an open sensor
+        # and releases it as soon as the session ends.
+        if self._manual_actions.holds_climate(area_id):
+            raw_open = True
+            window_open = True
         if window_open or window_pending:
             mode = MODE_IDLE
             power_fraction = 0.0
@@ -3966,6 +4590,47 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 return prices
         return []
 
+    async def async_clear_expired_targets(self) -> None:
+        """Clear expired override and vacation state with awaited store writes."""
+        store = self.hass.data[DOMAIN]["store"]
+        now = time.time()
+        try:
+            rooms = store.get_rooms() or {}
+        except Exception:  # noqa: BLE001
+            rooms = {}
+        updates: list[tuple[str, dict[str, Any]]] = []
+        for area_id, room in rooms.items():
+            if not isinstance(room, dict):
+                continue
+            until = room.get("override_until")
+            has_override = room.get("override_heat") is not None or room.get("override_cool") is not None
+            if has_override and until is not None and now >= until:
+                updates.append(
+                    (
+                        str(area_id),
+                        {
+                            "override_heat": None,
+                            "override_cool": None,
+                            "override_until": None,
+                            "override_type": None,
+                        },
+                    )
+                )
+        for area_id, changes in updates:
+            try:
+                await store.async_update_room(area_id, changes)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Could not clear expired override for room %s", area_id, exc_info=True)
+        try:
+            vacation_until = (store.get_settings() or {}).get("vacation_until")
+        except Exception:  # noqa: BLE001
+            vacation_until = None
+        if isinstance(vacation_until, (int, float)) and now >= float(vacation_until):
+            try:
+                await store.async_save_settings({"vacation_until": None})
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Could not clear expired vacation", exc_info=True)
+
     def _resolve_target_temps(
         self,
         room: dict,
@@ -4010,21 +4675,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 presence_away_now = not room.get("ignore_presence", False) and self._is_presence_away(room, settings)
                 if not (presence_away_now and bool(settings.get("presence_clears_override", False))):
                     return TargetTemps(heat=override_heat, cool=override_cool), TARGET_REASON_OVERRIDE
-            else:
-                # Timed override has expired — auto-clear
-                area_id = room.get("area_id", "unknown")
-                store = self.hass.data[DOMAIN]["store"]
-                self.hass.async_create_task(
-                    store.async_update_room(
-                        area_id,
-                        {
-                            "override_heat": None,
-                            "override_cool": None,
-                            "override_until": None,
-                            "override_type": None,
-                        },
-                    )
-                )
+            # Expired overrides are cleared by async_clear_expired_targets; resolution
+            # only ignores them here so target computation stays pure.
 
         # 2. Vacation — heat setback, cooling stays at eco_cool
         vacation_until = settings.get("vacation_until")
@@ -4035,14 +4687,7 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                     t = float(vacation_temp)
                     eco_cool = room.get("eco_cool", DEFAULT_ECO_COOL)
                     return TargetTemps(heat=t, cool=max(t, eco_cool)), TARGET_REASON_VACATION
-            else:
-                self.hass.async_create_task(
-                    self.hass.data[DOMAIN]["store"].async_save_settings(
-                        {
-                            "vacation_until": None,
-                        }
-                    )
-                )
+            # Expired vacation is cleared by async_clear_expired_targets.
 
         # 2.5 Presence-based eco or off (skip if room ignores presence)
         if not room.get("ignore_presence", False) and self._is_presence_away(room, settings):
@@ -4164,6 +4809,29 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             self.async_add_entities(entities)
             self._entity_areas.add(area_id)
 
+        if (
+            area_id not in self._manual_action_binary_areas
+            and hasattr(self, "async_add_binary_sensor_entities")
+            and self.async_add_binary_sensor_entities
+        ):
+            from .binary_sensor import _create_manual_action_binary_sensors
+
+            self.async_add_binary_sensor_entities(_create_manual_action_binary_sensors(self, area_id))
+            self._manual_action_binary_areas.add(area_id)
+
+        if (
+            area_id not in self._manual_action_button_areas
+            and hasattr(self, "async_add_button_entities")
+            and self.async_add_button_entities
+        ):
+            from .button import _create_room_buttons
+
+            self.async_add_button_entities(_create_room_buttons(self, area_id))
+            self._manual_action_button_areas.add(area_id)
+
+        if self.hass.data[DOMAIN]["store"].get_settings().get("auto_add_interactive_cards"):
+            await self.async_sync_manual_action_dashboard_cards()
+
         # Climate entities (override control): always create
         if (
             area_id not in self._climate_entity_areas
@@ -4184,6 +4852,17 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
 
             self.async_add_switch_entities([ThermalAccountantClimateControlSwitch(self, area_id)])
             self._climate_control_switch_areas.add(area_id)
+
+        if (
+            area_id not in self._virtual_opening_window_areas
+            and not room.get("window_sensors")
+            and hasattr(self, "async_add_switch_entities")
+            and self.async_add_switch_entities
+        ):
+            from .switch import _create_virtual_window_switch
+
+            self.async_add_switch_entities([_create_virtual_window_switch(self, area_id)])
+            self._virtual_opening_window_areas.add(area_id)
 
         # Cover entities: only create when covers are configured.
         # Not removed on save — cleanup_orphaned_entities() handles that at startup
@@ -4411,6 +5090,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._model_manager.remove_room(area_id)
         if self._history_store:
             await self.hass.async_add_executor_job(self._history_store.remove_room, area_id)
+        if self.hass.data[DOMAIN]["store"].get_settings().get("auto_add_interactive_cards"):
+            await self.async_sync_manual_action_dashboard_cards()
         await self.async_request_refresh()
 
     async def async_room_paused(self, area_id: str) -> None:
@@ -4523,7 +5204,10 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             for entity_entry in registry.entities.values()
             if entity_entry.platform == DOMAIN
             and isinstance(entity_entry.unique_id, str)
-            and entity_entry.unique_id in owned_uids
+            and (
+                entity_entry.unique_id in owned_uids
+                or ((pair := _manual_fan_uid_pair(entity_entry.unique_id)) is not None and area_id in pair)
+            )
         ]
 
         for entity_id in entries_to_remove:
@@ -4559,10 +5243,26 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
         self._mode_seeded.discard(area_id)
         self._switch_entity_areas.discard(area_id)
         self._climate_control_switch_areas.discard(area_id)
+        self._virtual_opening_window_areas.discard(area_id)
+        self._virtual_opening_door_pairs = {pair for pair in self._virtual_opening_door_pairs if area_id not in pair}
+        self._virtual_openings.remove_room(area_id)
         self._binary_sensor_entity_areas.discard(area_id)
+        self._manual_action_binary_areas.discard(area_id)
+        self._manual_action_button_areas.discard(area_id)
+        self._manual_action_fan_sensor_pairs = {
+            pair for pair in self._manual_action_fan_sensor_pairs if area_id not in pair
+        }
+        self._manual_action_fan_binary_pairs = {
+            pair for pair in self._manual_action_fan_binary_pairs if area_id not in pair
+        }
+        self._manual_action_fan_button_pairs = {
+            pair for pair in self._manual_action_fan_button_pairs if area_id not in pair
+        }
         self._air_quality_entity_areas.discard(area_id)
         self._air_quality.remove_room(area_id)
         self._climate_entity_areas.discard(area_id)
+        for prompt in self._manual_actions.drop_room(area_id):
+            dismiss_manual_action_prompt(self.hass, str(prompt.get("id") or ""))
         self._heat_source_states.pop(area_id, None)
         self._coil_dry_manager.remove_room(area_id)
 
@@ -4591,6 +5291,27 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
             if uid in global_uids:
                 continue
 
+            fan_pair = _manual_fan_uid_pair(uid)
+            if fan_pair is not None:
+                if fan_pair in self.manual_action_fan_pairs():
+                    continue
+                to_remove.append(entity_entry.entity_id)
+                continue
+
+            if uid.startswith(f"{DOMAIN}_door_") and uid.endswith("_virtual"):
+                pair_raw = uid.removeprefix(f"{DOMAIN}_door_").removesuffix("_virtual")
+                parts = pair_raw.split(":")
+                pair = tuple(sorted(parts)) if len(parts) == 2 else ()
+                if (
+                    len(pair) == 2
+                    and pair[0] in rooms
+                    and pair[1] in rooms
+                    and pair in mapped_virtual_door_pairs(store.get_map())
+                ):
+                    continue
+                to_remove.append(entity_entry.entity_id)
+                continue
+
             # Match uid to an owning room via exact suffix matching (#340).
             parts = uid.removeprefix(f"{DOMAIN}_")
             match = _match_room_entity(parts, rooms)
@@ -4605,6 +5326,8 @@ class ThermalAccountantCoordinator(DataUpdateCoordinator):
                 # Cover entity for a room without covers configured — orphaned.
                 to_remove.append(entity_entry.entity_id)
             elif suffix in AIR_QUALITY_ENTITY_SUFFIXES and not has_air_quality_sensor(rooms[area_id]):
+                to_remove.append(entity_entry.entity_id)
+            elif suffix == "_virtual_window" and rooms[area_id].get("window_sensors"):
                 to_remove.append(entity_entry.entity_id)
 
         for eid in to_remove:

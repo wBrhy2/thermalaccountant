@@ -588,6 +588,8 @@ class ThermalAccountantStore:
             "interior_boundaries": config.get("interior_boundaries", []),
             # Effective capacitance bridging W/K nominals to per-hour rates (Wh/K); None = default
             "c_ref_wh_per_k": config.get("c_ref_wh_per_k", None),
+            # Exterior loss of an unmeasured pass-through room node (W/K); None = from map
+            "alpha_out_wk": config.get("alpha_out_wk", None),
             "occupancy_eco_enabled": config.get("occupancy_eco_enabled", False),
             "occupancy_eco_delay": config.get("occupancy_eco_delay", DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES),
             "preheat_enabled": config.get("preheat_enabled", True),

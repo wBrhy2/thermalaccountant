@@ -26,7 +26,7 @@ LEGACY_CARD_TAG = "roommind-room-card"
 HISTORY_DIR_NAME = f"{DOMAIN}_history"
 
 # Platforms
-PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
+PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CLIMATE]
 
 # Climate modes
 CLIMATE_MODE_AUTO = "auto"

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
+import voluptuous as vol
 from homeassistant.components.frontend import (
     add_extra_js_url,
     async_register_built_in_panel,
@@ -22,13 +23,13 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
-import voluptuous as vol
 
 from .const import DOMAIN, LEGACY_PANEL_URL_PATH, PLATFORMS, VERSION
 from .control.direct_valve import async_release_all_valves, clear_valve_cache
 from .coordinator import ThermalAccountantCoordinator
-from .managers.electrical_provider import ElectricalEstimatorProvider
 from .deprecation import async_schedule_deprecation_check
+from .managers.electrical_provider import ElectricalEstimatorProvider
+from .manual_actions.manager import parse_action_event
 from .migrate import async_import_legacy_storage, async_migrate_from_legacy
 from .store import ThermalAccountantStore
 from .utils.area_utils import rooms_with_area
@@ -104,10 +105,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coordinator
     hass.data[DOMAIN]["coordinator"] = coordinator
 
-    async def _async_tick_surveys(_now) -> None:
-        await coordinator.async_tick_surveys()
+    async def _async_tick_sequences(_now: object) -> None:
+        await coordinator.async_tick_sequences()
 
-    entry.async_on_unload(async_track_time_interval(hass, _async_tick_surveys, timedelta(seconds=60)))
+    entry.async_on_unload(async_track_time_interval(hass, _async_tick_sequences, timedelta(seconds=60)))
+
+    async def _async_manual_action_event(event: Event) -> None:
+        parsed = parse_action_event(str(event.data.get("action") or ""))
+        if parsed is None:
+            return
+        prompt_id, action = parsed
+        try:
+            await coordinator.async_respond_manual_action(prompt_id, action)
+        except ValueError as err:
+            _LOGGER.debug("Manual action response ignored: %s", err)
+
+    entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", _async_manual_action_event))
 
     async def _config_sync_exchange(call: ServiceCall) -> dict:
         if call.data.get("protocol_version") != 1:
@@ -145,6 +158,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await _async_register_panel(hass)
     await _async_register_card(hass)
+    if store.get_settings().get("auto_add_interactive_cards"):
+        await coordinator.async_sync_manual_action_dashboard_cards()
     await _async_check_version_mismatch(hass)
 
     return True

@@ -17,6 +17,7 @@ from ..control.house_map import (
     effective_connection_dimensions,
     tile_m,
     validate_map,
+    wall_default_r_value,
 )
 
 SURVEY_KINDS = ("wall", "window", "door")
@@ -103,7 +104,12 @@ def survey_elements(map_data: Any) -> list[dict[str, Any]]:
             if area is None:
                 continue
             width = round(tile * len(group), 6)
-            eff = effective_connection_dimensions(group, tile, float(area.get("height_m", 2.5)))
+            eff = effective_connection_dimensions(
+                group,
+                tile,
+                float(area.get("height_m", 2.5)),
+                default_wall_r_value=wall_default_r_value(normalized, interior=False),
+            )
             orientation = _bearing(outward[0], outward[1], north_angle) if north_calibrated else None
             label = str(group[0].get("label") or "").strip()
             kind_label = kind.capitalize()

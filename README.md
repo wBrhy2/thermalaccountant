@@ -77,6 +77,7 @@ Panel and dashboards:
 
 - **Management Panel** - Dedicated sidebar panel for rooms, sensors, schedules, settings and analytics. Responsive layout with an HA-native toolbar for the companion app.
 - **Dashboard Card** - A room card for any dashboard: temporary override, mode, climate control switch, comfort/eco temperatures, each part optional. See [Dashboard Card](#dashboard-card).
+- **House Map Card** - Interactive house plan for a dashboard using the saved House Map layout. Tap a room for its manual action controls and climate toggle, tap a placed entity to toggle it, and confirm or end manual actions directly from plan pills. See Manual action prompts.
 - **Analytics Dashboard** - Room history and model insights over 24h to 90 days. See [Analytics](#analytics).
 - **Activity Log** - Optional. The last 24 hours of control decisions with their reasons (gates, tariff shifts, compressor, coil-drying and mould holds, override changes), filterable by room and event type. Enable it in `Settings -> Control`.
 - **English UI** - The panel and card ship in English. Other languages fall back to it.
@@ -85,7 +86,7 @@ Panel and dashboards:
 
 The House Map editor is available from the panel Map tab. It edits floors, areas, connections, placements and vertical links.
 
-- **Drawing areas** - Paint free cells into the selected area. Click to start painting, move over cells, then click again to release. Esc stops early. Double-click inside a closed frame to fill it. Open frames are refused.
+- **Drawing areas** - Paint free cells into the selected area. Click a start cell, then click an end cell to paint a straight line between them. Repeat for each segment of a shape. Esc cancels. Double-click inside a closed frame to fill it. Open frames are refused.
 - **Undo** - The undo button steps back through edits made since the last save or reload. Ctrl+Z and Cmd+Z also undo.
 - **Placing devices** - The place tool's picker sits in the toolbar and lists devices and entities already assigned to the room first.
 - **Backup and export** - Each map save keeps the previous saved map as a backup. If the current map fails validation, the editor falls back to that backup and preserves the rejected payload until the next explicit save. Export map downloads the saved map as a JSON file.
@@ -98,8 +99,9 @@ The House Map editor is available from the panel Map tab. It edits floors, areas
 - **Corners and cuts** - Connection bands have rounded corners. Separate connections that touch get a dark separator line.
 - **Connection list** - The Connections card lists every run on the floor with kind, location, size and R rating. Click a row to edit it.
 - **Presets** - Doors, walls and windows have construction presets with typical R values. The last entry is Custom. Door presets cover hollow, solid, panel, steel, fiberglass and timber doors, patio and glass doors, and garage doors from uninsulated single steel panels through insulated steel and sandwich panels, each with an approximate R-value and construction note. Wall presets cover common frame thickness and insulation. Window presets cover single, double and triple glazing with air, argon or krypton. Air options note that leaked gas-filled windows fall into that group.
-- **Window and wall values** - Window runs set width, height, sill height and R rating. Exterior wall runs set R rating. Width defaults to the run length times the tile size.
-- **Wall openings** - One exterior wall run may share a border with one window or door run. The opening area is subtracted from the wall area.
+- **Window and wall values** - Window runs set width, height, sill height and R rating. Interior and exterior wall runs set R rating; interior walls also choose solid or hollow fill. Width defaults to the run length times the tile size.
+- **Wall defaults** - A building-wide default type, R rating and interior hollow setting apply to new walls and to walls without their own override. Interior wall runs conduct between rooms using area / R with a linear flow law.
+- **Wall openings** - One wall run may share a border with one window or door run. The opening area is subtracted from the wall area. A door sensor field appears only on doors.
 - **Exterior loss split** - Exterior wall and window runs split the room's learned external loss by area / R. Walls use net area after openings. The learned alpha stays the room total. The map shows each run's share and live loss.
 - **Threshold bands** - Connections draw as solid bands that extend 1/3 tile to each side of the threshold. Connection colours are reserved and never used by room fills.
 - **Live flow** - The temperature overlay shows heat flow across interior thresholds. The label gives live watts and the equivalent room temperature rate in °C/h. A missing room temperature shows `no temp` on the connection. The selected connection card shows signed rates for both rooms.
@@ -116,6 +118,10 @@ The airflow simulation adds wind and stack driven opening flow, interior door ex
 The Surveys tab turns the House Map into a guided IR walk-through for exterior walls, windows and doors. It draws the element from its mapped size, marks matching inside and outside dots, and asks for the air temperature beside each surface. The result is a bounded R range with confidence, suspected cold spots from point anomalies, and relative loss shares across measured elements in the same room. When most of a room's exterior area is measured, its learned loss provides an effective R per element. An accepted estimate can update the mapped R while the survey keeps the range and provenance.
 
 Calibration prompts are opt-in after a survey. The model tracks several live opportunities across any element or room, but asks one prompt at a time, inside a persistent hour range defaulting to 09:00 to 21:00. A prompt can start the survey, snooze once while the opportunity stays live, or turn calibration prompts off. Another prompt needs a fresh confirmation; an ignored prompt or missing confirmation turns prompts off. Details: Envelope Surveys.
+
+## Manual action prompts
+
+When live conditions call for something only a person can do, ThermalAccountant sends a prompt with a Done action and a Dismiss action. Confirming "Done, opened" on a hot room with operable mapped windows starts a tracked session: climate control pauses in that room like an open-window pause, so the AC and heating stop. When the room reaches its cooling target, rain or wind arrives, the maximum open time is reached, or the room leaves the safe band, a second prompt asks to close the windows and control resumes once confirmed. A doorway fan suggestion between two mapped rooms works the same way with a turn on and turn off prompt, without holding climate control. Prompts arrive as Companion app notification actions with a sidebar fallback, and the panel shows pending prompts and active sessions at the top of every page. Native per-room and per-action helper entities track the state, reset on every cycle end, and expose terminate buttons for dashboards and automations. Rooms with no physical window sensor get a persisted virtual window switch, and mapped doors or openings with no sensor get a virtual door switch; TA and user automations share that state. One existing 60 second tick advances sequences and notification deliveries, and state survives restarts. The **Add interactive cards with automation?** option in Settings -> General also adds a ThermalAccountant dashboard view with the house map and room cards during automatic setup. The framework is generic so more manual actions can be added without a new prompt flow. Details: Manual action prompts.
 
 ## Home Assistant MCP access
 
@@ -154,6 +160,15 @@ hide_temperatures: false
 ```
 
 The pre-rename type `custom:roommind-room-card` still renders the same card.
+
+The house map card draws the saved House Map layout on a dashboard and makes rooms and placed entities tappable. Tapping a placed entity toggles it, or presses button entities. Tapping a room shows its manual action controls and climate control switch. Rooms with a pending or active manual action get a tap pill directly on the plan to confirm, dismiss or end it. In YAML:
+
+```yaml
+type: custom:thermalaccountant-map-card
+floor: Ground          # optional floor name or id
+title: House map       # optional
+compact: false
+```
 
 ## Analytics
 

@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import ThermalAccountantCoordinator
+from .manual_actions.entity_utils import fan_pairs, key_summary, room_summary, summary_attributes
 from .utils.area_utils import rooms_with_area
 
 
@@ -22,7 +23,16 @@ def _create_room_entities(coordinator: ThermalAccountantCoordinator, area_id: st
     return [
         ThermalAccountantTargetTemperatureSensor(coordinator, area_id),
         ThermalAccountantModeSensor(coordinator, area_id),
+        ThermalAccountantManualActionSensor(coordinator, area_id),
+        ThermalAccountantManualWindowSensor(coordinator, area_id),
     ]
+
+
+def _create_fan_manual_action_entities(
+    coordinator: ThermalAccountantCoordinator, first: str, second: str
+) -> list[SensorEntity]:
+    """Create the manual fan state sensor for one mapped room pair."""
+    return [ThermalAccountantManualFanSensor(coordinator, first, second)]
 
 
 def _create_global_entities(coordinator: ThermalAccountantCoordinator) -> list[SensorEntity]:
@@ -56,6 +66,9 @@ async def async_setup_entry(
     for area_id in rooms:
         entities.extend(_create_room_entities(coordinator, area_id))
         coordinator._entity_areas.add(area_id)
+    for first, second in sorted(fan_pairs(coordinator)):
+        entities.extend(_create_fan_manual_action_entities(coordinator, first, second))
+        coordinator._manual_action_fan_sensor_pairs.add((first, second))
     if entities:
         async_add_entities(entities)
 
@@ -116,6 +129,70 @@ class ThermalAccountantModeSensor(_ThermalAccountantBaseSensor):
             val = room.get("mode", "idle")
             return str(val) if val is not None else "idle"
         return "idle"
+
+
+class _ThermalAccountantManualStateSensor(_ThermalAccountantBaseSensor):
+    """Base for manual action state sensors reading the manager summary."""
+
+    _attr_icon = "mdi:hand-back-right-outline"
+
+    def _summary(self) -> dict:
+        raise NotImplementedError
+
+    @property
+    def native_value(self) -> str:
+        return str(self._summary().get("state", "idle"))
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return summary_attributes(self._summary())
+
+
+class ThermalAccountantManualActionSensor(_ThermalAccountantManualStateSensor):
+    """Per-room aggregate manual action state: idle, start_requested, active or stop_requested."""
+
+    def __init__(self, coordinator: ThermalAccountantCoordinator, area_id: str) -> None:
+        super().__init__(coordinator, area_id, "manual_action", "Manual Action")
+
+    def _summary(self) -> dict:
+        return room_summary(self.coordinator, self._area_id)
+
+
+class ThermalAccountantManualWindowSensor(_ThermalAccountantManualStateSensor):
+    """Per-action window manual state for one room."""
+
+    _attr_icon = "mdi:window-open-variant"
+
+    def __init__(self, coordinator: ThermalAccountantCoordinator, area_id: str) -> None:
+        super().__init__(coordinator, area_id, "manual_window", "Manual Window")
+
+    def _summary(self) -> dict:
+        return key_summary(self.coordinator, f"window:{self._area_id}")
+
+
+class ThermalAccountantManualFanSensor(CoordinatorEntity, SensorEntity):
+    """State sensor for the doorway-fan action between two rooms."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:fan"
+
+    def __init__(self, coordinator: ThermalAccountantCoordinator, first: str, second: str) -> None:
+        super().__init__(coordinator)
+        self._coordinator = coordinator
+        self._first = first
+        self._second = second
+        self._key = f"fan:{first}:{second}"
+        self._attr_unique_id = f"{DOMAIN}_manual_fan_{first}:{second}"
+        self._attr_name = f"Manual Fan {first} {second}"
+        self.entity_id = f"sensor.{DOMAIN}_manual_fan_{first}_{second}"
+
+    @property
+    def native_value(self) -> str:
+        return str(key_summary(self._coordinator, self._key).get("state", "idle"))
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return summary_attributes(key_summary(self._coordinator, self._key))
 
 
 def _tou_snapshot(coordinator: ThermalAccountantCoordinator) -> dict | None:

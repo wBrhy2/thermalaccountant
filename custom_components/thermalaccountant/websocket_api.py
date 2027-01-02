@@ -92,6 +92,7 @@ from .control.house_map import (
 )
 from .managers.savings_tracker import SavingsTracker
 from .managers.weather_manager import SPLIT_FORECAST_FIELDS, WeatherManager
+from .manual_actions.manager import ManualActionManager
 from .services.analytics_service import (
     _compute_target_forecast,  # noqa: F401 - re-exported for tests
     _csv_to_points,  # noqa: F401 - re-exported for tests
@@ -117,7 +118,7 @@ from .utils.device_utils import (
     ValveEntities,
     get_valve_entities,
 )
-from .utils.notification_utils import dismiss_survey_prompt
+from .utils.notification_utils import dismiss_manual_action_prompt, dismiss_survey_prompt
 from .utils.schedule_utils import mask_override_band, next_schedule_change, override_preset_band
 
 _LOGGER = logging.getLogger(__name__)
@@ -220,6 +221,7 @@ _ROOM_SAVE_FIELDS = (
     "ancillary_sources",
     "interior_boundaries",
     "c_ref_wh_per_k",
+    "alpha_out_wk",
     "model_complexity_max",
     "preheat_enabled",
     "prior_rhc_enabled",
@@ -304,6 +306,7 @@ _SETTINGS_SAVE_FIELDS = (
     "forecast_wind_entity",
     "outdoor_unavailable_notify",
     "climate_control_active",
+    "auto_add_interactive_cards",
     "learning_disabled_rooms",
     "model_complexity",
     "hidden_rooms",
@@ -1039,6 +1042,10 @@ async def websocket_list_rooms(
         vol.Optional("c_ref_wh_per_k"): vol.Any(
             None, vol.All(vol.Coerce(float), vol.Range(min=C_REF_WH_PER_K_MIN, max=C_REF_WH_PER_K_MAX))
         ),
+        # Exterior loss of an unmeasured pass-through room node (W/K); None = from map
+        vol.Optional("alpha_out_wk"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=0, max=INTERIOR_G_WK_MAX))
+        ),
         vol.Optional("preheat_enabled"): bool,
         vol.Optional("price_shift"): vol.All(vol.Coerce(float), vol.Range(min=0, max=MAX_PRICE_SHIFT_K)),
         # RHC on stand-in priors during the learning phase. blank/None = auto:
@@ -1629,6 +1636,7 @@ async def websocket_check_forecast_sources(
         vol.Optional("forecast_wind_entity"): str,
         vol.Optional("outdoor_unavailable_notify"): bool,
         vol.Optional("climate_control_active"): bool,
+        vol.Optional("auto_add_interactive_cards"): bool,
         vol.Optional("learning_disabled_rooms"): [str],
         # Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure)
         vol.Optional("model_complexity"): vol.In(MODEL_COMPLEXITY_LEVELS),
@@ -2076,7 +2084,9 @@ async def websocket_save_settings(
                 connection.send_error(msg["id"], "invalid_heat_sources", "Heat source IDs must be present and unique")
                 return
             if item.get("model") not in allowed_models:
-                connection.send_error(msg["id"], "invalid_heat_sources", f"Unknown heat source model: {item.get('model')}")
+                connection.send_error(
+                    msg["id"], "invalid_heat_sources", f"Unknown heat source model: {item.get('model')}"
+                )
                 return
             ids.append(source_id)
 
@@ -2117,6 +2127,10 @@ async def websocket_save_settings(
     if "climate_control_active" in changes and coordinator:
         # Stop or resume control now, which also updates switch.thermalaccountant_climate_control (#291).
         await coordinator.async_request_refresh()
+    if changes.get("auto_add_interactive_cards") and coordinator:
+        sync_cards = getattr(coordinator, "async_sync_manual_action_dashboard_cards", None)
+        if callable(sync_cards):
+            await sync_cards()
 
 
 # ---------------------------------------------------------------------------
@@ -2555,6 +2569,9 @@ async def websocket_map_save(
     except HouseMapError as err:
         connection.send_error(msg["id"], "invalid_map", str(err))
         return
+    coordinator = _get_coordinator(hass)
+    if coordinator is not None:
+        coordinator.ensure_manual_action_fan_entities()
     connection.send_result(msg["id"], _map_response(hass, store, saved, changed))
 
 
@@ -3207,7 +3224,18 @@ async def websocket_surveys_subscription(hass: HomeAssistant, connection: Active
         return
     if pending and pending.get("id"):
         dismiss_survey_prompt(hass, str(pending["id"]))
-    await _save_surveys(store, manager)
+        coordinator = _get_coordinator(hass)
+        if coordinator is not None and hasattr(coordinator, "_deliveries"):
+            coordinator._deliveries.cancel(f"survey_prompt:{pending['id']}")
+            await store.async_save_settings(
+                {"surveys": manager.to_dict(), "deliveries": coordinator._deliveries.to_dict()}
+            )
+            manager.dirty = False
+            coordinator._deliveries.dirty = False
+        else:
+            await _save_surveys(store, manager)
+    else:
+        await _save_surveys(store, manager)
     connection.send_result(msg["id"], {"overview": _survey_overview(hass, time.time())})
 
 
@@ -3239,12 +3267,82 @@ async def websocket_surveys_prompt(hass: HomeAssistant, connection: ActiveConnec
         connection.send_error(msg["id"], "invalid_request", str(err))
         return
     dismiss_survey_prompt(hass, msg["prompt_id"])
-    await _save_surveys(store, manager)
+    coordinator = _get_coordinator(hass)
+    if coordinator is not None and hasattr(coordinator, "_deliveries"):
+        coordinator._deliveries.cancel(f"survey_prompt:{msg['prompt_id']}")
+        await store.async_save_settings({"surveys": manager.to_dict(), "deliveries": coordinator._deliveries.to_dict()})
+        manager.dirty = False
+        coordinator._deliveries.dirty = False
+    else:
+        await _save_surveys(store, manager)
     payload: dict = {"overview": _survey_overview(hass, time.time())}
     if outcome.get("survey") is not None:
         payload["survey"] = outcome["survey"]
         payload["context"] = _survey_context(hass)
     connection.send_result(msg["id"], payload)
+
+
+# ---------------------------------------------------------------------------
+# Manual action prompts (windows, doorway fans)
+# ---------------------------------------------------------------------------
+
+
+def _manual_action_manager(hass: HomeAssistant) -> ManualActionManager | None:
+    coordinator = _get_coordinator(hass)
+    manager = getattr(coordinator, "_manual_actions", None) if coordinator is not None else None
+    return manager if isinstance(manager, ManualActionManager) else None
+
+
+@websocket_api.websocket_command({vol.Required("type"): "thermalaccountant/manual_actions/overview"})
+@websocket_api.async_response
+async def websocket_manual_actions_overview(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    manager = _manual_action_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    connection.send_result(msg["id"], manager.overview(time.time()))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/manual_actions/respond",
+        vol.Required("prompt_id"): str,
+        vol.Required("action"): vol.In(["done", "dismiss"]),
+    }
+)
+@websocket_api.async_response
+async def websocket_manual_actions_respond(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    coordinator = _get_coordinator(hass)
+    if coordinator is None or _manual_action_manager(hass) is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    try:
+        result = await coordinator.async_respond_manual_action(msg["prompt_id"], msg["action"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    dismiss_manual_action_prompt(hass, msg["prompt_id"])
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "thermalaccountant/manual_actions/finish",
+        vol.Required("session_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_manual_actions_finish(hass: HomeAssistant, connection: ActiveConnection, msg: dict) -> None:
+    coordinator = _get_coordinator(hass)
+    if coordinator is None or _manual_action_manager(hass) is None:
+        connection.send_error(msg["id"], "not_ready", "Coordinator is not ready")
+        return
+    try:
+        result = await coordinator.async_finish_manual_action(msg["session_id"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
+    connection.send_result(msg["id"], result)
 
 
 @callback
@@ -3287,6 +3385,9 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_surveys_apply)
     websocket_api.async_register_command(hass, websocket_surveys_subscription)
     websocket_api.async_register_command(hass, websocket_surveys_prompt)
+    websocket_api.async_register_command(hass, websocket_manual_actions_overview)
+    websocket_api.async_register_command(hass, websocket_manual_actions_respond)
+    websocket_api.async_register_command(hass, websocket_manual_actions_finish)
     websocket_api.async_register_command(hass, websocket_covers_clear_override)
     websocket_api.async_register_command(hass, websocket_map_get)
     websocket_api.async_register_command(hass, websocket_map_save)

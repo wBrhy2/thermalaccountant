@@ -2283,16 +2283,13 @@ class RoomModelManager:
             self._joint_cov.append(new_row)
             return
         if abs(nominal - self._joint_nominal_wk.get(channel, nominal)) > 1e-9:
-            # The physical opening was redrawn or redeclared: restart this
-            # channel from its new nominal instead of carrying a correction
-            # fitted to the old size.
-            idx = self._joint_channels.index(channel)
+            # The nominal can move with weather/openings (airflow coupling).
+            # The shared correction is additive W/K on top of it, so keep the
+            # learned delta and covariance instead of restarting the channel.
             self._joint_nominal_wk[channel] = nominal
-            self._joint_delta_wk[channel] = 0.0
-            for j in range(len(self._joint_channels)):
-                self._joint_cov[idx][j] = 0.0
-                self._joint_cov[j][idx] = 0.0
-            self._joint_cov[idx][idx] = max((0.3 * nominal) ** 2, 1.0)
+            idx = self._joint_channels.index(channel)
+            bound = 3.0 * nominal
+            self._joint_delta_wk[channel] = min(max(self._joint_delta_wk.get(channel, 0.0), -0.95 * nominal), bound)
 
     def _joint_observe(self, area_id: str, est: ThermalEKF) -> None:
         """Fold one aggregate-estimator transition into the joint solve.

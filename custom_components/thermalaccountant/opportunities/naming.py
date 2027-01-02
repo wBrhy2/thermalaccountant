@@ -16,6 +16,7 @@ from ..control.house_map import (
     edge_cells,
     tile_m,
     validate_map,
+    wall_default_r_value,
 )
 
 CARDINALS = (
@@ -133,7 +134,12 @@ def exterior_runs(map_data: Any) -> list[dict[str, Any]]:
                 if height is None:
                     height = min(WINDOW_DEFAULT_HEIGHT_M if kind == "window" else 2.5, heights.get((floor["id"], area_id), 2.5))
                 height = float(height)
-                r_value = float(first_face.get("r_value", DEFAULT_R_VALUES.get(kind, 2.0)))
+                if first_face.get("r_value") is not None:
+                    r_value = float(first_face["r_value"])
+                elif kind == "wall":
+                    r_value = wall_default_r_value(data, interior=False)
+                else:
+                    r_value = float(DEFAULT_R_VALUES.get(kind, 2.0))
                 bearings = [rounded_bearing] if north_calibrated else []
                 cardinal, display = _run_display_names(
                     area_id=area_id,

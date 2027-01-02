@@ -64,6 +64,8 @@ class MoldManager:
         ha_temp_unit_str_fn: Callable[[], str] | None = None,
         *,
         can_heat: bool = True,
+        delivery_sink: Callable[..., None] | None = None,
+        cancel_sink: Callable[[str, str], None] | None = None,
     ) -> MoldResult:
         """Evaluate mold risk and prevention for a room.
 
@@ -124,19 +126,30 @@ class MoldManager:
                     cooldown,
                 ):
                     targets = settings.get("mold_notification_targets", [])
-                    await async_send_mold_notification(
-                        self.hass,
-                        area_id,
-                        area_name,
-                        targets,
-                        message=(
-                            f"Mold risk in {area_name}: "
-                            f"{current_humidity:.0f}% humidity in the room, "
-                            f"about {surface_rh:.0f}% at the coldest spot of the wall"
-                        ),
-                        title="ThermalAccountant: mold risk",
-                        tag_suffix="risk",
+                    message = (
+                        f"Mold risk in {area_name}: "
+                        f"{current_humidity:.0f}% humidity in the room, "
+                        f"about {surface_rh:.0f}% at the coldest spot of the wall"
                     )
+                    if delivery_sink is not None:
+                        delivery_sink(
+                            area_id,
+                            area_name,
+                            targets,
+                            message=message,
+                            title="ThermalAccountant: mold risk",
+                            tag_suffix="risk",
+                        )
+                    else:
+                        await async_send_mold_notification(
+                            self.hass,
+                            area_id,
+                            area_name,
+                            targets,
+                            message=message,
+                            title="ThermalAccountant: mold risk",
+                            tag_suffix="risk",
+                        )
                     self._throttler.record_sent(f"detect_{area_id}")
 
         else:
@@ -156,6 +169,8 @@ class MoldManager:
             celsius_delta_to_ha_fn,
             ha_temp_unit_str_fn,
             can_heat,
+            delivery_sink,
+            cancel_sink,
         )
         return result
 
@@ -170,6 +185,8 @@ class MoldManager:
         celsius_delta_to_ha_fn: Callable[[float], float] | None,
         ha_temp_unit_str_fn: Callable[[], str] | None,
         can_heat: bool,
+        delivery_sink: Callable[..., None] | None,
+        cancel_sink: Callable[[str, str], None] | None,
     ) -> None:
         """Raise the target while the wall is at risk, with hysteresis on the way out.
 
@@ -194,6 +211,9 @@ class MoldManager:
                 self._clear_since.pop(area_id, None)
                 dismiss_mold_notification(self.hass, area_id, "risk")
                 dismiss_mold_notification(self.hass, area_id, "prevention")
+                if cancel_sink is not None:
+                    cancel_sink(area_id, "risk")
+                    cancel_sink(area_id, "prevention")
             return
 
         intensity = settings.get("mold_prevention_intensity", "medium")
@@ -208,19 +228,31 @@ class MoldManager:
             and celsius_delta_to_ha_fn is not None
             and ha_temp_unit_str_fn is not None
         ):
-            await async_send_mold_notification(
-                self.hass,
-                area_id,
-                area_name,
-                settings.get("mold_prevention_notify_targets", []),
-                message=(
-                    f"Mold prevention in {area_name}: "
-                    f"heating target raised by "
-                    f"{celsius_delta_to_ha_fn(result.prevention_delta):.0f}{ha_temp_unit_str_fn()}"
-                ),
-                title="ThermalAccountant: mold prevention",
-                tag_suffix="prevention",
+            prevention_message = (
+                f"Mold prevention in {area_name}: "
+                f"heating target raised by "
+                f"{celsius_delta_to_ha_fn(result.prevention_delta):.0f}{ha_temp_unit_str_fn()}"
             )
+            prevention_targets = settings.get("mold_prevention_notify_targets", [])
+            if delivery_sink is not None:
+                delivery_sink(
+                    area_id,
+                    area_name,
+                    prevention_targets,
+                    message=prevention_message,
+                    title="ThermalAccountant: mold prevention",
+                    tag_suffix="prevention",
+                )
+            else:
+                await async_send_mold_notification(
+                    self.hass,
+                    area_id,
+                    area_name,
+                    prevention_targets,
+                    message=prevention_message,
+                    title="ThermalAccountant: mold prevention",
+                    tag_suffix="prevention",
+                )
             self._throttler.record_sent(f"prevent_{area_id}")
 
     def remove_room(self, area_id: str) -> None:
