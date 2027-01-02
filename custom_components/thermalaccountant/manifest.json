@@ -4,11 +4,11 @@
   "after_dependencies": ["automation", "script"],
   "codeowners": ["@wBrhy2"],
   "config_flow": true,
-  "dependencies": ["http", "frontend"],
+  "dependencies": ["http", "frontend", "lovelace"],
   "documentation": "https://github.com/wBrhy2/thermalaccountant",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/wBrhy2/thermalaccountant/issues",
   "requirements": [],
-  "version": "4.3.6"
+  "version": "4.3.7"
 }
