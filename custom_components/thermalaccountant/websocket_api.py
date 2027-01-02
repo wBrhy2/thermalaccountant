@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
+    DEFAULT_CURRENCY_SYMBOL,
     DEFAULT_TOU_COOL_MAX,
     DEFAULT_TOU_COOL_MIN,
     DEFAULT_TOU_HEAT_MAX,
@@ -307,6 +308,7 @@ _SETTINGS_SAVE_FIELDS = (
     "outdoor_unavailable_notify",
     "climate_control_active",
     "auto_add_interactive_cards",
+    "currency_symbol",
     "learning_disabled_rooms",
     "model_complexity",
     "hidden_rooms",
@@ -824,6 +826,10 @@ async def websocket_list_rooms(
         currency = getattr(hass.config, "currency", None)
         if isinstance(currency, str) and currency:
             savings_payload["currency"] = currency
+        symbol = settings.get("currency_symbol")
+        savings_payload["currency_symbol"] = (
+            symbol.strip() if isinstance(symbol, str) and symbol.strip() else DEFAULT_CURRENCY_SYMBOL
+        )
 
     connection.send_result(
         msg["id"],
@@ -1637,6 +1643,7 @@ async def websocket_check_forecast_sources(
         vol.Optional("outdoor_unavailable_notify"): bool,
         vol.Optional("climate_control_active"): bool,
         vol.Optional("auto_add_interactive_cards"): bool,
+        vol.Optional("currency_symbol"): vol.All(str, vol.Length(min=1, max=8)),
         vol.Optional("learning_disabled_rooms"): [str],
         # Thermal model complexity ceiling served globally (1 core, 2 standard, 3 ancillary, 4 structure)
         vol.Optional("model_complexity"): vol.In(MODEL_COMPLEXITY_LEVELS),
@@ -1859,6 +1866,9 @@ async def websocket_save_settings(
     # Panel assets cached before the MPC-to-RHC rename write the old mode value.
     if changes.get("control_mode") == LEGACY_CONTROL_MODE_MPC:
         changes["control_mode"] = CONTROL_MODE_RHC
+    if "currency_symbol" in changes:
+        symbol = str(changes["currency_symbol"]).strip()
+        changes["currency_symbol"] = symbol[:8] or DEFAULT_CURRENCY_SYMBOL
 
     # Validate compressor groups
     groups = changes.get("compressor_groups")
