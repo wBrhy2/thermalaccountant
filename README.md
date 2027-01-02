@@ -85,12 +85,15 @@ Panel and dashboards:
 
 The House Map editor is available from the panel Map tab. It edits floors, areas, connections, placements and vertical links.
 
-- **Drawing areas** - Paint free cells into the selected area. Drag to paint a frame. Double-click inside a closed frame to fill it. Open frames are refused.
+- **Drawing areas** - Paint free cells into the selected area. Click to start painting, move over cells, then click again to release. Esc stops early. Double-click inside a closed frame to fill it. Open frames are refused.
+- **Undo** - The undo button steps back through edits made since the last save or reload. Ctrl+Z and Cmd+Z also undo.
+- **Placing devices** - The place tool's picker sits in the toolbar and lists devices and entities already assigned to the room first.
 - **Backup and export** - Each map save keeps the previous saved map as a backup. If the current map fails validation, the editor falls back to that backup and preserves the rejected payload until the next explicit save. Export map downloads the saved map as a JSON file.
 - **Negative coordinates** - Draw on any side of the grid origin. Save shifts each floor so its geometry starts at 0,0.
 - **Area colours** - Map cells use the saved area colour from the area list. Room labels show the current temperature and target when the overlay is on.
 - **Plan theme** - The dark plan button switches between the dark and light plan palettes. The browser keeps that choice.
-- **Connections** - Click borders to add corners. Double-click the last border or press Enter to finish. Esc cancels. A run is one connection and follows one room pair. Selecting or erasing any segment acts on the whole run. A new run beside it stays separate.
+- **Connections** - Click borders to add corners. Click a border on the run, double-click the last border or press Enter to finish. Esc cancels. A run is one connection and follows one room pair. Selecting or erasing any segment acts on the whole run. A new run beside it stays separate.
+- **Vertical links** - Pick Vertical link in the connection kinds, then click borders around the opening footprint and close the loop. The interior cells draw with an X. A dialog assigns the source room, target floor and target room. The first link between two floors establishes their alignment, and later links on that floor pair land at the matching spot after picking the floor. Without alignment, the other floor opens for a ghost footprint drop. Vertical links are always openings; door kind links are rejected.
 - **Saved room links** - Save map links interior opening and door runs to room boundaries. Existing boundaries are reused. Missing boundaries are created on one side. Map-created boundaries are removed when their run is deleted.
 - **Corners and cuts** - Connection bands have rounded corners. Separate connections that touch get a dark separator line.
 - **Connection list** - The Connections card lists every run on the floor with kind, location, size and R rating. Click a row to edit it.

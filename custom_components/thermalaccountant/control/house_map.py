@@ -52,7 +52,7 @@ MAX_DEPTH_M = 100.0
 
 EDGE_KINDS = ("opening", "door", "window", "wall")
 DOOR_PANEL_LAYOUTS = ("single", "side_by_side", "2x2_stacked")
-LINK_KINDS = ("opening", "door")
+LINK_KINDS = ("opening",)
 PLACEMENT_KINDS = ("entity", "object")
 OPENING_TYPES = (
     "casement",
@@ -623,6 +623,7 @@ def validate_map(data: Any) -> dict[str, Any]:
         _fail("too many vertical links")
     links: list[dict[str, Any]] = []
     link_ids: set[str] = set()
+    footprint_cells: dict[str, dict[tuple[int, int], str]] = {}
     for link_index, raw_link in enumerate(raw_links):
         field = f"links[{link_index}]"
         if not isinstance(raw_link, dict):
@@ -646,9 +647,15 @@ def validate_map(data: Any) -> dict[str, Any]:
             if floor_id not in floor_scoped:
                 _fail(f"{field}.{end}.floor_id '{floor_id}' does not exist")
             area_id = _as_str(raw_end.get("area_id"), f"{field}.{end}.area_id")
-            x = _coord(raw_end.get("x"), f"{field}.{end}.x")
-            y = _coord(raw_end.get("y"), f"{field}.{end}.y")
-            raw_ends[end] = {"floor_id": floor_id, "area_id": area_id, "x": x, "y": y}
+            if raw_end.get("cells") is not None:
+                cells = _validate_cells(raw_end["cells"], f"{field}.{end}.cells")
+            else:
+                # Older opening links stored one anchor cell; keep them as a
+                # one-cell footprint. Door links are rejected above by kind.
+                x = _coord(raw_end.get("x"), f"{field}.{end}.x")
+                y = _coord(raw_end.get("y"), f"{field}.{end}.y")
+                cells = [[x, y]]
+            raw_ends[end] = {"floor_id": floor_id, "area_id": area_id, "cells": cells}
         if raw_ends["from"]["floor_id"] == raw_ends["to"]["floor_id"]:
             _fail(f"{field} must connect two different floors")
         for end, parsed in raw_ends.items():
@@ -657,8 +664,19 @@ def validate_map(data: Any) -> dict[str, Any]:
             scoped = floor_scoped[floor_id]
             if area_id not in scoped["areas"]:
                 _fail(f"{field}.{end}.area_id '{area_id}' is not on floor '{floor_id}'")
-            if scoped["cell_areas"].get((parsed["x"], parsed["y"])) != area_id:
-                _fail(f"{field}.{end} cell ({parsed['x']}, {parsed['y']}) is not inside area '{area_id}'")
+            touches_area = False
+            floor_footprints = footprint_cells.setdefault(floor_id, {})
+            for x, y in parsed["cells"]:
+                owner = scoped["cell_areas"].get((x, y))
+                if owner is None:
+                    _fail(f"{field}.{end} cell ({x}, {y}) is not inside a drawn area")
+                if owner == area_id:
+                    touches_area = True
+                if (x, y) in floor_footprints:
+                    _fail(f"{field}.{end} overlaps vertical link '{floor_footprints[(x, y)]}' at ({x}, {y})")
+                floor_footprints[(x, y)] = link_id
+            if not touches_area:
+                _fail(f"{field}.{end} footprint does not touch area '{area_id}'")
             link[end] = parsed
         for key_name in ("label", "sensor_entity", "boundary_id"):
             if key_name in raw_link:
@@ -837,13 +855,10 @@ def effective_link_dimensions(
     to_height_m: float,
 ) -> dict[str, float]:
     """Physical dimensions of an inter-floor link for flow/area modelling."""
-    kind = link.get("kind", "opening")
-    width = float(link.get("width_m", tile))
-    depth = float(link.get("depth_m", tile))
-    if kind == "opening":
-        height = float(link.get("height_m", min(from_height_m, to_height_m)))
-    else:
-        height = float(link.get("height_m", min(DOOR_DEFAULT_HEIGHT_M, from_height_m, to_height_m)))
+    width, depth = link_footprint_dimensions(link, tile)
+    width = float(link.get("width_m", width))
+    depth = float(link.get("depth_m", depth))
+    height = float(link.get("height_m", min(from_height_m, to_height_m)))
     return {
         "width_m": round(width, 6),
         "depth_m": round(depth, 6),
@@ -851,6 +866,21 @@ def effective_link_dimensions(
         "plan_area_m2": round(width * depth, 6),
         "flow_area_m2": round(width * height, 6),
     }
+
+
+def link_footprint_dimensions(link: dict[str, Any], tile: float) -> tuple[float, float]:
+    """Bounding width and depth of a vertical link footprint, in metres."""
+    cells: list[list[int]] = []
+    for end_name in ("from", "to"):
+        end = link.get(end_name)
+        if isinstance(end, dict) and end.get("cells"):
+            cells = end["cells"]
+            break
+    if not cells:
+        return tile, tile
+    xs = [cell[0] for cell in cells]
+    ys = [cell[1] for cell in cells]
+    return (max(xs) - min(xs) + 1) * tile, (max(ys) - min(ys) + 1) * tile
 
 
 def edge_conductance_wk(kind: str, flow_area_m2: float) -> float:

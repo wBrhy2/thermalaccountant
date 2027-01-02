@@ -14,6 +14,7 @@ from typing import Any
 from ..control.house_map import (
     connection_groups,
     edge_cells,
+    link_footprint_dimensions,
     tile_m,
     validate_map,
 )
@@ -317,8 +318,9 @@ def network_from_map(
         b = to_end["area_id"]
         if a not in zones or b not in zones:
             continue
-        width = link.get("width_m")
-        depth = link.get("depth_m")
+        footprint_width, footprint_depth = link_footprint_dimensions(link, tile)
+        width = link.get("width_m", footprint_width)
+        depth = link.get("depth_m", footprint_depth)
         height = link.get("height_m")
         z_a = zones[a].z_floor_m
         z_b = zones[b].z_floor_m
